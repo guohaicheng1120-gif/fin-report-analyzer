@@ -105,5 +105,26 @@ def test_e2e_real_reports_and_user_isolation():
         assert len(trend["years"]) >= 3
         assert trend["company_name"] == "贵州茅台"
 
+        # 统计、导出、流式问答与横向对比
+        stats = client.get("/api/reports/stats", headers=alice).json()
+        assert stats["done_reports"] >= 2
+        assert stats["company_count"] >= 1
+
+        md = client.get(f"/api/reports/{ids[-1]}/export/markdown", headers=alice)
+        assert md.status_code == 200 and len(md.content) > 50
+
+        csv_resp = client.get(f"/api/reports/{ids[-1]}/export/csv", headers=alice)
+        assert csv_resp.status_code == 200 and "营业收入" in csv_resp.content.decode("utf-8-sig")
+
+        stream_resp = client.post(
+            f"/api/reports/{ids[-1]}/chat/stream", headers=alice, json={"question": "茅台营业收入"}
+        )
+        assert stream_resp.status_code == 200
+        assert "event: sources" in stream_resp.text and "event: delta" in stream_resp.text and "event: done" in stream_resp.text
+
+        peer = client.get(f"/api/companies/compare?report_ids={ids[0]},{ids[1]}", headers=alice)
+        assert peer.status_code == 200 and len(peer.json()["items"]) == 2
+        assert client.get(f"/api/companies/compare?report_ids={ids[0]},{ids[1]}", headers=bob).status_code == 404
+
         for rid in ids:
             assert client.delete(f"/api/reports/{rid}", headers=alice).status_code == 200

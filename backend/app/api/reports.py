@@ -1,8 +1,13 @@
+import csv
+import io
+import json
+import urllib.parse
 import uuid
 from datetime import datetime
 from typing import List, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile
+from fastapi.responses import Response, StreamingResponse
 from sqlalchemy.orm import Session
 
 from ..auth import get_current_user
@@ -58,19 +63,43 @@ async def upload_report(
     return report
 
 
+@router.get("/stats", summary="当前用户财报统计概览")
+def report_stats(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    rows = db.query(Report).filter(Report.user_id == current_user.id).all()
+    done = [r for r in rows if r.status == "done"]
+    parse_times = [r.parse_seconds for r in done if r.parse_seconds is not None]
+    companies = {r.stock_code for r in done if r.stock_code}
+    high_risks = sum(
+        1 for r in done for risk in (r.risks or []) if isinstance(risk, dict) and risk.get("level") == "high"
+    )
+    return {
+        "total_reports": len(rows),
+        "done_reports": len(done),
+        "company_count": len(companies),
+        "avg_parse_seconds": round(sum(parse_times) / len(parse_times), 2) if parse_times else None,
+        "high_risk_count": high_risks,
+    }
+
+
 @router.get("", response_model=List[ReportBrief], summary="财报列表")
 def list_reports(
     stock_code: Optional[str] = None,
     status: Optional[str] = None,
+    q: Optional[str] = None,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    q = db.query(Report).filter(Report.user_id == current_user.id)
+    query = db.query(Report).filter(Report.user_id == current_user.id)
     if stock_code:
-        q = q.filter(Report.stock_code == stock_code)
+        query = query.filter(Report.stock_code == stock_code)
     if status:
-        q = q.filter(Report.status == status)
-    return q.order_by(Report.id.desc()).limit(200).all()
+        query = query.filter(Report.status == status)
+    if q and q.strip():
+        kw = f"%{q.strip()}%"
+        query = query.filter(
+            (Report.company_name.like(kw)) | (Report.stock_code.like(kw)) | (Report.filename.like(kw))
+        )
+    return query.order_by(Report.id.desc()).limit(200).all()
 
 
 @router.get("/{report_id}", response_model=ReportDetail, summary="财报分析详情")
@@ -147,3 +176,88 @@ def chat(
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"大模型调用失败：{e}")
     return ChatResponse(answer=answer, sources=contexts)
+
+
+@router.post("/{report_id}/chat/stream", summary="财报智能问答（SSE 流式输出）")
+def chat_stream(
+    report_id: int,
+    req: ChatRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    report = _get_report(db, report_id, current_user.id)
+    if report.status != "done" or not report.financials:
+        raise HTTPException(status_code=409, detail="报告尚未解析完成")
+
+    def loader():
+        rows = db.query(TextChunk.page, TextChunk.content).filter(TextChunk.report_id == report_id).order_by(TextChunk.id).all()
+        return [(r.page, r.content) for r in rows]
+
+    contexts = retriever.get_retriever(report_id, loader).search(req.question, k=5)
+    meta = {"company_name": report.company_name, "stock_code": report.stock_code, "year": report.year}
+    summary = llm.build_data_summary(meta, report.financials["items"], report.indicators["items"], report.risks or [])
+    history = [h.model_dump() for h in req.history]
+
+    def event_gen():
+        yield f"event: sources\ndata: {json.dumps(contexts, ensure_ascii=False)}\n\n"
+        try:
+            for chunk in llm.stream_answer_question(summary, contexts, req.question, history):
+                yield f"event: delta\ndata: {json.dumps({'content': chunk}, ensure_ascii=False)}\n\n"
+            yield "event: done\ndata: {}\n\n"
+        except Exception as e:
+            yield f"event: error\ndata: {json.dumps({'detail': str(e)}, ensure_ascii=False)}\n\n"
+
+    return StreamingResponse(
+        event_gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+def _content_disposition(filename: str) -> str:
+    quoted = urllib.parse.quote(filename)
+    return f"attachment; filename*=UTF-8''{quoted}"
+
+
+@router.get("/{report_id}/export/markdown", summary="导出 Markdown 分析报告")
+def export_markdown(report_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    report = _get_report(db, report_id, current_user.id)
+    if report.status != "done" or not report.analysis:
+        raise HTTPException(status_code=409, detail="分析报告尚未生成")
+    fname = f"{report.company_name or '财报'}_{report.year or ''}_智能分析报告.md"
+    return Response(
+        content=report.analysis.encode("utf-8"),
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": _content_disposition(fname)},
+    )
+
+
+@router.get("/{report_id}/export/csv", summary="导出财务数据与指标 CSV（Excel 兼容）")
+def export_csv(report_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    report = _get_report(db, report_id, current_user.id)
+    if report.status != "done" or not report.financials:
+        raise HTTPException(status_code=409, detail="报告尚未解析完成")
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["模块", "类别", "项目名称", "本期数值", "上期数值", "单位/说明"])
+    st_names = {"balance": "资产负债表", "income": "利润表", "cashflow": "现金流量表"}
+    for item in (report.financials.get("items") or {}).values():
+        cur = round(item["current"] / 1e8, 4) if item.get("current") is not None else ""
+        prev = round(item["previous"] / 1e8, 4) if item.get("previous") is not None else ""
+        writer.writerow(["财务报表", st_names.get(item.get("statement"), ""), item.get("name"), cur, prev, "亿元"])
+    for ind in (report.indicators or {}).get("items", []):
+        writer.writerow([
+            "财务指标",
+            ind.get("category_name"),
+            ind.get("name"),
+            ind.get("value") if ind.get("value") is not None else "",
+            ind.get("previous") if ind.get("previous") is not None else "",
+            f"{ind.get('unit', '')} ({ind.get('formula', '')})",
+        ])
+    fname = f"{report.company_name or '财报'}_{report.year or ''}_财务数据与指标.csv"
+    # UTF-8 with BOM，确保 Windows Excel 直接双击打开不乱码
+    return Response(
+        content=("\ufeff" + buf.getvalue()).encode("utf-8"),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": _content_disposition(fname)},
+    )

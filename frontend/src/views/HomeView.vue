@@ -2,11 +2,35 @@
   <div>
     <div v-if="error" class="alert alert-error">{{ error }}</div>
 
+    <!-- 顶部统计概览 -->
+    <div class="grid-4" style="margin-bottom:20px" v-if="stats">
+      <div class="kpi-card kpi-accent-blue">
+        <div class="kpi-label">已上传 / 已完成财报</div>
+        <div class="kpi-value">{{ stats.done_reports }} <span class="muted" style="font-size:14px">/ {{ stats.total_reports }}</span></div>
+        <div class="kpi-sub">仅当前账号可见，数据严格隔离</div>
+      </div>
+      <div class="kpi-card kpi-accent-teal">
+        <div class="kpi-label">覆盖上市公司</div>
+        <div class="kpi-value">{{ stats.company_count }} <span class="muted" style="font-size:14px">家</span></div>
+        <div class="kpi-sub">支持多年度趋势与跨公司对比</div>
+      </div>
+      <div class="kpi-card kpi-accent-indigo">
+        <div class="kpi-label">平均解析耗时</div>
+        <div class="kpi-value">{{ stats.avg_parse_seconds != null ? `${stats.avg_parse_seconds}s` : '—' }}</div>
+        <div class="kpi-sub">目标 ≤ 120s（异步队列处理）</div>
+      </div>
+      <div class="kpi-card kpi-accent-amber">
+        <div class="kpi-label">识别高风险信号</div>
+        <div class="kpi-value">{{ stats.high_risk_count }} <span class="muted" style="font-size:14px">条</span></div>
+        <div class="kpi-sub">规则引擎 + 财务指标自动扫描</div>
+      </div>
+    </div>
+
     <!-- 上传区 -->
     <div class="card">
       <div class="card-title">
-        <span>上传上市公司年度报告（PDF）</span>
-        <span class="muted">支持上交所 / 深交所 A 股年报，单文件不超过 50MB</span>
+        <span>上传上市公司财报（PDF）</span>
+        <span class="muted">支持上交所 / 深交所 A 股年报及季报，单文件 ≤ 50MB，支持多选批量上传</span>
       </div>
       <div
         class="dropzone"
@@ -17,25 +41,47 @@
         @click="fileInput && fileInput.click()"
       >
         <input ref="fileInput" type="file" accept=".pdf" multiple hidden @change="onFileSelect" />
-        <div style="font-size:28px;margin-bottom:6px">📄</div>
+        <div style="font-size:30px;margin-bottom:6px">📄</div>
         <div v-if="!uploading">
           <strong>点击选择或拖拽 PDF 财报到此处</strong>
-          <div class="muted" style="margin-top:4px">上传后系统将在后台异步解析三大报表、计算 23 项财务指标并生成分析报告</div>
+          <div class="muted" style="margin-top:4px">上传后系统自动解析三大报表、计算 23 项财务指标、识别风险并生成智能分析报告</div>
         </div>
         <div v-else>
           <strong>正在上传：{{ uploadName }} ({{ uploadPct }}%)</strong>
+          <div class="progress-bar"><div class="progress-fill" :style="{ width: `${uploadPct}%` }"></div></div>
         </div>
       </div>
     </div>
 
     <!-- 列表区 -->
     <div class="card">
-      <div class="card-title">
-        <span>已上传财报（{{ reports.length }}）</span>
-        <button class="btn btn-sm" @click="load">刷新</button>
+      <div class="card-title" style="flex-wrap:wrap">
+        <span>我的财报列表（{{ reports.length }}）</span>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <input
+            v-model.trim="searchText"
+            type="text"
+            placeholder="搜索公司 / 代码 / 文件名…"
+            class="search-input"
+            @input="onSearchInput"
+          />
+          <div class="pill-group">
+            <button
+              v-for="f in statusFilters"
+              :key="f.value"
+              class="pill-btn"
+              :class="{ active: statusFilter === f.value }"
+              @click="statusFilter = f.value; load()"
+            >
+              {{ f.label }}
+            </button>
+          </div>
+          <button class="btn btn-sm" @click="load">刷新</button>
+        </div>
       </div>
-      <div v-if="!reports.length" class="muted" style="text-align:center;padding:32px 0">
-        暂无财报记录，请先上传一份 A 股上市公司年度报告 PDF。
+
+      <div v-if="!reports.length" class="muted" style="text-align:center;padding:36px 0">
+        {{ searchText || statusFilter ? '没有符合筛选条件的财报。' : '暂无财报记录，请先上传一份 A 股上市公司财报 PDF。' }}
       </div>
       <div v-else class="table-wrap">
         <table>
@@ -59,7 +105,7 @@
                 </router-link>
                 <span v-else>{{ r.company_name || '解析中…' }}</span>
               </td>
-              <td>{{ r.stock_code || '—' }}</td>
+              <td><code>{{ r.stock_code || '—' }}</code></td>
               <td>{{ r.year || '—' }}</td>
               <td>
                 <div>{{ r.filename }}</div>
@@ -95,17 +141,21 @@
 
 <script setup>
 import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { deleteReport, listReports, reprocessReport, uploadReport } from '../api/client'
+import { deleteReport, getReportStats, listReports, reprocessReport, uploadReport } from '../api/client'
 import { fmtFileSize, fmtTime } from '../utils/format'
 
 const reports = ref([])
+const stats = ref(null)
 const error = ref('')
 const dragging = ref(false)
 const uploading = ref(false)
 const uploadName = ref('')
 const uploadPct = ref(0)
 const fileInput = ref(null)
+const searchText = ref('')
+const statusFilter = ref('')
 let timer = null
+let searchTimer = null
 
 const statusLabel = {
   pending: '排队中',
@@ -114,9 +164,26 @@ const statusLabel = {
   failed: '失败',
 }
 
+const statusFilters = [
+  { value: '', label: '全部' },
+  { value: 'done', label: '已完成' },
+  { value: 'processing', label: '解析中' },
+  { value: 'failed', label: '失败' },
+]
+
+function onSearchInput() {
+  if (searchTimer) clearTimeout(searchTimer)
+  searchTimer = setTimeout(load, 250)
+}
+
 async function load() {
   try {
-    reports.value = await listReports()
+    const params = {}
+    if (searchText.value) params.q = searchText.value
+    if (statusFilter.value) params.status = statusFilter.value
+    const [list, st] = await Promise.all([listReports(params), getReportStats()])
+    reports.value = list
+    stats.value = st
     const busy = reports.value.some((r) => r.status === 'pending' || r.status === 'processing')
     if (busy && !timer) {
       timer = setInterval(load, 2500)
@@ -187,22 +254,47 @@ async function onDelete(id) {
 onMounted(load)
 onBeforeUnmount(() => {
   if (timer) clearInterval(timer)
+  if (searchTimer) clearTimeout(searchTimer)
 })
 </script>
 
 <style scoped>
 .dropzone {
   border: 2px dashed #cbd5e1;
-  border-radius: 10px;
-  padding: 36px 20px;
+  border-radius: 12px;
+  padding: 34px 20px;
   text-align: center;
   cursor: pointer;
-  transition: all 0.15s;
-  background: #fafcff;
+  transition: all 0.2s;
+  background: linear-gradient(180deg, #fafcff 0%, #f4f7fd 100%);
 }
 .dropzone:hover,
 .dropzone.active {
   border-color: var(--primary);
   background: var(--primary-soft);
+}
+.progress-bar {
+  max-width: 320px;
+  height: 6px;
+  background: #e2e8f0;
+  border-radius: 999px;
+  margin: 10px auto 0;
+  overflow: hidden;
+}
+.progress-fill {
+  height: 100%;
+  background: var(--primary);
+  transition: width 0.2s;
+}
+.search-input {
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 13px;
+  width: 200px;
+}
+.search-input:focus {
+  outline: none;
+  border-color: var(--primary);
 }
 </style>

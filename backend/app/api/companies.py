@@ -1,7 +1,7 @@
 """多年度趋势分析：汇总同一公司（股票代码）的多份年报，逐年计算财务指标。"""
 from typing import Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from ..analysis.indicators import INDICATORS, compute_indicators
@@ -60,6 +60,53 @@ def merge_yearly_values(reports: List[Report]) -> Dict[int, Dict[str, Optional[f
                 values[k] = v
         merged[year] = values
     return merged
+
+
+@router.get("/compare", summary="多公司/多报告横向对比")
+def compare_reports(
+    report_ids: str = Query(..., description="逗号分隔的报告 ID，例如 1,2,3"),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    try:
+        ids = [int(x.strip()) for x in report_ids.split(",") if x.strip()]
+    except ValueError:
+        raise HTTPException(status_code=400, detail="report_ids 必须为逗号分隔的数字")
+    if len(ids) < 2 or len(ids) > 5:
+        raise HTTPException(status_code=400, detail="请选择 2~5 份已完成的财报进行横向对比")
+
+    reports = (
+        db.query(Report)
+        .filter(Report.user_id == current_user.id, Report.id.in_(ids), Report.status == "done")
+        .all()
+    )
+    by_id = {r.id: r for r in reports}
+    ordered = [by_id[i] for i in ids if i in by_id]
+    if len(ordered) < 2:
+        raise HTTPException(status_code=404, detail="未找到足够的已完成财报")
+
+    compare_keys = [
+        "gross_margin", "net_margin", "roe", "roa", "debt_ratio",
+        "current_ratio", "revenue_growth", "net_profit_growth", "cash_to_profit",
+    ]
+    series = []
+    for r in ordered:
+        fin = (r.financials or {}).get("items", {})
+        ind_map = {x["key"]: x for x in (r.indicators or {}).get("items", [])}
+        series.append({
+            "report_id": r.id,
+            "label": f"{r.company_name or r.filename} ({r.year or '—'})",
+            "company_name": r.company_name or r.filename,
+            "stock_code": r.stock_code,
+            "year": r.year,
+            "scores": (r.indicators or {}).get("scores", {}),
+            "financials": {
+                k: fin.get(k, {}).get("current") for k in ["revenue", "net_profit", "operating_cash_flow", "total_assets", "total_equity"]
+            },
+            "indicators": {k: ind_map.get(k, {}).get("value") for k in compare_keys},
+            "risk_count": len(r.risks or []),
+        })
+    return {"items": series}
 
 
 @router.get("/{stock_code}/trend", summary="多年度财务趋势")

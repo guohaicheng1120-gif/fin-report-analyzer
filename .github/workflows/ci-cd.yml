@@ -73,6 +73,6 @@ jobs:
             tar -xzf /root/release.tar.gz -C /opt/fin-report-analyzer
             rm -f /root/release.tar.gz
             cd /opt/fin-report-analyzer
-            docker compose up -d --build --remove-orphans
+            DOCKER_BUILDKIT=1 COMPOSE_DOCKER_CLI_BUILD=1 docker compose up -d --build --remove-orphans
             docker image prune -f
             docker compose ps

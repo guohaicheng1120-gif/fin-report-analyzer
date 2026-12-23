@@ -7,7 +7,7 @@
       </router-link>
       <nav v-if="currentUser" class="navbar-links">
         <router-link to="/" class="nav-link" exact-active-class="router-link-active">财报管理</router-link>
-        <router-link to="/compare" class="nav-link">多年度对比</router-link>
+        <router-link to="/compare" class="nav-link">趋势与横向对比</router-link>
       </nav>
       <div v-else style="flex:1"></div>
       <div style="display:flex;gap:10px;align-items:center;font-size:12px">

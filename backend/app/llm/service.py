@@ -210,3 +210,30 @@ def answer_question(summary: str, contexts: List[dict], question: str, history: 
         "content": f"【财务数据】\n{summary}\n\n【年报原文片段】\n{ctx or '（无）'}\n\n【问题】{question}",
     })
     return chat(messages, temperature=0.2, max_tokens=1500)
+
+
+def stream_answer_question(summary: str, contexts: List[dict], question: str, history: Optional[List[dict]] = None):
+    """流式输出回答片段（生成器），用于 SSE 打字机效果。"""
+    if not is_configured():
+        fallback = answer_question(summary, contexts, question, history)
+        # 按小段切分，保持统一流式体验
+        step = 24
+        for i in range(0, len(fallback), step):
+            yield fallback[i:i + step]
+        return
+    ctx = "\n\n".join(f"[第{c['page']}页] {c['content']}" for c in contexts)
+    messages = [{"role": "system", "content": QA_SYSTEM}]
+    for h in (history or [])[-6:]:
+        if h.get("role") in ("user", "assistant") and h.get("content"):
+            messages.append({"role": h["role"], "content": h["content"][:2000]})
+    messages.append({
+        "role": "user",
+        "content": f"【财务数据】\n{summary}\n\n【年报原文片段】\n{ctx or '（无）'}\n\n【问题】{question}",
+    })
+    stream = _client().chat.completions.create(
+        model=settings.llm_model, messages=messages, temperature=0.2, max_tokens=1500, stream=True
+    )
+    for chunk in stream:
+        delta = chunk.choices[0].delta.content if chunk.choices else None
+        if delta:
+            yield delta
