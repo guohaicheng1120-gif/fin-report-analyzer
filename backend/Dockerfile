@@ -13,8 +13,7 @@ RUN pip install --no-cache-dir -i ${PIP_INDEX_URL} -r requirements.txt
 
 COPY app ./app
 
-RUN mkdir -p /app/data && useradd -m appuser && chown -R appuser:appuser /app
-USER appuser
+RUN mkdir -p /app/data/uploads
 
 EXPOSE 8000
 
