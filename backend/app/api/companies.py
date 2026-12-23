@@ -5,8 +5,9 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from ..analysis.indicators import INDICATORS, compute_indicators
+from ..auth import get_current_user
 from ..database import get_db
-from ..models import Report
+from ..models import Report, User
 from ..parser.items import ITEM_BY_KEY
 from ..schemas import CompanyBrief
 
@@ -19,10 +20,10 @@ TREND_ITEMS = [
 
 
 @router.get("", response_model=List[CompanyBrief], summary="已分析的公司列表")
-def list_companies(db: Session = Depends(get_db)):
+def list_companies(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     rows = (
         db.query(Report)
-        .filter(Report.status == "done", Report.stock_code.isnot(None))
+        .filter(Report.user_id == current_user.id, Report.status == "done", Report.stock_code.isnot(None))
         .order_by(Report.year)
         .all()
     )
@@ -62,10 +63,10 @@ def merge_yearly_values(reports: List[Report]) -> Dict[int, Dict[str, Optional[f
 
 
 @router.get("/{stock_code}/trend", summary="多年度财务趋势")
-def company_trend(stock_code: str, db: Session = Depends(get_db)):
+def company_trend(stock_code: str, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     reports = (
         db.query(Report)
-        .filter(Report.stock_code == stock_code, Report.status == "done")
+        .filter(Report.user_id == current_user.id, Report.stock_code == stock_code, Report.status == "done")
         .order_by(Report.year, Report.id)
         .all()
     )

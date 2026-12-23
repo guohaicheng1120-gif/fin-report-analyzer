@@ -34,6 +34,10 @@ class Settings(BaseSettings):
     llm_model: str = "deepseek-chat"
     llm_timeout: int = 120
 
+    # ---------- 用户认证（JWT） ----------
+    jwt_secret: str = "finreport-dev-secret-change-in-prod"
+    jwt_expire_hours: int = 168  # 7 天
+
     # ---------- 其他 ----------
     max_upload_mb: int = 50
     cors_origins: str = "*"

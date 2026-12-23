@@ -1,6 +1,6 @@
 import os
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 from .config import settings
@@ -36,3 +36,12 @@ def init_db():
     from . import models  # noqa: F401  确保模型已注册
 
     Base.metadata.create_all(bind=engine)
+    # 兼容已有数据库平滑升级：为旧版 reports 表补加 user_id 列
+    cols = {c["name"] for c in inspect(engine).get_columns("reports")}
+    if "user_id" not in cols:
+        with engine.begin() as conn:
+            conn.execute(text("ALTER TABLE reports ADD COLUMN user_id INTEGER NULL"))
+            try:
+                conn.execute(text("CREATE INDEX ix_reports_user_id ON reports (user_id)"))
+            except Exception:
+                pass

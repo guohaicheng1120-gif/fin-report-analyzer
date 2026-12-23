@@ -5,10 +5,11 @@ from typing import List, Optional
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
+from ..auth import get_current_user
 from ..config import settings
 from ..database import get_db
 from ..llm import retriever, service as llm
-from ..models import Report, TextChunk
+from ..models import Report, TextChunk, User
 from ..schemas import ChatRequest, ChatResponse, ReportBrief, ReportDetail
 from ..storage import get_storage
 from ..tasks import dispatch
@@ -16,15 +17,20 @@ from ..tasks import dispatch
 router = APIRouter(prefix="/api/reports", tags=["财报"])
 
 
-def _get_report(db: Session, report_id: int) -> Report:
-    report = db.get(Report, report_id)
+def _get_report(db: Session, report_id: int, user_id: int) -> Report:
+    report = db.query(Report).filter(Report.id == report_id, Report.user_id == user_id).first()
     if report is None:
         raise HTTPException(status_code=404, detail="报告不存在")
     return report
 
 
 @router.post("", response_model=ReportBrief, summary="上传财报 PDF")
-async def upload_report(background_tasks: BackgroundTasks, file: UploadFile = File(...), db: Session = Depends(get_db)):
+async def upload_report(
+    background_tasks: BackgroundTasks,
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     filename = file.filename or "report.pdf"
     if not filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="仅支持 PDF 格式的文件")
@@ -37,7 +43,14 @@ async def upload_report(background_tasks: BackgroundTasks, file: UploadFile = Fi
 
     key = f"reports/{datetime.now():%Y%m}/{uuid.uuid4().hex}.pdf"
     get_storage().save(key, data)
-    report = Report(filename=filename[:255], storage_key=key, file_size=len(data), status="pending", progress="等待处理")
+    report = Report(
+        user_id=current_user.id,
+        filename=filename[:255],
+        storage_key=key,
+        file_size=len(data),
+        status="pending",
+        progress="等待处理",
+    )
     db.add(report)
     db.commit()
     db.refresh(report)
@@ -46,8 +59,13 @@ async def upload_report(background_tasks: BackgroundTasks, file: UploadFile = Fi
 
 
 @router.get("", response_model=List[ReportBrief], summary="财报列表")
-def list_reports(stock_code: Optional[str] = None, status: Optional[str] = None, db: Session = Depends(get_db)):
-    q = db.query(Report)
+def list_reports(
+    stock_code: Optional[str] = None,
+    status: Optional[str] = None,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    q = db.query(Report).filter(Report.user_id == current_user.id)
     if stock_code:
         q = q.filter(Report.stock_code == stock_code)
     if status:
@@ -56,13 +74,13 @@ def list_reports(stock_code: Optional[str] = None, status: Optional[str] = None,
 
 
 @router.get("/{report_id}", response_model=ReportDetail, summary="财报分析详情")
-def get_report(report_id: int, db: Session = Depends(get_db)):
-    return _get_report(db, report_id)
+def get_report(report_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return _get_report(db, report_id, current_user.id)
 
 
 @router.delete("/{report_id}", summary="删除财报")
-def delete_report(report_id: int, db: Session = Depends(get_db)):
-    report = _get_report(db, report_id)
+def delete_report(report_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    report = _get_report(db, report_id, current_user.id)
     try:
         get_storage().delete(report.storage_key)
     except Exception:
@@ -75,8 +93,13 @@ def delete_report(report_id: int, db: Session = Depends(get_db)):
 
 
 @router.post("/{report_id}/reprocess", response_model=ReportBrief, summary="重新解析财报")
-def reprocess_report(report_id: int, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
-    report = _get_report(db, report_id)
+def reprocess_report(
+    report_id: int,
+    background_tasks: BackgroundTasks,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    report = _get_report(db, report_id, current_user.id)
     if report.status == "processing":
         raise HTTPException(status_code=409, detail="报告正在处理中")
     report.status, report.progress = "pending", "等待处理"
@@ -86,8 +109,13 @@ def reprocess_report(report_id: int, background_tasks: BackgroundTasks, db: Sess
 
 
 @router.post("/{report_id}/reanalyze", response_model=ReportBrief, summary="重新生成智能分析报告")
-def reanalyze_report(report_id: int, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
-    report = _get_report(db, report_id)
+def reanalyze_report(
+    report_id: int,
+    background_tasks: BackgroundTasks,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    report = _get_report(db, report_id, current_user.id)
     if report.status != "done":
         raise HTTPException(status_code=409, detail="报告尚未解析完成")
     report.status, report.progress = "processing", "等待重新生成分析报告"
@@ -97,8 +125,13 @@ def reanalyze_report(report_id: int, background_tasks: BackgroundTasks, db: Sess
 
 
 @router.post("/{report_id}/chat", response_model=ChatResponse, summary="财报智能问答")
-def chat(report_id: int, req: ChatRequest, db: Session = Depends(get_db)):
-    report = _get_report(db, report_id)
+def chat(
+    report_id: int,
+    req: ChatRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    report = _get_report(db, report_id, current_user.id)
     if report.status != "done" or not report.financials:
         raise HTTPException(status_code=409, detail="报告尚未解析完成")
 

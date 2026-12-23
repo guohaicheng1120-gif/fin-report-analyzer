@@ -1,8 +1,21 @@
 import os
+import uuid
 
 from fastapi.testclient import TestClient
 
 from app.main import app
+
+
+def _register(client: TestClient, prefix: str = "user") -> dict:
+    username = f"{prefix}_{uuid.uuid4().hex[:8]}"
+    r = client.post("/api/auth/register", json={"username": username, "password": "password123"})
+    assert r.status_code == 200, r.text
+    token = r.json()["access_token"]
+    return {"Authorization": f"Bearer {token}", "username": username}
+
+
+def _headers(auth: dict) -> dict:
+    return {"Authorization": auth["Authorization"]}
 
 
 def test_health_and_info():
@@ -12,20 +25,46 @@ def test_health_and_info():
         assert info["llm_configured"] is False
 
 
+def test_requires_auth():
+    with TestClient(app) as client:
+        assert client.get("/api/reports").status_code == 401
+        assert client.get("/api/companies").status_code == 401
+        assert client.get("/api/auth/me").status_code == 401
+
+
+def test_auth_register_login_and_me():
+    with TestClient(app) as client:
+        auth = _register(client, "alice")
+        # 重复注册应被拒绝
+        dup = client.post("/api/auth/register", json={"username": auth["username"], "password": "password123"})
+        assert dup.status_code == 409
+        # 错误密码
+        bad = client.post("/api/auth/login", json={"username": auth["username"], "password": "wrongpassword"})
+        assert bad.status_code == 401
+        # 正常登录与 /me
+        ok = client.post("/api/auth/login", json={"username": auth["username"], "password": "password123"})
+        assert ok.status_code == 200
+        me = client.get("/api/auth/me", headers={"Authorization": f"Bearer {ok.json()['access_token']}"})
+        assert me.status_code == 200
+        assert me.json()["username"] == auth["username"]
+
+
 def test_reject_non_pdf():
     with TestClient(app) as client:
-        r = client.post("/api/reports", files={"file": ("a.txt", b"hello", "text/plain")})
+        h = _headers(_register(client))
+        r = client.post("/api/reports", headers=h, files={"file": ("a.txt", b"hello", "text/plain")})
         assert r.status_code == 400
-        r = client.post("/api/reports", files={"file": ("fake.pdf", b"not a pdf", "application/pdf")})
+        r = client.post("/api/reports", headers=h, files={"file": ("fake.pdf", b"not a pdf", "application/pdf")})
         assert r.status_code == 400
 
 
 def test_report_not_found():
     with TestClient(app) as client:
-        assert client.get("/api/reports/999999").status_code == 404
+        h = _headers(_register(client))
+        assert client.get("/api/reports/999999", headers=h).status_code == 404
 
 
-def test_e2e_real_reports():
+def test_e2e_real_reports_and_user_isolation():
     samples = [
         os.path.join(os.path.dirname(__file__), "..", "samples", "600519_2024.pdf"),
         os.path.join(os.path.dirname(__file__), "..", "samples", "600519_2025.pdf"),
@@ -33,26 +72,38 @@ def test_e2e_real_reports():
     if not all(os.path.exists(p) for p in samples):
         return
     with TestClient(app) as client:
+        alice = _headers(_register(client, "alice"))
+        bob = _headers(_register(client, "bob"))
+
         ids = []
         for path in samples:
             with open(path, "rb") as f:
-                r = client.post("/api/reports", files={"file": (os.path.basename(path), f, "application/pdf")})
+                r = client.post("/api/reports", headers=alice, files={"file": (os.path.basename(path), f, "application/pdf")})
             assert r.status_code == 200
             rid = r.json()["id"]
             ids.append(rid)
-            detail = client.get(f"/api/reports/{rid}").json()
+            detail = client.get(f"/api/reports/{rid}", headers=alice).json()
             assert detail["status"] == "done"
             assert detail["stock_code"] == "600519"
             assert len(detail["indicators"]["items"]) >= 15
             assert detail["analysis"]
 
-        chat = client.post(f"/api/reports/{ids[-1]}/chat", json={"question": "茅台主营业务和营业收入情况"}).json()
+        # 用户数据隔离验证：Bob 看不到、也无法访问或删除 Alice 的财报与公司趋势
+        assert client.get("/api/reports", headers=bob).json() == []
+        assert client.get("/api/companies", headers=bob).json() == []
+        assert client.get(f"/api/reports/{ids[0]}", headers=bob).status_code == 404
+        assert client.delete(f"/api/reports/{ids[0]}", headers=bob).status_code == 404
+        assert client.post(f"/api/reports/{ids[0]}/chat", headers=bob, json={"question": "营收"}).status_code == 404
+
+        chat = client.post(
+            f"/api/reports/{ids[-1]}/chat", headers=alice, json={"question": "茅台主营业务和营业收入情况"}
+        ).json()
         assert chat["sources"]
         assert chat["answer"]
 
-        trend = client.get("/api/companies/600519/trend").json()
+        trend = client.get("/api/companies/600519/trend", headers=alice).json()
         assert len(trend["years"]) >= 3
         assert trend["company_name"] == "贵州茅台"
 
         for rid in ids:
-            assert client.delete(f"/api/reports/{rid}").status_code == 200
+            assert client.delete(f"/api/reports/{rid}", headers=alice).status_code == 200
