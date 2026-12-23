@@ -49,7 +49,7 @@ jobs:
           tar --exclude='.git' \
               --exclude='.github' \
               --exclude='backend/samples/*.pdf' \
-              -czf /tmp/release.tar.gz \
+              -czf release.tar.gz \
               backend frontend deploy docker-compose.yml .env.example
 
       - name: 上传代码包到云服务器
@@ -58,9 +58,8 @@ jobs:
           host: ${{ secrets.ECS_HOST }}
           username: ${{ secrets.ECS_USER }}
           key: ${{ secrets.ECS_SSH_KEY }}
-          source: "/tmp/release.tar.gz"
+          source: "release.tar.gz"
           target: "/root"
-          strip_components: 1
 
       - name: 容器化构建并滚动重启服务
         uses: appleboy/ssh-action@v1.2.0
