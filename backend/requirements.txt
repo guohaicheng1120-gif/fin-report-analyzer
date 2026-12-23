@@ -1,0 +1,16 @@
+fastapi==0.115.6
+uvicorn[standard]==0.32.1
+python-multipart==0.0.20
+sqlalchemy==2.0.36
+pymysql==1.1.1
+cryptography==44.0.0
+pydantic-settings==2.7.0
+pdfplumber==0.11.4
+pypdfium2==4.30.0
+celery==5.4.0
+redis==5.2.1
+boto3==1.35.90
+openai==1.58.1
+rank-bm25==0.2.2
+jieba==0.42.1
+prometheus-fastapi-instrumentator==7.0.0

@@ -1,0 +1,79 @@
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test-backend:
+    name: 后端单元测试 (pytest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install dependencies
+        run: pip install -r backend/requirements-dev.txt
+      - name: Run pytest
+        working-directory: backend
+        run: pytest -v
+
+  build-frontend:
+    name: 前端构建检查 (Vite)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install and build
+        working-directory: frontend
+        run: |
+          npm install
+          npm run build
+
+  deploy:
+    name: 自动部署到阿里云 ECS
+    needs: [test-backend, build-frontend]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 打包待部署代码
+        run: |
+          tar --exclude='.git' \
+              --exclude='.github' \
+              --exclude='backend/samples/*.pdf' \
+              -czf /tmp/release.tar.gz \
+              backend frontend deploy docker-compose.yml .env.example
+
+      - name: 上传代码包到云服务器
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.ECS_HOST }}
+          username: ${{ secrets.ECS_USER }}
+          key: ${{ secrets.ECS_SSH_KEY }}
+          source: "/tmp/release.tar.gz"
+          target: "/root"
+          strip_components: 1
+
+      - name: 容器化构建并滚动重启服务
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.ECS_HOST }}
+          username: ${{ secrets.ECS_USER }}
+          key: ${{ secrets.ECS_SSH_KEY }}
+          script: |
+            set -e
+            mkdir -p /opt/fin-report-analyzer
+            tar -xzf /root/release.tar.gz -C /opt/fin-report-analyzer
+            rm -f /root/release.tar.gz
+            cd /opt/fin-report-analyzer
+            docker compose up -d --build --remove-orphans
+            docker image prune -f
+            docker compose ps

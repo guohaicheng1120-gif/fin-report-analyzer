@@ -1,0 +1,54 @@
+from app.analysis.indicators import INDICATORS, CATEGORIES, compute_indicators, compute_scores
+from app.analysis.risk import detect_risks
+
+CUR = {
+    "cash": 50.0, "accounts_receivable": 20.0, "inventory": 30.0, "current_assets": 150.0, "total_assets": 300.0,
+    "current_liabilities": 100.0, "total_liabilities": 180.0, "total_equity": 120.0, "parent_equity": 110.0,
+    "revenue": 200.0, "operating_cost": 150.0, "operating_profit": 25.0, "net_profit": 20.0, "parent_net_profit": 18.0,
+    "selling_expense": 5.0, "admin_expense": 5.0, "operating_cash_flow": 8.0, "capex": 3.0,
+}
+PREV = {
+    "accounts_receivable": 10.0, "inventory": 20.0, "current_assets": 130.0, "total_assets": 260.0,
+    "total_equity": 100.0, "parent_equity": 90.0, "revenue": 180.0, "operating_cost": 120.0, "net_profit": 40.0,
+}
+
+
+def test_indicator_count():
+    # 技术指标：五类共不少于 15 项
+    assert len(INDICATORS) >= 15
+    assert {i.category for i in INDICATORS} == set(CATEGORIES)
+
+
+def test_indicator_values():
+    v = compute_indicators(CUR, PREV)
+    assert v["current_ratio"] == 1.5
+    assert v["quick_ratio"] == 1.2
+    assert v["debt_ratio"] == 60.0
+    assert v["gross_margin"] == 25.0
+    assert v["net_margin"] == 10.0
+    assert v["roe"] == round(18 / 100 * 100, 4)  # 平均归母净资产 = (110+90)/2
+    assert v["total_asset_turnover"] == round(200 / 280, 4)
+    assert v["revenue_growth"] == round(20 / 180 * 100, 4)
+    assert v["net_profit_growth"] == -50.0
+    assert v["cash_to_profit"] == 0.4
+    assert v["free_cash_flow"] == round(5 / 1e8, 4)
+
+
+def test_missing_values_return_none():
+    v = compute_indicators({"revenue": 100.0}, {})
+    assert v["current_ratio"] is None
+    assert v["revenue_growth"] is None
+
+
+def test_scores_range():
+    s = compute_scores(compute_indicators(CUR, PREV))
+    assert set(s) == set(CATEGORIES)
+    assert all(x is None or 0 <= x <= 100 for x in s.values())
+
+
+def test_risks():
+    v = compute_indicators(CUR, PREV)
+    titles = [r["title"] for r in detect_risks(CUR, PREV, v)]
+    assert "净利润大幅下滑" in titles
+    assert "盈利质量偏低" in titles
+    assert "应收账款增速显著快于收入" in titles

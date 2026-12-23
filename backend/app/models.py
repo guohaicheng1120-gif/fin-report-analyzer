@@ -1,0 +1,60 @@
+from datetime import datetime
+from typing import List, Optional
+
+from sqlalchemy import JSON, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy.dialects.mysql import LONGTEXT
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from .database import Base
+
+# MySQL 的 TEXT 最大 64KB，分析报告和原文分块使用 LONGTEXT 更稳妥
+LongText = Text().with_variant(LONGTEXT(), "mysql")
+
+
+class Report(Base):
+    __tablename__ = "reports"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    filename: Mapped[str] = mapped_column(String(255))
+    storage_key: Mapped[str] = mapped_column(String(512))
+    file_size: Mapped[int] = mapped_column(Integer, default=0)
+
+    company_name: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    full_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    stock_code: Mapped[Optional[str]] = mapped_column(String(16), nullable=True, index=True)
+    year: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    page_count: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    unit: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+
+    # pending -> processing -> done / failed
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
+    progress: Mapped[str] = mapped_column(String(255), default="等待处理")
+    error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    financials: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    indicators: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    risks: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)
+    analysis: Mapped[Optional[str]] = mapped_column(LongText, nullable=True)
+
+    parse_seconds: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    total_seconds: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, onupdate=datetime.now)
+
+    chunks: Mapped[List["TextChunk"]] = relationship(
+        back_populates="report", cascade="all, delete-orphan", passive_deletes=True
+    )
+
+
+class TextChunk(Base):
+    """财报原文分块，用于检索增强问答（RAG）。"""
+
+    __tablename__ = "text_chunks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    report_id: Mapped[int] = mapped_column(ForeignKey("reports.id", ondelete="CASCADE"), index=True)
+    page: Mapped[int] = mapped_column(Integer)
+    content: Mapped[str] = mapped_column(LongText)
+
+    report: Mapped[Report] = relationship(back_populates="chunks")

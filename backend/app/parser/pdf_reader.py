@@ -1,0 +1,73 @@
+"""PDF 读取：pypdfium2 快速提取全文文本（用于定位章节与 RAG），并识别公司基本信息。"""
+import re
+from dataclasses import dataclass, field
+from typing import List, Optional
+
+import pypdfium2 as pdfium
+
+from .utils import clean_text
+
+
+@dataclass
+class ParsedDocument:
+    pages: List[str] = field(default_factory=list)  # 每页文本，下标 0 对应第 1 页
+    company_name: Optional[str] = None  # 证券简称
+    full_name: Optional[str] = None  # 公司全称
+    stock_code: Optional[str] = None
+    year: Optional[int] = None
+
+    @property
+    def page_count(self) -> int:
+        return len(self.pages)
+
+
+def read_pages(path: str) -> List[str]:
+    pdf = pdfium.PdfDocument(path)
+    pages = []
+    try:
+        for i in range(len(pdf)):
+            page = pdf[i]
+            textpage = page.get_textpage()
+            pages.append(clean_text(textpage.get_text_range()))
+            textpage.close()
+            page.close()
+    finally:
+        pdf.close()
+    return pages
+
+
+_YEAR_PATTERNS = [
+    re.compile(r"(20\d{2})\s*年\s*年\s*度\s*报\s*告"),
+    re.compile(r"(20\d{2})\s*年度报告"),
+    re.compile(r"(20\d{2})\s*年\s*度\s*报\s*告"),
+    re.compile(r"(20\d{2})\s*年\s*(?:第[一二三]季度|半年度)\s*报\s*告"),
+]
+_CODE_RE = re.compile(r"(?:股票代码|证券代码|公司代码|A股代码)\s*[：:]?\s*(\d{6})")
+_SHORT_RE = re.compile(r"(?:股票简称|证券简称|公司简称|A股简称)\s*[：:]?\s*([\u4e00-\u9fa5A-Za-z\*]{2,12})")
+_FULL_RE = re.compile(r"([\u4e00-\u9fa5（）()]{2,40}?(?:股份有限公司|集团有限公司|有限责任公司|有限公司))")
+
+
+def detect_meta(doc: ParsedDocument) -> None:
+    head = "\n".join(doc.pages[:15])
+    for p in _YEAR_PATTERNS:
+        m = p.search(head)
+        if m:
+            doc.year = int(m.group(1))
+            break
+    m = _CODE_RE.search(head)
+    if m:
+        doc.stock_code = m.group(1)
+    m = _SHORT_RE.search(head)
+    if m:
+        doc.company_name = m.group(1)
+    m = _FULL_RE.search("\n".join(doc.pages[:2]))
+    if m:
+        doc.full_name = m.group(1)
+    if not doc.company_name and doc.full_name:
+        doc.company_name = doc.full_name
+
+
+def parse_document(path: str) -> ParsedDocument:
+    doc = ParsedDocument(pages=read_pages(path))
+    detect_meta(doc)
+    return doc

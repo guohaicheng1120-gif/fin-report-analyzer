@@ -1,0 +1,145 @@
+"""财报处理流水线：读取文件 → 解析 PDF → 提取财务数据 → 计算指标 → 风险识别 → 建立检索分块 → 生成智能分析报告。"""
+import logging
+import os
+import tempfile
+import time
+from typing import Dict, List, Optional
+
+from ..analysis.indicators import build_indicator_table, compute_indicators, compute_scores
+from ..analysis.risk import detect_risks
+from ..database import SessionLocal
+from ..llm import retriever, service as llm
+from ..models import Report, TextChunk
+from ..parser.financial_extractor import apply_llm_values, extract_financials
+from ..parser.items import CORE_KEYS
+from ..parser.pdf_reader import parse_document
+from ..storage import get_storage
+
+logger = logging.getLogger(__name__)
+
+ANALYSIS_QUERIES = [
+    "主营业务 经营情况 讨论与分析",
+    "营业收入 增长 下降 原因",
+    "行业 竞争格局 发展趋势",
+    "可能面对的风险 风险因素",
+]
+
+
+def _set(db, report: Report, **kwargs) -> None:
+    for k, v in kwargs.items():
+        setattr(report, k, v)
+    db.commit()
+
+
+def split_periods(financials: Dict[str, dict]):
+    cur = {k: v.get("current") for k, v in financials.items()}
+    prev = {k: v.get("previous") for k, v in financials.items()}
+    return cur, prev
+
+
+def build_indicators(financials: Dict[str, dict]):
+    """返回 (指标数据 {"items", "scores"}, 风险列表)。"""
+    cur, prev = split_periods(financials)
+    rows = build_indicator_table(cur, prev)
+    values = compute_indicators(cur, prev)
+    return {"items": rows, "scores": compute_scores(values)}, detect_risks(cur, prev, values)
+
+
+def collect_excerpts(chunks: List[tuple], limit_chars: int = 6000) -> List[dict]:
+    r = retriever.Retriever(chunks)
+    seen, out, total = set(), [], 0
+    for q in ANALYSIS_QUERIES:
+        for hit in r.search(q, k=3):
+            key = (hit["page"], hit["content"][:50])
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(hit)
+            total += len(hit["content"])
+            if total >= limit_chars:
+                return out
+    return out
+
+
+def process_report(report_id: int) -> None:
+    db = SessionLocal()
+    tmp_path: Optional[str] = None
+    try:
+        report = db.get(Report, report_id)
+        if report is None:
+            logger.error("报告 %s 不存在", report_id)
+            return
+        t0 = time.time()
+        _set(db, report, status="processing", progress="读取文件", error=None)
+
+        data = get_storage().load(report.storage_key)
+        fd, tmp_path = tempfile.mkstemp(suffix=".pdf")
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+
+        _set(db, report, progress="解析 PDF 文本")
+        doc = parse_document(tmp_path)
+        _set(db, report, company_name=doc.company_name, full_name=doc.full_name, stock_code=doc.stock_code,
+             year=doc.year, page_count=doc.page_count, progress="提取三大报表数据")
+
+        result = extract_financials(tmp_path, doc.pages)
+        missing_core = [k for k in CORE_KEYS if result.values[k]["current"] is None]
+        if missing_core and llm.is_configured():
+            _set(db, report, progress=f"大模型补充提取 {len(missing_core)} 个缺失科目")
+            apply_llm_values(result, llm.extract_missing_items(result.section_texts, missing_core))
+
+        _set(db, report, progress="计算财务指标与风险识别")
+        indicators, risks = build_indicators(result.values)
+        financials_payload = {
+            "unit": result.unit,
+            "sections": result.sections,
+            "checks": result.checks,
+            "items": result.values,
+        }
+
+        chunks = retriever.chunk_pages(doc.pages)
+        db.query(TextChunk).filter(TextChunk.report_id == report.id).delete()
+        db.add_all([TextChunk(report_id=report.id, page=p, content=c) for p, c in chunks])
+        retriever.invalidate(report.id)
+        parse_seconds = round(time.time() - t0, 2)
+        _set(db, report, financials=financials_payload, indicators=indicators, risks=risks, unit=result.unit,
+             parse_seconds=parse_seconds, progress="生成智能分析报告")
+
+        meta = {"company_name": report.company_name, "stock_code": report.stock_code, "year": report.year}
+        try:
+            analysis = llm.generate_analysis(meta, result.values, indicators["items"], risks, collect_excerpts(chunks))
+        except Exception as e:
+            logger.exception("生成分析报告失败")
+            analysis = llm.template_analysis(meta, indicators["items"], risks, note=f"大模型调用失败（{e}），以下为规则引擎生成的报告。")
+
+        _set(db, report, analysis=analysis, status="done", progress="完成", total_seconds=round(time.time() - t0, 2))
+    except Exception as e:
+        logger.exception("处理报告 %s 失败", report_id)
+        db.rollback()
+        report = db.get(Report, report_id)
+        if report is not None:
+            _set(db, report, status="failed", progress="处理失败", error=str(e)[:2000])
+    finally:
+        db.close()
+        if tmp_path and os.path.exists(tmp_path):
+            os.remove(tmp_path)
+
+
+def regenerate_analysis(report_id: int) -> None:
+    db = SessionLocal()
+    try:
+        report = db.get(Report, report_id)
+        if report is None or not report.financials:
+            return
+        _set(db, report, status="processing", progress="重新生成智能分析报告")
+        chunks = [(c.page, c.content) for c in report.chunks]
+        meta = {"company_name": report.company_name, "stock_code": report.stock_code, "year": report.year}
+        try:
+            analysis = llm.generate_analysis(meta, report.financials["items"], report.indicators["items"],
+                                             report.risks or [], collect_excerpts(chunks))
+        except Exception as e:
+            analysis = llm.template_analysis(meta, report.indicators["items"], report.risks or [],
+                                             note=f"大模型调用失败（{e}），以下为规则引擎生成的报告。")
+        _set(db, report, analysis=analysis, status="done", progress="完成")
+    finally:
+        db.close()
