@@ -23,18 +23,26 @@ jobs:
         run: pytest -v
 
   build-frontend:
-    name: 前端构建检查 (Vite)
+    name: 前端构建 (Vite)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
       - name: Install and build
         working-directory: frontend
         run: |
-          npm install
+          npm ci
           npm run build
+      - name: Upload dist artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: frontend/dist
+          retention-days: 1
 
   deploy:
     name: 自动部署到阿里云 ECS
@@ -44,13 +52,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: 打包待部署代码
+      - name: 下载预编译前端产物
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist
+          path: frontend/dist
+
+      - name: 打包待部署代码（含前端 dist）
         run: |
           tar --exclude='.git' \
               --exclude='.github' \
               --exclude='backend/samples/*.pdf' \
+              --exclude='frontend/node_modules' \
               -czf release.tar.gz \
-              backend frontend deploy docker-compose.yml .env.example
+              backend frontend/dist frontend/Dockerfile.prebuilt deploy docker-compose.yml .env.example
 
       - name: 上传代码包到云服务器
         uses: appleboy/scp-action@v0.1.7
@@ -61,7 +76,7 @@ jobs:
           source: "release.tar.gz"
           target: "/root"
 
-      - name: 容器化构建并滚动重启服务
+      - name: 构建镜像、滚动重启并做健康检查
         uses: appleboy/ssh-action@v1.2.0
         with:
           host: ${{ secrets.ECS_HOST }}
@@ -69,10 +84,22 @@ jobs:
           key: ${{ secrets.ECS_SSH_KEY }}
           script: |
             set -e
-            mkdir -p /opt/fin-report-analyzer
+            mkdir -p /opt/fin-report-analyzer/frontend/dist
+            rm -rf /opt/fin-report-analyzer/frontend/dist/*
             tar -xzf /root/release.tar.gz -C /opt/fin-report-analyzer
             rm -f /root/release.tar.gz
             cd /opt/fin-report-analyzer
-            DOCKER_BUILDKIT=1 COMPOSE_DOCKER_CLI_BUILD=1 docker compose up -d --build --remove-orphans
-            docker image prune -f
+            DOCKER_BUILDKIT=1 docker compose build backend
+            DOCKER_BUILDKIT=1 docker build -f frontend/Dockerfile.prebuilt -t finreport-frontend:latest ./frontend
+            docker compose up -d --no-build --remove-orphans
             docker compose ps
+            for i in $(seq 1 15); do
+              if curl -fsS http://127.0.0.1/api/health >/dev/null 2>&1; then
+                echo "Health check passed!"
+                exit 0
+              fi
+              sleep 2
+            done
+            echo "Health check failed!" >&2
+            docker compose logs --tail 30 backend frontend
+            exit 1

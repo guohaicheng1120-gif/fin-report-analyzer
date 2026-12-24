@@ -1,0 +1,5 @@
+# 生产快速镜像：直接使用 GitHub Actions 预编译的 dist 目录（构建耗时 < 1 秒）
+FROM nginx:1.27-alpine
+COPY dist /usr/share/nginx/html
+EXPOSE 80
+CMD ["nginx", "-g", "daemon off;"]
