@@ -278,6 +278,18 @@ onMounted(async () => {
       await loadTrend()
     }
     if (doneReports.value.length >= 2) {
+      if (route.query.ids) {
+        const wanted = String(route.query.ids)
+          .split(',')
+          .map((x) => Number(x))
+          .filter((id) => doneReports.value.some((r) => r.id === id))
+        if (wanted.length >= 2) {
+          mode.value = 'peer'
+          pickedIds.value = wanted.slice(0, 5)
+          await runPeerCompare()
+          return
+        }
+      }
       pickedIds.value = doneReports.value.slice(0, Math.min(3, doneReports.value.length)).map((r) => r.id)
       await runPeerCompare()
     }

@@ -35,6 +35,7 @@ services:
       DATABASE_URL: mysql+pymysql://${MYSQL_USER:-finreport}:${MYSQL_PASSWORD:-finreport123}@mysql:3306/${MYSQL_DATABASE:-finreport}?charset=utf8mb4
       REDIS_URL: redis://redis:6379/0
       USE_CELERY: "true"
+      TZ: Asia/Shanghai
     volumes:
       - upload_data:/app/data
     depends_on:
@@ -58,6 +59,7 @@ services:
       DATABASE_URL: mysql+pymysql://${MYSQL_USER:-finreport}:${MYSQL_PASSWORD:-finreport123}@mysql:3306/${MYSQL_DATABASE:-finreport}?charset=utf8mb4
       REDIS_URL: redis://redis:6379/0
       USE_CELERY: "true"
+      TZ: Asia/Shanghai
     volumes:
       - upload_data:/app/data
     depends_on:

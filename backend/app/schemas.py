@@ -81,6 +81,10 @@ class UserInfo(BaseModel):
     created_at: datetime
 
 
+class BatchIdsRequest(BaseModel):
+    ids: List[int] = Field(..., min_length=1, max_length=100)
+
+
 class AuthResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"

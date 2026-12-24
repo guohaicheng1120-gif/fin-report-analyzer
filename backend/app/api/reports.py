@@ -15,7 +15,7 @@ from ..config import settings
 from ..database import get_db
 from ..llm import retriever, service as llm
 from ..models import Report, TextChunk, User
-from ..schemas import ChatRequest, ChatResponse, ReportBrief, ReportDetail
+from ..schemas import BatchIdsRequest, ChatRequest, ChatResponse, ReportBrief, ReportDetail
 from ..storage import get_storage
 from ..tasks import dispatch
 
@@ -100,6 +100,64 @@ def list_reports(
             (Report.company_name.like(kw)) | (Report.stock_code.like(kw)) | (Report.filename.like(kw))
         )
     return query.order_by(Report.id.desc()).limit(200).all()
+
+
+@router.post("/batch-delete", summary="批量删除财报")
+def batch_delete_reports(
+    req: BatchIdsRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    rows = db.query(Report).filter(Report.user_id == current_user.id, Report.id.in_(req.ids)).all()
+    storage = get_storage()
+    deleted = 0
+    for report in rows:
+        try:
+            storage.delete(report.storage_key)
+        except Exception:
+            pass
+        db.query(TextChunk).filter(TextChunk.report_id == report.id).delete()
+        db.delete(report)
+        retriever.invalidate(report.id)
+        deleted += 1
+    db.commit()
+    return {"ok": True, "deleted": deleted}
+
+
+@router.post("/batch-reprocess", summary="批量重新解析财报")
+def batch_reprocess_reports(
+    req: BatchIdsRequest,
+    background_tasks: BackgroundTasks,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    rows = db.query(Report).filter(Report.user_id == current_user.id, Report.id.in_(req.ids)).all()
+    count = 0
+    for report in rows:
+        if report.status == "processing":
+            continue
+        report.status, report.progress = "pending", "等待处理"
+        db.commit()
+        dispatch("process_report", report.id, background_tasks)
+        count += 1
+    return {"ok": True, "queued": count}
+
+
+@router.post("/batch-reanalyze", summary="批量重新生成智能分析报告")
+def batch_reanalyze_reports(
+    req: BatchIdsRequest,
+    background_tasks: BackgroundTasks,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    rows = db.query(Report).filter(Report.user_id == current_user.id, Report.id.in_(req.ids), Report.status == "done").all()
+    count = 0
+    for report in rows:
+        report.status, report.progress = "processing", "等待重新生成分析报告"
+        db.commit()
+        dispatch("regenerate_analysis", report.id, background_tasks)
+        count += 1
+    return {"ok": True, "queued": count}
 
 
 @router.get("/{report_id}", response_model=ReportDetail, summary="财报分析详情")

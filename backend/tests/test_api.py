@@ -142,5 +142,8 @@ def test_e2e_real_reports_and_user_isolation():
         assert vj["metrics"]["pe_ttm"] is not None
         assert vj["metrics"]["dividend_yield"] == round(50 / 1500 * 100, 2)
 
-        for rid in ids:
-            assert client.delete(f"/api/reports/{rid}", headers=alice).status_code == 200
+        # 批量删除隔离测试：Bob 尝试批量删 Alice 的报告应删除 0 条，Alice 批量删全部成功
+        bob_del = client.post("/api/reports/batch-delete", headers=bob, json={"ids": ids})
+        assert bob_del.status_code == 200 and bob_del.json()["deleted"] == 0
+        alice_del = client.post("/api/reports/batch-delete", headers=alice, json={"ids": ids})
+        assert alice_del.status_code == 200 and alice_del.json()["deleted"] == len(ids)

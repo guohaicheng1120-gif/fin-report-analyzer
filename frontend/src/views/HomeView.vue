@@ -52,7 +52,6 @@
           </button>
         </form>
 
-        <!-- 搜索结果 -->
         <div v-if="cnStocks.length" style="margin-bottom:14px">
           <div class="muted" style="margin-bottom:6px">请选择要查询年报的公司：</div>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -68,11 +67,10 @@
           </div>
         </div>
 
-        <!-- 年报公告列表 -->
         <div v-if="cnLoadingAnns" class="muted">正在从巨潮资讯网查询历年年度报告…</div>
         <div v-else-if="cnAnns.length" class="cn-anns-box">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px">
-            <strong>{{ selectedStock?.name }}（{{ selectedStock?.code }}）近年正式年度报告（默认勾选近 3 年以支持盈利可持续性判定）：</strong>
+            <strong>{{ selectedStock?.name }}（{{ selectedStock?.code }}）近年正式年度报告（默认勾选尚未导入的近 3 年）：</strong>
             <button
               class="btn btn-primary btn-sm"
               :disabled="!pickedAnns.length || cnFetching"
@@ -86,6 +84,7 @@
               <input type="checkbox" :value="a.announcement_id" v-model="pickedAnns" />
               <span class="badge badge-low">{{ a.year }} 年报</span>
               <span>{{ a.title }}</span>
+              <span v-if="isAlreadyImported(a.code, a.year)" class="badge badge-done">已在列表</span>
               <span class="muted" style="margin-left:auto">发布日期：{{ a.publish_date }}</span>
             </label>
           </div>
@@ -118,23 +117,39 @@
 
     <!-- 列表区 -->
     <div class="card">
+      <!-- 顶部工具栏：搜索 + 状态 + 排序 + 视图切换 -->
       <div class="card-title" style="flex-wrap:wrap">
-        <span>我的财报列表（{{ reports.length }}）</span>
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+          <span>我的财报列表（{{ filteredReports.length }}）</span>
+          <div class="pill-group">
+            <button class="pill-btn" :class="{ active: viewMode === 'grouped' }" @click="viewMode = 'grouped'">
+              按公司分组
+            </button>
+            <button class="pill-btn" :class="{ active: viewMode === 'flat' }" @click="viewMode = 'flat'">
+              平铺列表
+            </button>
+          </div>
+        </div>
+
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           <input
             v-model.trim="searchText"
             type="text"
             placeholder="搜索公司 / 代码 / 文件名…"
             class="search-input"
-            @input="onSearchInput"
           />
+          <select v-model="sortBy" class="sort-select">
+            <option value="year_desc">按财报年度降序</option>
+            <option value="created_desc">按上传时间最新</option>
+            <option value="code_asc">按股票代码排序</option>
+          </select>
           <div class="pill-group">
             <button
               v-for="f in statusFilters"
               :key="f.value"
               class="pill-btn"
               :class="{ active: statusFilter === f.value }"
-              @click="statusFilter = f.value; load()"
+              @click="statusFilter = f.value"
             >
               {{ f.label }}
             </button>
@@ -143,13 +158,153 @@
         </div>
       </div>
 
-      <div v-if="!reports.length" class="muted" style="text-align:center;padding:36px 0">
-        {{ searchText || statusFilter ? '没有符合筛选条件的财报。' : '暂无财报记录，请在上方从巨潮资讯网一键获取或手动上传 PDF。' }}
+      <!-- 公司分类快捷筛选栏 -->
+      <div v-if="companyTabs.length > 1" class="company-bar">
+        <button
+          class="company-chip"
+          :class="{ active: companyFilter === '' }"
+          @click="companyFilter = ''"
+        >
+          全部公司 ({{ reports.length }})
+        </button>
+        <button
+          v-for="c in companyTabs"
+          :key="c.key"
+          class="company-chip"
+          :class="{ active: companyFilter === c.key }"
+          @click="companyFilter = c.key"
+        >
+          {{ c.name }}
+          <span v-if="c.code" class="muted" style="font-size:11px">{{ c.code }}</span>
+          <span class="chip-count">{{ c.count }}</span>
+        </button>
       </div>
+
+      <!-- 批量操作栏（有勾选项时展开） -->
+      <div v-if="selectedIds.length" class="batch-bar">
+        <span>已选择 <strong>{{ selectedIds.length }}</strong> 份财报</span>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button
+            v-if="selectedDoneIds.length >= 2 && selectedDoneIds.length <= 5"
+            class="btn btn-primary btn-sm"
+            @click="onBatchCompare"
+          >
+            横向对比选中 ({{ selectedDoneIds.length }})
+          </button>
+          <button
+            v-if="selectedDoneIds.length"
+            class="btn btn-sm"
+            :disabled="batchBusy"
+            @click="onBatchReanalyze"
+          >
+            批量重新生成 AI 报告
+          </button>
+          <button class="btn btn-sm" :disabled="batchBusy" @click="onBatchReprocess">
+            批量重跑解析
+          </button>
+          <button class="btn btn-danger btn-sm" :disabled="batchBusy" @click="onBatchDelete">
+            批量删除 ({{ selectedIds.length }})
+          </button>
+          <button class="btn btn-sm" @click="selectedIds = []">取消选择</button>
+        </div>
+      </div>
+
+      <div v-if="!filteredReports.length" class="muted" style="text-align:center;padding:36px 0">
+        {{ reports.length ? '没有符合筛选条件的财报。' : '暂无财报记录，请在上方从巨潮资讯网一键获取或手动上传 PDF。' }}
+      </div>
+
+      <!-- 视图 A：按公司分组视图 -->
+      <div v-else-if="viewMode === 'grouped'" class="group-list">
+        <div v-for="g in groupedReports" :key="g.key" class="company-group">
+          <div class="group-header">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+              <input
+                type="checkbox"
+                :checked="isGroupAllSelected(g)"
+                @change="toggleGroupSelect(g, $event.target.checked)"
+                title="全选该公司全部财报"
+              />
+              <button class="collapse-btn" @click="toggleCollapse(g.key)">
+                {{ collapsedGroups[g.key] ? '▸' : '▾' }}
+              </button>
+              <strong style="font-size:15px">{{ g.name }}</strong>
+              <code v-if="g.code" class="muted">{{ g.code }}</code>
+              <span class="badge badge-low">{{ g.items.length }} 份财报</span>
+              <span v-if="g.yearSpan" class="muted">{{ g.yearSpan }}</span>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+              <router-link
+                v-if="g.code && g.doneCount >= 1"
+                :to="{ path: '/compare', query: { code: g.code } }"
+                class="btn btn-sm"
+              >
+                多年度趋势
+              </router-link>
+              <button class="btn btn-danger btn-sm" @click="onDeleteGroup(g)">删除该公司全部</button>
+            </div>
+          </div>
+
+          <div v-if="!collapsedGroups[g.key]" class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th style="width:36px"></th>
+                  <th>年度</th>
+                  <th>文件名 / 大小</th>
+                  <th>状态 / 进度</th>
+                  <th class="num">解析耗时</th>
+                  <th>上传时间</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="r in g.items" :key="r.id" :class="{ 'row-selected': selectedIds.includes(r.id) }">
+                  <td><input type="checkbox" :value="r.id" v-model="selectedIds" /></td>
+                  <td>
+                    <router-link v-if="r.status === 'done'" :to="`/reports/${r.id}`" style="font-weight:600">
+                      {{ r.year ? `${r.year} 年` : '未识别' }}
+                    </router-link>
+                    <span v-else>{{ r.year || '—' }}</span>
+                  </td>
+                  <td>
+                    <div>{{ r.filename }}</div>
+                    <div class="muted">{{ fmtFileSize(r.file_size) }}<span v-if="r.page_count"> · {{ r.page_count }}页</span></div>
+                  </td>
+                  <td>
+                    <span class="badge" :class="`badge-${r.status}`">{{ statusLabel[r.status] || r.status }}</span>
+                    <div class="muted" style="margin-top:2px">{{ r.error || r.progress }}</div>
+                  </td>
+                  <td class="num">{{ r.parse_seconds != null ? `${r.parse_seconds}s` : '—' }}</td>
+                  <td class="muted">{{ fmtTime(r.created_at) }}</td>
+                  <td style="white-space:nowrap">
+                    <router-link v-if="r.status === 'done'" :to="`/reports/${r.id}`" class="btn btn-primary btn-sm" style="margin-right:6px">
+                      查看分析
+                    </router-link>
+                    <button v-if="r.status !== 'processing'" class="btn btn-sm" style="margin-right:6px" @click="onReprocess(r.id)">
+                      重跑
+                    </button>
+                    <button class="btn btn-danger btn-sm" @click="onDelete(r.id)">删除</button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- 视图 B：平铺列表视图 -->
       <div v-else class="table-wrap">
         <table>
           <thead>
             <tr>
+              <th style="width:36px">
+                <input
+                  type="checkbox"
+                  :checked="isAllFilteredSelected"
+                  @change="toggleSelectAll($event.target.checked)"
+                  title="全选当前列表"
+                />
+              </th>
               <th>公司</th>
               <th>代码</th>
               <th>年度</th>
@@ -161,7 +316,8 @@
             </tr>
           </thead>
           <tbody>
-            <tr v-for="r in reports" :key="r.id">
+            <tr v-for="r in filteredReports" :key="r.id" :class="{ 'row-selected': selectedIds.includes(r.id) }">
+              <td><input type="checkbox" :value="r.id" v-model="selectedIds" /></td>
               <td>
                 <router-link v-if="r.status === 'done'" :to="`/reports/${r.id}`" style="font-weight:600">
                   {{ r.company_name || '未识别公司' }}
@@ -184,12 +340,7 @@
                 <router-link v-if="r.status === 'done'" :to="`/reports/${r.id}`" class="btn btn-primary btn-sm" style="margin-right:6px">
                   查看分析
                 </router-link>
-                <button
-                  v-if="r.status !== 'processing'"
-                  class="btn btn-sm"
-                  style="margin-right:6px"
-                  @click="onReprocess(r.id)"
-                >
+                <button v-if="r.status !== 'processing'" class="btn btn-sm" style="margin-right:6px" @click="onReprocess(r.id)">
                   重跑
                 </button>
                 <button class="btn btn-danger btn-sm" @click="onDelete(r.id)">删除</button>
@@ -203,8 +354,12 @@
 </template>
 
 <script setup>
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import {
+  batchDeleteReports,
+  batchReanalyzeReports,
+  batchReprocessReports,
   deleteReport,
   fetchCninfoReports,
   getReportStats,
@@ -216,6 +371,7 @@ import {
 } from '../api/client'
 import { fmtFileSize, fmtTime } from '../utils/format'
 
+const router = useRouter()
 const reports = ref([])
 const stats = ref(null)
 const error = ref('')
@@ -239,11 +395,16 @@ const uploadName = ref('')
 const uploadPct = ref(0)
 const fileInput = ref(null)
 
-// 列表筛选
+// 列表视图、筛选、排序与批量选择
+const viewMode = ref('grouped')
 const searchText = ref('')
 const statusFilter = ref('')
+const companyFilter = ref('')
+const sortBy = ref('year_desc')
+const selectedIds = ref([])
+const collapsedGroups = ref({})
+const batchBusy = ref(false)
 let timer = null
-let searchTimer = null
 
 const statusLabel = {
   pending: '排队中',
@@ -258,6 +419,182 @@ const statusFilters = [
   { value: 'processing', label: '解析中' },
   { value: 'failed', label: '失败' },
 ]
+
+function companyKey(r) {
+  return r.stock_code || r.company_name || '__unknown__'
+}
+
+const companyTabs = computed(() => {
+  const map = new Map()
+  for (const r of reports.value) {
+    const key = companyKey(r)
+    if (!map.has(key)) {
+      map.set(key, { key, code: r.stock_code || '', name: r.company_name || '未识别公司', count: 0 })
+    }
+    const item = map.get(key)
+    item.count += 1
+    if (r.company_name && item.name === '未识别公司') item.name = r.company_name
+  }
+  return Array.from(map.values()).sort((a, b) => b.count - a.count)
+})
+
+const filteredReports = computed(() => {
+  const kw = searchText.value.toLowerCase()
+  const list = reports.value.filter((r) => {
+    if (statusFilter.value && r.status !== statusFilter.value) return false
+    if (companyFilter.value && companyKey(r) !== companyFilter.value) return false
+    if (kw) {
+      const hay = `${r.company_name || ''} ${r.stock_code || ''} ${r.filename || ''} ${r.year || ''}`.toLowerCase()
+      if (!hay.includes(kw)) return false
+    }
+    return true
+  })
+  return [...list].sort((a, b) => {
+    if (sortBy.value === 'year_desc') {
+      return (b.year || 0) - (a.year || 0) || b.id - a.id
+    }
+    if (sortBy.value === 'code_asc') {
+      return (a.stock_code || 'zzzzzz').localeCompare(b.stock_code || 'zzzzzz') || (b.year || 0) - (a.year || 0)
+    }
+    return b.id - a.id
+  })
+})
+
+const groupedReports = computed(() => {
+  const map = new Map()
+  for (const r of filteredReports.value) {
+    const key = companyKey(r)
+    if (!map.has(key)) {
+      map.set(key, { key, code: r.stock_code || '', name: r.company_name || '未识别公司', items: [], doneCount: 0 })
+    }
+    const g = map.get(key)
+    g.items.push(r)
+    if (r.status === 'done') g.doneCount += 1
+    if (r.company_name && g.name === '未识别公司') g.name = r.company_name
+  }
+  return Array.from(map.values()).map((g) => {
+    g.items.sort((a, b) => (b.year || 0) - (a.year || 0) || b.id - a.id)
+    const years = g.items.map((x) => x.year).filter(Boolean)
+    const yearSpan = years.length >= 2 ? `${Math.min(...years)}–${Math.max(...years)} 年` : years.length === 1 ? `${years[0]} 年` : ''
+    return { ...g, yearSpan }
+  })
+})
+
+const selectedDoneIds = computed(() => {
+  const doneSet = new Set(reports.value.filter((r) => r.status === 'done').map((r) => r.id))
+  return selectedIds.value.filter((id) => doneSet.has(id))
+})
+
+const isAllFilteredSelected = computed(
+  () => filteredReports.value.length > 0 && filteredReports.value.every((r) => selectedIds.value.includes(r.id))
+)
+
+function isAlreadyImported(code, year) {
+  return reports.value.some((r) => r.stock_code === code && r.year === year)
+}
+
+function toggleSelectAll(checked) {
+  const ids = filteredReports.value.map((r) => r.id)
+  if (checked) {
+    selectedIds.value = Array.from(new Set([...selectedIds.value, ...ids]))
+  } else {
+    const removeSet = new Set(ids)
+    selectedIds.value = selectedIds.value.filter((id) => !removeSet.has(id))
+  }
+}
+
+function isGroupAllSelected(g) {
+  return g.items.length > 0 && g.items.every((r) => selectedIds.value.includes(r.id))
+}
+
+function toggleGroupSelect(g, checked) {
+  const ids = g.items.map((r) => r.id)
+  if (checked) {
+    selectedIds.value = Array.from(new Set([...selectedIds.value, ...ids]))
+  } else {
+    const removeSet = new Set(ids)
+    selectedIds.value = selectedIds.value.filter((id) => !removeSet.has(id))
+  }
+}
+
+function toggleCollapse(key) {
+  collapsedGroups.value = { ...collapsedGroups.value, [key]: !collapsedGroups.value[key] }
+}
+
+async function onBatchDelete() {
+  if (!selectedIds.value.length) return
+  if (!confirm(`确定批量删除选中的 ${selectedIds.value.length} 份财报及其分析数据吗？`)) return
+  error.value = ''
+  notice.value = ''
+  batchBusy.value = true
+  try {
+    const res = await batchDeleteReports(selectedIds.value)
+    selectedIds.value = []
+    notice.value = `已成功批量删除 ${res.deleted} 份财报。`
+    await load()
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    batchBusy.value = false
+  }
+}
+
+async function onDeleteGroup(g) {
+  const ids = g.items.map((r) => r.id)
+  if (!confirm(`确定删除「${g.name}」名下的全部 ${ids.length} 份财报吗？`)) return
+  error.value = ''
+  notice.value = ''
+  batchBusy.value = true
+  try {
+    const res = await batchDeleteReports(ids)
+    const rm = new Set(ids)
+    selectedIds.value = selectedIds.value.filter((id) => !rm.has(id))
+    notice.value = `已删除「${g.name}」的 ${res.deleted} 份财报。`
+    await load()
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    batchBusy.value = false
+  }
+}
+
+async function onBatchReprocess() {
+  if (!selectedIds.value.length) return
+  error.value = ''
+  notice.value = ''
+  batchBusy.value = true
+  try {
+    const res = await batchReprocessReports(selectedIds.value)
+    selectedIds.value = []
+    notice.value = `已提交 ${res.queued} 份财报重新解析。`
+    await load()
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    batchBusy.value = false
+  }
+}
+
+async function onBatchReanalyze() {
+  if (!selectedDoneIds.value.length) return
+  error.value = ''
+  notice.value = ''
+  batchBusy.value = true
+  try {
+    const res = await batchReanalyzeReports(selectedDoneIds.value)
+    selectedIds.value = []
+    notice.value = `已提交 ${res.queued} 份财报重新生成大模型分析报告。`
+    await load()
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    batchBusy.value = false
+  }
+}
+
+function onBatchCompare() {
+  router.push({ path: '/compare', query: { ids: selectedDoneIds.value.join(',') } })
+}
 
 async function onCninfoSearch() {
   error.value = ''
@@ -287,8 +624,11 @@ async function onSelectStock(stock) {
   pickedAnns.value = []
   try {
     cnAnns.value = await listCninfoAnnouncements(stock.code, stock.org_id, 5)
-    // 默认勾选最近 3 年年报（方便直接做近 3 年盈利可持续性与 3 年复合增速分析）
-    pickedAnns.value = cnAnns.value.slice(0, 3).map((a) => a.announcement_id)
+    // 默认勾选尚未导入的近 3 年年报，避免重复抓取
+    pickedAnns.value = cnAnns.value
+      .slice(0, 3)
+      .filter((a) => !isAlreadyImported(a.code, a.year))
+      .map((a) => a.announcement_id)
     if (!cnAnns.value.length) {
       error.value = `未查到 ${stock.name} 的正式年度报告公告`
     }
@@ -314,6 +654,7 @@ async function onCninfoFetch() {
       adjunct_url: a.adjunct_url,
     }))
     const created = await fetchCninfoReports(items)
+    pickedAnns.value = []
     notice.value = `已从巨潮资讯网成功获取 ${created.length} 份年报并进入后台解析队列！`
     await load()
   } catch (e) {
@@ -323,19 +664,14 @@ async function onCninfoFetch() {
   }
 }
 
-function onSearchInput() {
-  if (searchTimer) clearTimeout(searchTimer)
-  searchTimer = setTimeout(load, 250)
-}
-
 async function load() {
   try {
-    const params = {}
-    if (searchText.value) params.q = searchText.value
-    if (statusFilter.value) params.status = statusFilter.value
-    const [list, st] = await Promise.all([listReports(params), getReportStats()])
+    const [list, st] = await Promise.all([listReports(), getReportStats()])
     reports.value = list
     stats.value = st
+    // 清理已不存在的选中项
+    const validIds = new Set(list.map((r) => r.id))
+    selectedIds.value = selectedIds.value.filter((id) => validIds.has(id))
     const busy = reports.value.some((r) => r.status === 'pending' || r.status === 'processing')
     if (busy && !timer) {
       timer = setInterval(load, 2500)
@@ -406,7 +742,6 @@ async function onDelete(id) {
 onMounted(load)
 onBeforeUnmount(() => {
   if (timer) clearInterval(timer)
-  if (searchTimer) clearTimeout(searchTimer)
 })
 </script>
 
@@ -467,15 +802,100 @@ onBeforeUnmount(() => {
   background: var(--primary);
   transition: width 0.2s;
 }
-.search-input {
-  padding: 6px 12px;
+.search-input,
+.sort-select {
+  padding: 6px 10px;
   border: 1px solid var(--border);
   border-radius: 6px;
   font-size: 13px;
-  width: 200px;
+  background: #fff;
 }
-.search-input:focus {
+.search-input {
+  width: 190px;
+}
+.search-input:focus,
+.sort-select:focus {
   outline: none;
   border-color: var(--primary);
+}
+.company-bar {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+.company-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: #f8fafc;
+  color: var(--text);
+  font-size: 13px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.company-chip:hover {
+  border-color: #cbd5e1;
+}
+.company-chip.active {
+  background: var(--primary-soft);
+  border-color: var(--primary);
+  color: var(--primary);
+  font-weight: 600;
+}
+.chip-count {
+  background: rgba(15, 23, 42, 0.08);
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 11px;
+}
+.batch-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  border-radius: 8px;
+  background: var(--primary-soft);
+  border: 1px solid #bfdbfe;
+  font-size: 13px;
+}
+.group-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.company-group {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.group-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 14px;
+  background: #f8fafc;
+  border-bottom: 1px solid var(--border);
+}
+.collapse-btn {
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  font-size: 14px;
+  color: var(--muted);
+  padding: 0 4px;
+}
+.row-selected {
+  background: #f0f7ff;
 }
 </style>
