@@ -76,6 +76,16 @@ def test_extract_separate_number_line():
     assert r["parent_net_profit"] == (82320067101.68, 86228146421.62)
 
 
+def test_extract_sandwiched_wrapped_label():
+    lines = [
+        "购建固定资产、无形资产和其他长期资产",
+        "75,741,861,836 79,371,818,339 - -",
+        "支付的现金",
+    ]
+    r = extract_from_lines(lines, "cashflow")
+    assert r["capex"] == (75741861836.0, 79371818339.0)
+
+
 def test_income_items():
     lines = [
         "一、营业总收入 174,144,069,958.25 150,560,330,316.45",

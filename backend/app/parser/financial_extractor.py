@@ -17,23 +17,26 @@ from .utils import UNIT_MULTIPLIER, is_amount_token, is_empty_token, normalize_n
 
 SECTION_RULES = {
     "balance": {
-        "start": ["合并资产负债表"],
-        "end": ["母公司资产负债表", "资产负债表（母公司）"],
+        "start": ["合并资产负债表", "合并及公司资产负债表", "合并及母公司资产负债表"],
+        "end": ["母公司资产负债表", "资产负债表（母公司）", "合并利润表", "合并及公司利润表", "合并及母公司利润表"],
         "anchors": ["货币资金", "流动资产"],
     },
     "income": {
-        "start": ["合并利润表", "合并损益表"],
-        "end": ["母公司利润表", "利润表（母公司）", "母公司损益表"],
+        "start": ["合并利润表", "合并损益表", "合并及公司利润表", "合并及母公司利润表"],
+        "end": ["母公司利润表", "利润表（母公司）", "母公司损益表", "合并现金流量表", "合并及公司现金流量表", "合并及母公司现金流量表"],
         "anchors": ["营业收入", "营业成本", "营业利润"],
     },
     "cashflow": {
-        "start": ["合并现金流量表"],
-        "end": ["母公司现金流量表", "现金流量表（母公司）"],
+        "start": ["合并现金流量表", "合并及公司现金流量表", "合并及母公司现金流量表"],
+        "end": [
+            "母公司现金流量表", "现金流量表（母公司）",
+            "合并所有者权益变动表", "合并股东权益变动表", "所有者权益变动表", "股东权益变动表",
+        ],
         "anchors": ["经营活动"],
     },
 }
 
-_UNIT_RE = re.compile(r"单位\s*[：:]\s*(?:人民币)?\s*(百万元|千元|万元|亿元|元)")
+_UNIT_RE = re.compile(r"(?:单位\s*[：:]\s*(?:人民币)?|金额单位为(?:人民币)?)\s*(百万元|千元|万元|亿元|元)")
 _TRAILING_NOTE_RES = [
     re.compile(r"(附注)?[一二三四五六七八九十]+[、\.．][\(（]?[\d\.]*[\)）]?[\d\.]*$"),
     re.compile(r"(?<=[\u4e00-\u9fa5])\d+(\.\d+)*$"),
@@ -166,10 +169,13 @@ def extract_from_lines(lines: List[str], statement: str) -> Dict[str, Tuple[Opti
             candidates.append(label)
         for k in range(1, len(pending) + 1):
             candidates.append(pending[-k:] + label)
-        if label and idx + 1 < len(lines):
+        if idx + 1 < len(lines):
             nxt = lines[idx + 1].strip()
             if nxt and not split_line(nxt)[1]:
-                candidates.append(label + [nxt])
+                if label:
+                    candidates.append(label + [nxt])
+                if pending:
+                    candidates.append(pending[-1:] + label + [nxt])
         key = None
         for cand in candidates:
             key = match_label(cand, statement)

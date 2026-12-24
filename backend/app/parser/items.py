@@ -62,7 +62,12 @@ ITEMS: List[FinancialItem] = [
         "cashflow",
         ["购建固定资产、无形资产和其他长期资产支付的现金", "购建固定资产、无形资产和其他长期资产所支付的现金"],
     ),
-    FinancialItem("cash_increase", "现金及现金等价物净增加额", "cashflow", ["现金及现金等价物净增加额"]),
+    FinancialItem(
+        "cash_increase",
+        "现金及现金等价物净增加额",
+        "cashflow",
+        ["现金及现金等价物净增加额", "现金及现金等价物净增加/额", "现金及现金等价物净/增加额"],
+    ),
 ]
 
 ITEM_BY_KEY: Dict[str, FinancialItem] = {i.key: i for i in ITEMS}
