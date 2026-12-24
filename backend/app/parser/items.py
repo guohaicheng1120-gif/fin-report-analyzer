@@ -41,6 +41,7 @@ ITEMS: List[FinancialItem] = [
     FinancialItem("admin_expense", "管理费用", "income", ["管理费用"]),
     FinancialItem("rd_expense", "研发费用", "income", ["研发费用"]),
     FinancialItem("finance_expense", "财务费用", "income", ["财务费用"]),
+    FinancialItem("interest_expense", "利息费用", "income", ["利息费用"]),
     FinancialItem("operating_profit", "营业利润", "income", ["营业利润"]),
     FinancialItem("total_profit", "利润总额", "income", ["利润总额"]),
     FinancialItem("income_tax", "所得税费用", "income", ["所得税费用", "所得税"]),

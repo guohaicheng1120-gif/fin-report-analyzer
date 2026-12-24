@@ -1,10 +1,19 @@
-from app.analysis.indicators import INDICATORS, CATEGORIES, compute_indicators, compute_scores
+from app.analysis.indicators import (
+    CATEGORIES,
+    INDICATORS,
+    compute_cagr,
+    compute_dupont,
+    compute_indicators,
+    compute_scores,
+)
 from app.analysis.risk import detect_risks
 
 CUR = {
-    "cash": 50.0, "accounts_receivable": 20.0, "inventory": 30.0, "current_assets": 150.0, "total_assets": 300.0,
+    "cash": 50.0, "accounts_receivable": 20.0, "inventory": 30.0, "current_assets": 150.0,
+    "fixed_assets": 100.0, "total_assets": 300.0,
     "current_liabilities": 100.0, "total_liabilities": 180.0, "total_equity": 120.0, "parent_equity": 110.0,
-    "revenue": 200.0, "operating_cost": 150.0, "operating_profit": 25.0, "net_profit": 20.0, "parent_net_profit": 18.0,
+    "revenue": 200.0, "operating_cost": 150.0, "operating_profit": 25.0, "total_profit": 24.0,
+    "interest_expense": 4.0, "net_profit": 20.0, "parent_net_profit": 18.0,
     "selling_expense": 5.0, "admin_expense": 5.0, "operating_cash_flow": 8.0, "capex": 3.0,
 }
 PREV = {
@@ -14,9 +23,23 @@ PREV = {
 
 
 def test_indicator_count():
-    # 技术指标：五类共不少于 15 项
-    assert len(INDICATORS) >= 15
+    # 技术指标：五类共不少于 25 项（任务书最终版要求）
+    assert len(INDICATORS) >= 25
     assert {i.category for i in INDICATORS} == set(CATEGORIES)
+
+
+def test_interest_coverage_cagr_and_dupont():
+    v = compute_indicators(CUR, PREV)
+    # 利息保障倍数 = (24 + 4) / 4 = 7.0
+    assert v["interest_coverage"] == 7.0
+    assert v["financial_leverage"] == 2.5
+    # 三年复合增速：100 -> 133.1 = 10%
+    assert abs(compute_cagr(133.1, 100.0, 3) - 10.0) < 0.01
+    # 杜邦恒等式：ROE = 销售净利率 × 总资产周转率 × 权益乘数
+    dp = compute_dupont(CUR, PREV)
+    c = dp["current"]
+    assert abs(c["roe"] - c["check_product"]) < 0.05
+    assert c["roe"] == round(20 / 110 * 100, 2)
 
 
 def test_indicator_values():

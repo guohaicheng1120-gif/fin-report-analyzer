@@ -56,7 +56,8 @@ def build_data_summary(meta: dict, financials: Dict[str, dict], indicators: List
     for key, v in financials.items():
         if v.get("current") is None:
             continue
-        lines.append(f"- {v['name']}：{fmt_amount(v['current'])} / {fmt_amount(v.get('previous'))}")
+        pg = f"（第{v['page']}页）" if v.get("page") else ""
+        lines.append(f"- {v['name']}{pg}：{fmt_amount(v['current'])} / {fmt_amount(v.get('previous'))}")
     lines.append("\n【财务指标】（本期 / 上期）")
     for row in indicators:
         if row.get("value") is None:
@@ -90,13 +91,14 @@ ANALYSIS_PROMPT = """请根据以下资料，撰写一份该公司年度财务�
 
 要求：
 1. 使用 Markdown 格式，包含以下章节：
-   ## 一、经营概况（主营业务、收入与利润变化及原因）
-   ## 二、财务状况评价（分别从偿债能力、盈利能力、营运能力、成长能力、现金流量五个方面，引用具体指标数值进行评价）
+   ## 一、经营概况与盈利可持续性（主营业务、收入与利润变化及原因、利润与现金流匹配情况）
+   ## 二、财务状况评价与杜邦拆解（分别从盈利能力、成长能力、偿债能力、营运能力、现金流质量五个方面，引用具体指标数值并结合杜邦分解说明 ROE 驱动因素）
    ## 三、风险提示（结合风险信号与原文，列出 3~5 条主要风险）
-   ## 四、总结（100 字以内的总体评价）
-2. 引用数字时保留两位小数，金额使用“亿元”。
-3. 总字数 1000~1800 字。
-4. 本报告仅供学习研究，不构成投资建议，请在末尾注明。"""
+   ## 四、总结（100 字以内的总体基本面判断）
+2. 所有引用的核心财务数据与原文论据必须标注来源页码，例如（第58页），确保结论可核查。
+3. 引用数字时保留两位小数，金额使用“亿元”。
+4. 总字数 1000~1800 字。
+5. 本报告仅供学习研究，不构成投资建议，请在末尾注明。"""
 
 
 def generate_analysis(meta: dict, financials: Dict[str, dict], indicators: List[dict], risks: List[dict],

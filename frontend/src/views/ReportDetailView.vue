@@ -26,7 +26,7 @@
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap" class="no-print">
             <router-link v-if="report.stock_code" :to="{ path: '/compare', query: { code: report.stock_code } }" class="btn">
-              多年度对比
+              趋势与同业对比
             </router-link>
             <button v-if="report.status === 'done'" class="btn" @click="onExportCsv">导出 Excel(CSV)</button>
             <button v-if="report.status === 'done'" class="btn" @click="onExportMd">导出报告(.md)</button>
@@ -50,7 +50,7 @@
             :key="t.key"
             class="tab-btn"
             :class="{ active: activeTab === t.key }"
-            @click="activeTab = t.key"
+            @click="switchTab(t.key)"
           >
             {{ t.label }}
           </button>
@@ -96,7 +96,7 @@
           </div>
         </div>
 
-        <!-- Tab 2: 财务数据 -->
+        <!-- Tab 2: 财务数据（含原文页码引用） -->
         <div v-if="activeTab === 'financials'">
           <div class="card" v-for="st in statements" :key="st.key">
             <div class="card-title">
@@ -111,6 +111,7 @@
                     <th class="num">本期金额</th>
                     <th class="num">上期金额</th>
                     <th class="num">同比变化</th>
+                    <th>原文引用</th>
                     <th>提取来源</th>
                   </tr>
                 </thead>
@@ -120,6 +121,7 @@
                     <td class="num">{{ fmtAmount(item.current) }}</td>
                     <td class="num">{{ fmtAmount(item.previous) }}</td>
                     <td class="num" :class="yoyClass(item.current, item.previous)">{{ fmtYoY(item.current, item.previous) }}</td>
+                    <td class="muted">{{ item.page ? `第 ${item.page} 页` : '—' }}</td>
                     <td class="muted">{{ sourceMap[item.source] || item.source || '—' }}</td>
                   </tr>
                 </tbody>
@@ -128,12 +130,52 @@
           </div>
         </div>
 
-        <!-- Tab 3: 财务指标 -->
+        <!-- Tab 3: 财务指标与杜邦分解 -->
         <div v-if="activeTab === 'indicators'">
+          <!-- 杜邦分析分解 -->
+          <div class="card" v-if="dupont">
+            <div class="card-title">
+              <span>杜邦分析分解（DuPont Analysis）</span>
+              <span class="muted">{{ dupont.formula }}</span>
+            </div>
+            <div class="dupont-flow">
+              <div class="dupont-node dupont-root">
+                <div class="kpi-label">净资产收益率 (ROE)</div>
+                <div class="kpi-value">{{ fmtNum(dupont.current.roe, '%') }}</div>
+                <div class="kpi-sub">上期 {{ fmtNum(dupont.previous.roe, '%') }} · 归母 ROE {{ fmtNum(dupont.current.roe_parent, '%') }}</div>
+              </div>
+              <div class="dupont-op">=</div>
+              <div class="dupont-node">
+                <div class="kpi-label">销售净利率</div>
+                <div class="kpi-value">{{ fmtNum(dupont.current.net_margin, '%') }}</div>
+                <div class="kpi-sub">上期 {{ fmtNum(dupont.previous.net_margin, '%') }}</div>
+              </div>
+              <div class="dupont-op">×</div>
+              <div class="dupont-node">
+                <div class="kpi-label">总资产周转率</div>
+                <div class="kpi-value">{{ fmtNum(dupont.current.asset_turnover, ' 次') }}</div>
+                <div class="kpi-sub">上期 {{ fmtNum(dupont.previous.asset_turnover, ' 次') }}</div>
+              </div>
+              <div class="dupont-op">×</div>
+              <div class="dupont-node">
+                <div class="kpi-label">权益乘数</div>
+                <div class="kpi-value">{{ fmtNum(dupont.current.equity_multiplier, ' 倍') }}</div>
+                <div class="kpi-sub">上期 {{ fmtNum(dupont.previous.equity_multiplier, ' 倍') }}</div>
+              </div>
+            </div>
+            <div class="alert alert-info" style="margin:14px 0 0">
+              <strong>驱动归因：</strong>{{ dupont.driver_summary }}
+              <span v-if="dupont.current.check_product != null" class="muted" style="margin-left:8px">
+                （三因子乘积核验：{{ dupont.current.check_product }}%）
+              </span>
+            </div>
+          </div>
+
           <div class="card">
             <div class="card-title">核心盈利与偿债指标对比（本期 vs 上期）</div>
             <EChartBox :option="indicatorBarOption" height="300px" />
           </div>
+
           <div class="card">
             <div class="card-title" style="flex-wrap:wrap">
               <span>全部财务指标（{{ filteredIndicators.length }} 项）</span>
@@ -174,12 +216,277 @@
           </div>
         </div>
 
-        <!-- Tab 4: 智能分析报告 -->
+        <!-- Tab 4: 估值分析（近5年分位 + 申万二级行业对比） -->
+        <div v-if="activeTab === 'valuation'">
+          <div v-if="!report.stock_code" class="card muted">该财报未识别到 6 位 A 股股票代码，无法自动拉取估值行情。</div>
+          <div v-else-if="valLoading" class="card muted">正在拉取最新行情、近 5 年历史估值分位及申万二级行业对比数据…</div>
+          <template v-else-if="valuation">
+            <div v-if="valuation.market_error" class="alert alert-error">{{ valuation.market_error }}（可在下方手动输入股价与总股本进行测算）</div>
+
+            <!-- 综合估值结论横幅 -->
+            <div class="card">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap">
+                <div>
+                  <div class="muted" style="margin-bottom:4px">
+                    所属申万二级行业：<strong>{{ valuation.industry_name }}</strong>（样本 {{ valuation.industry_peer_count }} 家）
+                    <span v-if="valuation.trade_date"> · 行情截止：{{ valuation.trade_date }}</span>
+                  </div>
+                  <div style="font-size:15px">{{ valuation.assessment.summary }}</div>
+                </div>
+                <div class="val-rating" :class="`rating-${valuation.assessment.rating_code}`">
+                  <div style="font-size:12px;opacity:.8">综合估值分档</div>
+                  <div style="font-size:24px;font-weight:700">{{ valuation.assessment.rating }}</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 6 项核心估值指标 -->
+            <div class="grid-3" style="margin-bottom:20px">
+              <div class="kpi-card">
+                <div class="kpi-label">总市值 / 股价</div>
+                <div class="kpi-value">{{ fmtNum(valuation.quote.market_cap_yi, ' 亿元') }}</div>
+                <div class="kpi-sub">股价 {{ fmtNum(valuation.quote.price, ' 元') }} × 总股本 {{ fmtNum(valuation.quote.total_shares_yi, ' 亿股') }}</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-label">市盈率 PE (TTM)</div>
+                <div class="kpi-value">{{ fmtNum(valuation.metrics.pe_ttm, ' 倍') }}</div>
+                <div class="kpi-sub">近5年分位 {{ fmtNum(valuation.history_5y.pe.percentile, '%') }} · 年报静态 {{ fmtNum(valuation.metrics.pe_report, ' 倍') }}</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-label">市净率 PB (MRQ)</div>
+                <div class="kpi-value">{{ fmtNum(valuation.metrics.pb, ' 倍') }}</div>
+                <div class="kpi-sub">近5年分位 {{ fmtNum(valuation.history_5y.pb.percentile, '%') }} · 年报核算 {{ fmtNum(valuation.metrics.pb_report, ' 倍') }}</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-label">市销率 PS (TTM)</div>
+                <div class="kpi-value">{{ fmtNum(valuation.metrics.ps, ' 倍') }}</div>
+                <div class="kpi-sub">近5年分位 {{ fmtNum(valuation.history_5y.ps.percentile, '%') }} · 年报核算 {{ fmtNum(valuation.metrics.ps_report, ' 倍') }}</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-label">股息率</div>
+                <div class="kpi-value">{{ fmtNum(valuation.metrics.dividend_yield, '%') }}</div>
+                <div class="kpi-sub">{{ valuation.metrics.dividend_note }}</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-label">PEG</div>
+                <div class="kpi-value">{{ fmtNum(valuation.metrics.peg, '') }}</div>
+                <div class="kpi-sub">{{ valuation.metrics.peg_source }}</div>
+              </div>
+            </div>
+
+            <!-- 近 5 年历史估值走势图 + 申万二级行业对比 -->
+            <div class="grid-2">
+              <div class="card">
+                <div class="card-title">
+                  <span>近 5 年历史估值走势与分位线</span>
+                  <div class="pill-group">
+                    <button v-for="m in ['pe','pb','ps']" :key="m" class="pill-btn" :class="{ active: valChartMetric === m }" @click="valChartMetric = m">
+                      {{ m.toUpperCase() }}
+                    </button>
+                  </div>
+                </div>
+                <EChartBox v-if="valuation.history_5y.series.length" :option="valHistoryOption" height="320px" />
+                <div v-else class="muted" style="padding:40px 0;text-align:center">暂无近 5 年历史序列数据</div>
+              </div>
+
+              <div class="card">
+                <div class="card-title">申万二级行业对比（{{ valuation.industry_name }}）</div>
+                <EChartBox :option="valIndustryOption" height="320px" />
+              </div>
+            </div>
+
+            <!-- 行业估值统计与头部同业表 -->
+            <div class="card">
+              <div class="card-title">与历史分位及申万二级行业均值/中位数明细对照</div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>估值指标</th>
+                      <th class="num">当前值</th>
+                      <th class="num">近5年分位</th>
+                      <th class="num">近5年中位数</th>
+                      <th class="num">相对历史中位</th>
+                      <th class="num">行业均值</th>
+                      <th class="num">行业中位数</th>
+                      <th class="num">相对行业中位</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="r in valCompareRows" :key="r.name">
+                      <td><strong>{{ r.name }}</strong></td>
+                      <td class="num">{{ fmtNum(r.cur) }}</td>
+                      <td class="num">{{ fmtNum(r.hist.percentile, '%') }}</td>
+                      <td class="num">{{ fmtNum(r.hist.median) }}</td>
+                      <td class="num">{{ r.hist.vs_median_pct != null ? `${r.hist.vs_median_pct > 0 ? '+' : ''}${r.hist.vs_median_pct}%` : '—' }}</td>
+                      <td class="num">{{ fmtNum(r.ind.mean) }}</td>
+                      <td class="num">{{ fmtNum(r.ind.median) }}</td>
+                      <td class="num">{{ r.ind.vs_median_pct != null ? `${r.ind.vs_median_pct > 0 ? '+' : ''}${r.ind.vs_median_pct}%` : '—' }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- 申万二级行业头部同业对照表 -->
+            <div class="card" v-if="valuation.industry.top_peers?.length">
+              <div class="card-title">
+                <span>所属申万二级行业「{{ valuation.industry_name }}」代表公司估值对照</span>
+                <span class="muted">按总市值降序前 {{ valuation.industry.top_peers.length }} 家</span>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>股票代码</th>
+                      <th>公司简称</th>
+                      <th class="num">总市值（亿元）</th>
+                      <th class="num">PE (TTM)</th>
+                      <th class="num">PB</th>
+                      <th class="num">PS</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr
+                      v-for="p in valuation.industry.top_peers"
+                      :key="p.code"
+                      :style="p.code === report.stock_code ? 'background:var(--primary-soft);font-weight:600' : ''"
+                    >
+                      <td><code>{{ p.code }}</code></td>
+                      <td>{{ p.name }}<span v-if="p.code === report.stock_code" class="badge badge-done" style="margin-left:6px">本公司</span></td>
+                      <td class="num">{{ fmtNum(p.market_cap_yi) }}</td>
+                      <td class="num">{{ fmtNum(p.pe_ttm) }}</td>
+                      <td class="num">{{ fmtNum(p.pb) }}</td>
+                      <td class="num">{{ fmtNum(p.ps) }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- 手工情景测算 / 离线兜底 -->
+            <div class="card no-print">
+              <div class="card-title">
+                <span>自定义股价 / 股本情景测算（离线兜底）</span>
+                <button class="btn btn-sm" @click="resetManualValuation">恢复实时行情</button>
+              </div>
+              <form @submit.prevent="loadValuation(true)" style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
+                <div>
+                  <div class="muted" style="margin-bottom:4px">测算股价（元）</div>
+                  <input v-model.number="manualVal.price" type="number" step="0.01" class="search-input" style="width:140px" placeholder="如 1500" />
+                </div>
+                <div>
+                  <div class="muted" style="margin-bottom:4px">总股本（亿股，可选）</div>
+                  <input v-model.number="manualVal.total_shares_yi" type="number" step="0.0001" class="search-input" style="width:160px" placeholder="留空用行情股本" />
+                </div>
+                <div>
+                  <div class="muted" style="margin-bottom:4px">每股股息（元，可选）</div>
+                  <input v-model.number="manualVal.dividend" type="number" step="0.01" class="search-input" style="width:150px" placeholder="留空用历史分红" />
+                </div>
+                <button type="submit" class="btn btn-primary">重新测算估值</button>
+              </form>
+            </div>
+          </template>
+        </div>
+
+        <!-- Tab 5: 近三年盈利可持续性判定 -->
+        <div v-if="activeTab === 'sustainability'">
+          <div v-if="!report.stock_code" class="card muted">该财报未识别到股票代码，无法汇总多年度数据进行盈利可持续性判定。</div>
+          <div v-else-if="susLoading" class="card muted">正在汇总近三年及以上财报数据并计算盈利可持续性…</div>
+          <template v-else-if="sustainability">
+            <div class="card">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap">
+                <div>
+                  <div class="muted" style="margin-bottom:4px">
+                    评估区间：{{ sustainability.years.join(' / ') }}（共 {{ sustainability.years.length }} 年）
+                  </div>
+                  <div style="font-size:15px">{{ sustainability.summary }}</div>
+                </div>
+                <div class="val-rating" :class="`sus-${sustainability.level}`">
+                  <div style="font-size:12px;opacity:.8">可持续性得分</div>
+                  <div style="font-size:24px;font-weight:700">{{ sustainability.score }} / 100</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="grid-4" style="margin-bottom:20px">
+              <div class="kpi-card">
+                <div class="kpi-label">营收 {{ sustainability.cagr_span_years }} 年复合增速</div>
+                <div class="kpi-value">{{ fmtNum(sustainability.revenue_cagr, '%') }}</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-label">净利润 {{ sustainability.cagr_span_years }} 年复合增速</div>
+                <div class="kpi-value">{{ fmtNum(sustainability.net_profit_cagr, '%') }}</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-label">经营现金流复合增速</div>
+                <div class="kpi-value">{{ fmtNum(sustainability.ocf_cagr, '%') }}</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-label">近 3 年累计净现比</div>
+                <div class="kpi-value">{{ fmtNum(sustainability.cumulative_cash_to_profit, ' 倍') }}</div>
+              </div>
+            </div>
+
+            <div class="grid-2">
+              <div class="card">
+                <div class="card-title">营收、净利润与经营现金流匹配趋势（亿元）</div>
+                <EChartBox :option="susChartOption" height="320px" />
+              </div>
+              <div class="card">
+                <div class="card-title">四维度可核查判定依据</div>
+                <div v-for="c in sustainability.checks" :key="c.dimension" style="padding:10px 0;border-bottom:1px solid var(--border)">
+                  <div style="display:flex;justify-content:space-between;margin-bottom:4px">
+                    <strong>{{ c.dimension }}</strong>
+                    <span class="badge" :class="c.status === 'pass' ? 'badge-done' : c.status === 'warn' ? 'badge-medium' : 'badge-high'">
+                      {{ c.score }} / {{ c.max_score }} 分
+                    </span>
+                  </div>
+                  <div class="muted">{{ c.detail }}</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-title">逐年关键盈利与现金流核查明细（含引用依据）</div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>年度</th>
+                      <th class="num">营业收入</th>
+                      <th class="num">净利润</th>
+                      <th class="num">经营现金流</th>
+                      <th class="num">净现比</th>
+                      <th class="num">毛利率</th>
+                      <th class="num">ROE</th>
+                      <th>数据来源引用</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="row in sustainability.series" :key="row.year">
+                      <td><strong>{{ row.year }}</strong></td>
+                      <td class="num">{{ fmtAmount(row.revenue) }}</td>
+                      <td class="num">{{ fmtAmount(row.net_profit) }}</td>
+                      <td class="num">{{ fmtAmount(row.operating_cash_flow) }}</td>
+                      <td class="num">{{ fmtNum(row.cash_to_profit, ' 倍') }}</td>
+                      <td class="num">{{ fmtNum(row.gross_margin, '%') }}</td>
+                      <td class="num">{{ fmtNum(row.roe, '%') }}</td>
+                      <td class="muted">{{ row.citation }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </template>
+        </div>
+
+        <!-- Tab 6: 智能分析报告 -->
         <div v-if="activeTab === 'analysis'" class="card">
           <div class="markdown-body" v-html="analysisHtml"></div>
         </div>
 
-        <!-- Tab 5: 财报问答 (RAG 流式) -->
+        <!-- Tab 7: 财报问答 (RAG 流式) -->
         <div v-if="activeTab === 'chat'" class="card">
           <div class="card-title">
             <span>财报智能问答（BM25 检索增强 + SSE 流式输出）</span>
@@ -235,7 +542,14 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { marked } from 'marked'
-import { downloadExport, getReport, reanalyzeReport, streamChatWithReport } from '../api/client'
+import {
+  downloadExport,
+  getCompanySustainability,
+  getCompanyValuation,
+  getReport,
+  reanalyzeReport,
+  streamChatWithReport,
+} from '../api/client'
 import EChartBox from '../components/EChartBox.vue'
 import { fmtAmount, fmtNum, fmtYoY } from '../utils/format'
 
@@ -247,21 +561,32 @@ const categoryFilter = ref('all')
 const chatBoxEl = ref(null)
 let timer = null
 
+// 估值与可持续性状态
+const valuation = ref(null)
+const valLoading = ref(false)
+const valChartMetric = ref('pe')
+const manualVal = ref({ price: null, total_shares_yi: null, dividend: null })
+
+const sustainability = ref(null)
+const susLoading = ref(false)
+
 const tabs = [
   { key: 'overview', label: '概览与风险' },
   { key: 'financials', label: '财务数据' },
-  { key: 'indicators', label: '财务指标' },
+  { key: 'indicators', label: '指标与杜邦分解' },
+  { key: 'valuation', label: '估值与行业对比' },
+  { key: 'sustainability', label: '盈利可持续性' },
   { key: 'analysis', label: '智能分析报告' },
   { key: 'chat', label: '财报问答 (RAG)' },
 ]
 
 const categoryFilters = [
   { key: 'all', label: '全部' },
-  { key: 'solvency', label: '偿债能力' },
   { key: 'profitability', label: '盈利能力' },
-  { key: 'operation', label: '营运能力' },
   { key: 'growth', label: '成长能力' },
-  { key: 'cashflow', label: '现金流量' },
+  { key: 'solvency', label: '偿债能力' },
+  { key: 'operation', label: '营运能力' },
+  { key: 'cashflow', label: '现金流质量' },
 ]
 
 const levelMap = { high: '高风险', medium: '中风险', low: '提示' }
@@ -276,6 +601,7 @@ const finItems = computed(() => report.value?.financials?.items || {})
 const sections = computed(() => report.value?.financials?.sections || {})
 const checks = computed(() => report.value?.financials?.checks || [])
 const indicatorRows = computed(() => report.value?.indicators?.items || [])
+const dupont = computed(() => report.value?.indicators?.dupont || null)
 const filteredIndicators = computed(() =>
   categoryFilter.value === 'all'
     ? indicatorRows.value
@@ -306,7 +632,7 @@ const kpis = computed(() => {
     {
       label: '经营现金流净额',
       value: fmtAmount(f.operating_cash_flow?.current),
-      sub: `净利润现金含量 ${fmtNum(byKey.cash_to_profit?.value, '倍')}`,
+      sub: `经营现金流/净利润 ${fmtNum(byKey.cash_to_profit?.value, '倍')}`,
     },
     {
       label: 'ROE / 资产负债率',
@@ -333,7 +659,7 @@ const radarOption = computed(() => ({
       { name: '盈利能力', max: 100 },
       { name: '营运能力', max: 100 },
       { name: '成长能力', max: 100 },
-      { name: '现金流量', max: 100 },
+      { name: '现金流质量', max: 100 },
     ],
   },
   series: [
@@ -373,6 +699,123 @@ const indicatorBarOption = computed(() => {
   }
 })
 
+// 估值图表
+const valHistoryOption = computed(() => {
+  const m = valChartMetric.value
+  const series = valuation.value?.history_5y?.series || []
+  const stat = valuation.value?.history_5y?.[m] || {}
+  const markLines = []
+  if (stat.p20 != null) markLines.push({ yAxis: stat.p20, name: '20%分位', lineStyle: { color: '#059669', type: 'dashed' } })
+  if (stat.median != null) markLines.push({ yAxis: stat.median, name: '中位数', lineStyle: { color: '#d97706', type: 'dashed' } })
+  if (stat.p80 != null) markLines.push({ yAxis: stat.p80, name: '80%分位', lineStyle: { color: '#dc2626', type: 'dashed' } })
+  return {
+    tooltip: { trigger: 'axis' },
+    xAxis: { type: 'category', data: series.map((s) => s.date) },
+    yAxis: { type: 'value', scale: true },
+    series: [
+      {
+        name: m.toUpperCase(),
+        type: 'line',
+        showSymbol: false,
+        data: series.map((s) => s[m]),
+        lineStyle: { color: '#2563eb', width: 2 },
+        markLine: { silent: true, symbol: 'none', data: markLines },
+      },
+    ],
+  }
+})
+
+const valIndustryOption = computed(() => {
+  const v = valuation.value
+  if (!v) return {}
+  return {
+    tooltip: { trigger: 'axis' },
+    legend: { data: ['本公司', '行业中位数', '行业均值'] },
+    xAxis: { type: 'category', data: ['PE(TTM)', 'PB', 'PS'] },
+    yAxis: { type: 'value' },
+    series: [
+      { name: '本公司', type: 'bar', data: [v.metrics.pe_ttm, v.metrics.pb, v.metrics.ps], itemStyle: { color: '#2563eb' } },
+      { name: '行业中位数', type: 'bar', data: [v.industry.pe.median, v.industry.pb.median, v.industry.ps.median], itemStyle: { color: '#10b981' } },
+      { name: '行业均值', type: 'bar', data: [v.industry.pe.mean, v.industry.pb.mean, v.industry.ps.mean], itemStyle: { color: '#f59e0b' } },
+    ],
+  }
+})
+
+const valCompareRows = computed(() => {
+  const v = valuation.value
+  if (!v) return []
+  return [
+    { name: 'PE (TTM)', cur: v.metrics.pe_ttm, hist: v.history_5y.pe, ind: v.industry.pe },
+    { name: 'PB (MRQ)', cur: v.metrics.pb, hist: v.history_5y.pb, ind: v.industry.pb },
+    { name: 'PS (TTM)', cur: v.metrics.ps, hist: v.history_5y.ps, ind: v.industry.ps },
+  ]
+})
+
+// 盈利可持续性三线趋势图
+const susChartOption = computed(() => {
+  const rows = sustainability.value?.series || []
+  const toYi = (v) => (v == null ? null : Number((v / 1e8).toFixed(2)))
+  return {
+    tooltip: { trigger: 'axis' },
+    legend: { data: ['营业收入', '净利润', '经营现金流净额'] },
+    xAxis: { type: 'category', data: rows.map((r) => r.year) },
+    yAxis: { type: 'value', name: '亿元' },
+    series: [
+      { name: '营业收入', type: 'bar', data: rows.map((r) => toYi(r.revenue)), itemStyle: { color: '#3b82f6' } },
+      { name: '净利润', type: 'line', smooth: true, data: rows.map((r) => toYi(r.net_profit)), lineStyle: { width: 3, color: '#10b981' } },
+      { name: '经营现金流净额', type: 'line', smooth: true, data: rows.map((r) => toYi(r.operating_cash_flow)), lineStyle: { width: 3, type: 'dashed', color: '#f59e0b' } },
+    ],
+  }
+})
+
+async function switchTab(key) {
+  activeTab.value = key
+  if (key === 'valuation' && !valuation.value && report.value?.stock_code) {
+    await loadValuation(false)
+  } else if (key === 'sustainability' && !sustainability.value && report.value?.stock_code) {
+    await loadSustainability()
+  }
+}
+
+async function loadValuation(useManual = false) {
+  if (!report.value?.stock_code) return
+  valLoading.value = true
+  error.value = ''
+  try {
+    const params = {}
+    if (useManual) {
+      if (manualVal.value.price > 0) params.price = manualVal.value.price
+      if (manualVal.value.total_shares_yi > 0) params.total_shares_yi = manualVal.value.total_shares_yi
+      if (manualVal.value.dividend >= 0 && manualVal.value.dividend !== null && manualVal.value.dividend !== '') {
+        params.dividend = manualVal.value.dividend
+      }
+    }
+    valuation.value = await getCompanyValuation(report.value.stock_code, params)
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    valLoading.value = false
+  }
+}
+
+async function resetManualValuation() {
+  manualVal.value = { price: null, total_shares_yi: null, dividend: null }
+  await loadValuation(false)
+}
+
+async function loadSustainability() {
+  if (!report.value?.stock_code) return
+  susLoading.value = true
+  error.value = ''
+  try {
+    sustainability.value = await getCompanySustainability(report.value.stock_code)
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    susLoading.value = false
+  }
+}
+
 function renderMd(md) {
   return marked.parse(md || '')
 }
@@ -386,7 +829,7 @@ const chatLoading = ref(false)
 const presetQuestions = [
   '公司的主营业务和核心产品是什么？',
   '本期营业收入和净利润变化的主要原因是什么？',
-  '公司研发投入和未来发展战略如何？',
+  '公司盈利是否具有可持续性？现金流匹配情况如何？',
   '年报中提示了哪些主要经营风险？',
 ]
 
@@ -488,6 +931,53 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+@media (max-width: 900px) {
+  .grid-3 {
+    grid-template-columns: 1fr;
+  }
+}
+.dupont-flow {
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.dupont-node {
+  flex: 1;
+  min-width: 170px;
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 14px;
+}
+.dupont-root {
+  background: var(--primary-soft);
+  border-color: #93c5fd;
+}
+.dupont-op {
+  display: flex;
+  align-items: center;
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--muted);
+}
+.val-rating {
+  min-width: 120px;
+  text-align: center;
+  padding: 12px 20px;
+  border-radius: 10px;
+  color: #fff;
+}
+.rating-undervalued, .sus-high { background: #059669; }
+.rating-fair, .sus-medium { background: #2563eb; }
+.rating-overvalued, .sus-low { background: #dc2626; }
+.rating-unknown { background: #6b7280; }
+
 .chat-box {
   border: 1px solid var(--border);
   border-radius: 10px;

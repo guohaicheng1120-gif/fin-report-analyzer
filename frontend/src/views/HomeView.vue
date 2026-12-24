@@ -1,6 +1,7 @@
 <template>
   <div>
     <div v-if="error" class="alert alert-error">{{ error }}</div>
+    <div v-if="notice" class="alert alert-info">{{ notice }}</div>
 
     <!-- 顶部统计概览 -->
     <div class="grid-4" style="margin-bottom:20px" v-if="stats">
@@ -12,12 +13,12 @@
       <div class="kpi-card kpi-accent-teal">
         <div class="kpi-label">覆盖上市公司</div>
         <div class="kpi-value">{{ stats.company_count }} <span class="muted" style="font-size:14px">家</span></div>
-        <div class="kpi-sub">支持多年度趋势与跨公司对比</div>
+        <div class="kpi-sub">支持估值分位、可持续性与横向对比</div>
       </div>
       <div class="kpi-card kpi-accent-indigo">
         <div class="kpi-label">平均解析耗时</div>
         <div class="kpi-value">{{ stats.avg_parse_seconds != null ? `${stats.avg_parse_seconds}s` : '—' }}</div>
-        <div class="kpi-sub">目标 ≤ 120s（异步队列处理）</div>
+        <div class="kpi-sub">巨潮自动抓取 + 异步队列解析</div>
       </div>
       <div class="kpi-card kpi-accent-amber">
         <div class="kpi-label">识别高风险信号</div>
@@ -26,29 +27,91 @@
       </div>
     </div>
 
-    <!-- 上传区 -->
+    <!-- 财报导入区：巨潮资讯自动获取 / 手动上传 PDF -->
     <div class="card">
-      <div class="card-title">
-        <span>上传上市公司财报（PDF）</span>
-        <span class="muted">支持上交所 / 深交所 A 股年报及季报，单文件 ≤ 50MB，支持多选批量上传</span>
+      <div class="tabs" style="margin-bottom:16px">
+        <button class="tab-btn" :class="{ active: importMode === 'cninfo' }" @click="importMode = 'cninfo'">
+          🌐 巨潮资讯网自动获取年报
+        </button>
+        <button class="tab-btn" :class="{ active: importMode === 'upload' }" @click="importMode = 'upload'">
+          📄 本地手动上传 PDF
+        </button>
       </div>
-      <div
-        class="dropzone"
-        :class="{ active: dragging }"
-        @dragover.prevent="dragging = true"
-        @dragleave.prevent="dragging = false"
-        @drop.prevent="onDrop"
-        @click="fileInput && fileInput.click()"
-      >
-        <input ref="fileInput" type="file" accept=".pdf" multiple hidden @change="onFileSelect" />
-        <div style="font-size:30px;margin-bottom:6px">📄</div>
-        <div v-if="!uploading">
-          <strong>点击选择或拖拽 PDF 财报到此处</strong>
-          <div class="muted" style="margin-top:4px">上传后系统自动解析三大报表、计算 23 项财务指标、识别风险并生成智能分析报告</div>
+
+      <!-- 模式 1：巨潮资讯自动获取 -->
+      <div v-if="importMode === 'cninfo'">
+        <form @submit.prevent="onCninfoSearch" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px">
+          <input
+            v-model.trim="cnQuery"
+            type="text"
+            placeholder="输入 A 股代码、公司简称或拼音（如 600519、贵州茅台、宁德时代）…"
+            class="cn-input"
+          />
+          <button type="submit" class="btn btn-primary" :disabled="cnSearching || !cnQuery">
+            {{ cnSearching ? '检索中…' : '搜索上市公司' }}
+          </button>
+        </form>
+
+        <!-- 搜索结果 -->
+        <div v-if="cnStocks.length" style="margin-bottom:14px">
+          <div class="muted" style="margin-bottom:6px">请选择要查询年报的公司：</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button
+              v-for="s in cnStocks"
+              :key="s.code"
+              class="btn btn-sm"
+              :class="{ 'btn-primary': selectedStock?.code === s.code }"
+              @click="onSelectStock(s)"
+            >
+              {{ s.name }} ({{ s.code }})
+            </button>
+          </div>
         </div>
-        <div v-else>
-          <strong>正在上传：{{ uploadName }} ({{ uploadPct }}%)</strong>
-          <div class="progress-bar"><div class="progress-fill" :style="{ width: `${uploadPct}%` }"></div></div>
+
+        <!-- 年报公告列表 -->
+        <div v-if="cnLoadingAnns" class="muted">正在从巨潮资讯网查询历年年度报告…</div>
+        <div v-else-if="cnAnns.length" class="cn-anns-box">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px">
+            <strong>{{ selectedStock?.name }}（{{ selectedStock?.code }}）近年正式年度报告（默认勾选近 3 年以支持盈利可持续性判定）：</strong>
+            <button
+              class="btn btn-primary btn-sm"
+              :disabled="!pickedAnns.length || cnFetching"
+              @click="onCninfoFetch"
+            >
+              {{ cnFetching ? '正在从巨潮下载入库…' : `一键抓取并解析（已选 ${pickedAnns.length} 份）` }}
+            </button>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:6px">
+            <label v-for="a in cnAnns" :key="a.announcement_id" class="ann-row">
+              <input type="checkbox" :value="a.announcement_id" v-model="pickedAnns" />
+              <span class="badge badge-low">{{ a.year }} 年报</span>
+              <span>{{ a.title }}</span>
+              <span class="muted" style="margin-left:auto">发布日期：{{ a.publish_date }}</span>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <!-- 模式 2：本地手动上传 -->
+      <div v-else>
+        <div
+          class="dropzone"
+          :class="{ active: dragging }"
+          @dragover.prevent="dragging = true"
+          @dragleave.prevent="dragging = false"
+          @drop.prevent="onDrop"
+          @click="fileInput && fileInput.click()"
+        >
+          <input ref="fileInput" type="file" accept=".pdf" multiple hidden @change="onFileSelect" />
+          <div style="font-size:30px;margin-bottom:6px">📄</div>
+          <div v-if="!uploading">
+            <strong>点击选择或拖拽 PDF 财报到此处</strong>
+            <div class="muted" style="margin-top:4px">支持上交所 / 深交所 A 股年报及季报，单文件 ≤ 50MB，支持多选批量上传</div>
+          </div>
+          <div v-else>
+            <strong>正在上传：{{ uploadName }} ({{ uploadPct }}%)</strong>
+            <div class="progress-bar"><div class="progress-fill" :style="{ width: `${uploadPct}%` }"></div></div>
+          </div>
         </div>
       </div>
     </div>
@@ -81,7 +144,7 @@
       </div>
 
       <div v-if="!reports.length" class="muted" style="text-align:center;padding:36px 0">
-        {{ searchText || statusFilter ? '没有符合筛选条件的财报。' : '暂无财报记录，请先上传一份 A 股上市公司财报 PDF。' }}
+        {{ searchText || statusFilter ? '没有符合筛选条件的财报。' : '暂无财报记录，请在上方从巨潮资讯网一键获取或手动上传 PDF。' }}
       </div>
       <div v-else class="table-wrap">
         <table>
@@ -141,17 +204,42 @@
 
 <script setup>
 import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { deleteReport, getReportStats, listReports, reprocessReport, uploadReport } from '../api/client'
+import {
+  deleteReport,
+  fetchCninfoReports,
+  getReportStats,
+  listCninfoAnnouncements,
+  listReports,
+  reprocessReport,
+  searchCninfo,
+  uploadReport,
+} from '../api/client'
 import { fmtFileSize, fmtTime } from '../utils/format'
 
 const reports = ref([])
 const stats = ref(null)
 const error = ref('')
+const notice = ref('')
+const importMode = ref('cninfo')
+
+// 巨潮资讯网自动获取状态
+const cnQuery = ref('')
+const cnSearching = ref(false)
+const cnStocks = ref([])
+const selectedStock = ref(null)
+const cnLoadingAnns = ref(false)
+const cnAnns = ref([])
+const pickedAnns = ref([])
+const cnFetching = ref(false)
+
+// 手动上传状态
 const dragging = ref(false)
 const uploading = ref(false)
 const uploadName = ref('')
 const uploadPct = ref(0)
 const fileInput = ref(null)
+
+// 列表筛选
 const searchText = ref('')
 const statusFilter = ref('')
 let timer = null
@@ -170,6 +258,70 @@ const statusFilters = [
   { value: 'processing', label: '解析中' },
   { value: 'failed', label: '失败' },
 ]
+
+async function onCninfoSearch() {
+  error.value = ''
+  notice.value = ''
+  cnSearching.value = true
+  cnAnns.value = []
+  selectedStock.value = null
+  try {
+    cnStocks.value = await searchCninfo(cnQuery.value)
+    if (!cnStocks.value.length) {
+      error.value = '未找到匹配的 A 股上市公司，请检查代码或名称'
+    } else if (cnStocks.value.length === 1) {
+      await onSelectStock(cnStocks.value[0])
+    }
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    cnSearching.value = false
+  }
+}
+
+async function onSelectStock(stock) {
+  error.value = ''
+  selectedStock.value = stock
+  cnLoadingAnns.value = true
+  cnAnns.value = []
+  pickedAnns.value = []
+  try {
+    cnAnns.value = await listCninfoAnnouncements(stock.code, stock.org_id, 5)
+    // 默认勾选最近 3 年年报（方便直接做近 3 年盈利可持续性与 3 年复合增速分析）
+    pickedAnns.value = cnAnns.value.slice(0, 3).map((a) => a.announcement_id)
+    if (!cnAnns.value.length) {
+      error.value = `未查到 ${stock.name} 的正式年度报告公告`
+    }
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    cnLoadingAnns.value = false
+  }
+}
+
+async function onCninfoFetch() {
+  const chosen = cnAnns.value.filter((a) => pickedAnns.value.includes(a.announcement_id))
+  if (!chosen.length) return
+  error.value = ''
+  notice.value = ''
+  cnFetching.value = true
+  try {
+    const items = chosen.map((a) => ({
+      code: a.code,
+      company_name: selectedStock.value?.name || a.company_name,
+      year: a.year,
+      title: a.title,
+      adjunct_url: a.adjunct_url,
+    }))
+    const created = await fetchCninfoReports(items)
+    notice.value = `已从巨潮资讯网成功获取 ${created.length} 份年报并进入后台解析队列！`
+    await load()
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    cnFetching.value = false
+  }
+}
 
 function onSearchInput() {
   if (searchTimer) clearTimeout(searchTimer)
@@ -259,6 +411,35 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.cn-input {
+  flex: 1;
+  min-width: 240px;
+  padding: 9px 14px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 14px;
+}
+.cn-input:focus {
+  outline: none;
+  border-color: var(--primary);
+}
+.cn-anns-box {
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 14px;
+}
+.ann-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 13px;
+  cursor: pointer;
+}
 .dropzone {
   border: 2px dashed #cbd5e1;
   border-radius: 12px;

@@ -128,4 +128,11 @@ export async function downloadExport(id, type, fallbackName) {
 
 export const listCompanies = () => api.get('/companies')
 export const getCompanyTrend = (stockCode) => api.get(`/companies/${stockCode}/trend`)
+export const getCompanyValuation = (stockCode, params) => api.get(`/companies/${stockCode}/valuation`, { params })
+export const getCompanySustainability = (stockCode) => api.get(`/companies/${stockCode}/sustainability`)
 export const compareReports = (ids) => api.get('/companies/compare', { params: { report_ids: ids.join(',') } })
+
+export const searchCninfo = (q) => api.get('/cninfo/search', { params: { q } })
+export const listCninfoAnnouncements = (code, orgId, limit = 5) =>
+  api.get('/cninfo/announcements', { params: { code, org_id: orgId, limit } })
+export const fetchCninfoReports = (items) => api.post('/cninfo/fetch', { items })

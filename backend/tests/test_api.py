@@ -126,5 +126,21 @@ def test_e2e_real_reports_and_user_isolation():
         assert peer.status_code == 200 and len(peer.json()["items"]) == 2
         assert client.get(f"/api/companies/compare?report_ids={ids[0]},{ids[1]}", headers=bob).status_code == 404
 
+        # 盈利可持续性 + 离线估值测算接口
+        sus = client.get("/api/companies/600519/sustainability", headers=alice)
+        assert sus.status_code == 200
+        assert sus.json()["enough_years"] is True
+        assert sus.json()["score"] >= 50
+
+        val = client.get(
+            "/api/companies/600519/valuation?offline=true&price=1500&total_shares_yi=12.5&dividend=50",
+            headers=alice,
+        )
+        assert val.status_code == 200
+        vj = val.json()
+        assert vj["quote"]["market_cap_yi"] == 18750.0
+        assert vj["metrics"]["pe_ttm"] is not None
+        assert vj["metrics"]["dividend_yield"] == round(50 / 1500 * 100, 2)
+
         for rid in ids:
             assert client.delete(f"/api/reports/{rid}", headers=alice).status_code == 200

@@ -4,7 +4,9 @@ from typing import Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
-from ..analysis.indicators import INDICATORS, compute_indicators
+from ..analysis.indicators import INDICATORS, compute_cagr, compute_indicators
+from ..analysis.sustainability import evaluate_sustainability
+from ..analysis.valuation import compute_valuation
 from ..auth import get_current_user
 from ..database import get_db
 from ..models import Report, User
@@ -109,6 +111,87 @@ def compare_reports(
     return {"items": series}
 
 
+def merge_yearly_values_with_citations(reports: List[Report]):
+    """汇总多年财务数据并记录每个年份的引用来源（报告 ID + 文件名/页码）。"""
+    merged = merge_yearly_values(reports)
+    citations = {}
+    for r in reports:
+        if not r.year:
+            continue
+        sections = (r.financials or {}).get("sections", {})
+        pages = sorted({p for plist in sections.values() for p in (plist or [])})
+        page_note = f"第{pages[0]}–{pages[-1]}页" if pages else ""
+        citations[r.year] = {
+            "report_id": r.id,
+            "source_desc": f"{r.year}年报（{r.filename} {page_note}）".strip(),
+        }
+        prev_y = r.year - 1
+        if prev_y not in citations:
+            citations[prev_y] = {
+                "report_id": r.id,
+                "source_desc": f"引自 {r.year}年报上期对比列（{page_note}）".strip(),
+            }
+    return merged, citations
+
+
+@router.get("/{stock_code}/sustainability", summary="近三年及以上盈利可持续性判定")
+def company_sustainability(stock_code: str, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    reports = (
+        db.query(Report)
+        .filter(Report.user_id == current_user.id, Report.stock_code == stock_code, Report.status == "done")
+        .order_by(Report.year, Report.id)
+        .all()
+    )
+    if not reports:
+        raise HTTPException(status_code=404, detail="未找到该公司的已分析财报")
+    merged, citations = merge_yearly_values_with_citations(reports)
+    return evaluate_sustainability(stock_code, reports[-1].company_name, merged, citations)
+
+
+@router.get("/{stock_code}/valuation", summary="估值分析（总市值/PE/PB/PS/股息率/PEG + 近5年分位 + 申万二级行业对比）")
+def company_valuation(
+    stock_code: str,
+    price: Optional[float] = Query(None, gt=0, description="可选：手工测算股价（元）"),
+    total_shares_yi: Optional[float] = Query(None, gt=0, description="可选：手工测算总股本（亿股）"),
+    dividend: Optional[float] = Query(None, ge=0, description="可选：手工测算每股股息（元）"),
+    offline: bool = Query(False, description="仅使用手工参数与已解析财报离线测算"),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    reports = (
+        db.query(Report)
+        .filter(Report.user_id == current_user.id, Report.stock_code == stock_code, Report.status == "done")
+        .order_by(Report.year, Report.id)
+        .all()
+    )
+    latest_fin = None
+    company_name = None
+    profit_cagr_3y = None
+    if reports:
+        company_name = reports[-1].company_name
+        merged = merge_yearly_values(reports)
+        years = sorted(merged)
+        if years:
+            latest_fin = merged[years[-1]]
+            span = min(3, len(years) - 1) if len(years) >= 2 else 0
+            if span >= 1:
+                profit_cagr_3y = compute_cagr(
+                    merged[years[-1]].get("net_profit"),
+                    merged[years[-1 - span]].get("net_profit"),
+                    span,
+                )
+    return compute_valuation(
+        stock_code=stock_code,
+        company_name=company_name,
+        latest_financials=latest_fin,
+        profit_cagr_3y=profit_cagr_3y,
+        manual_price=price,
+        manual_total_shares_yi=total_shares_yi,
+        manual_dividend=dividend,
+        fetch_market=not offline,
+    )
+
+
 @router.get("/{stock_code}/trend", summary="多年度财务趋势")
 def company_trend(stock_code: str, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     reports = (
@@ -123,7 +206,17 @@ def company_trend(stock_code: str, current_user: User = Depends(get_current_user
     years = sorted(merged)
     indicator_series = {i.key: [] for i in INDICATORS}
     for y in years:
-        values = compute_indicators(merged[y], merged.get(y - 1, {}))
+        cur_data = dict(merged[y])
+        if (y - 3) in merged:
+            cur_data["_revenue_cagr_3y"] = compute_cagr(
+                cur_data.get("revenue") or cur_data.get("total_revenue"),
+                merged[y - 3].get("revenue") or merged[y - 3].get("total_revenue"),
+                3,
+            )
+            cur_data["_net_profit_cagr_3y"] = compute_cagr(
+                cur_data.get("net_profit"), merged[y - 3].get("net_profit"), 3
+            )
+        values = compute_indicators(cur_data, merged.get(y - 1, {}))
         for k, v in values.items():
             indicator_series[k].append(v)
     return {

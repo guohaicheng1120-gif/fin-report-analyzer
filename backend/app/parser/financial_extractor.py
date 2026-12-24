@@ -217,6 +217,7 @@ def extract_financials(pdf_path: str, page_texts: List[str]) -> ExtractResult:
             "current": None,
             "previous": None,
             "source": None,
+            "page": None,
         }
 
     unit = None
@@ -226,10 +227,12 @@ def extract_financials(pdf_path: str, page_texts: List[str]) -> ExtractResult:
             result.sections[statement] = [i + 1 for i in page_idx]
             if not page_idx:
                 continue
-            texts, tables = [], []
+            texts, tables, page_line_map = [], [], []
             for i in page_idx:
                 page = pdf.pages[i]
-                texts.append(page.extract_text() or "")
+                pt = page.extract_text() or ""
+                texts.append(pt)
+                page_line_map.append((i + 1, pt))
                 try:
                     tables.extend(page.extract_tables())
                 except Exception:  # 个别页面表格解析失败不影响整体
@@ -242,13 +245,21 @@ def extract_financials(pdf_path: str, page_texts: List[str]) -> ExtractResult:
                 if m:
                     unit = m.group(1)
 
+            def _find_item_page(key_name: str) -> Optional[int]:
+                aliases = ITEM_BY_KEY[key_name].aliases
+                for pno, ptext in page_line_map:
+                    compact_p = _compact(ptext)
+                    if any(a in compact_p for a in aliases):
+                        return pno
+                return page_idx[0] + 1 if page_idx else None
+
             found = extract_from_lines(lines, statement)
             for key, (cur, prev) in found.items():
-                result.values[key].update(current=cur, previous=prev, source="text")
+                result.values[key].update(current=cur, previous=prev, source="text", page=_find_item_page(key))
             for key, (cur, prev) in extract_from_tables(tables, statement).items():
                 v = result.values[key]
                 if v["current"] is None and cur is not None:
-                    v.update(current=cur, previous=prev, source="table")
+                    v.update(current=cur, previous=prev, source="table", page=_find_item_page(key))
 
     result.unit = unit or "元"
     multiplier = UNIT_MULTIPLIER.get(result.unit, 1)

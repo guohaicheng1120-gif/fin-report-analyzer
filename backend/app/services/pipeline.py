@@ -5,7 +5,7 @@ import tempfile
 import time
 from typing import Dict, List, Optional
 
-from ..analysis.indicators import build_indicator_table, compute_indicators, compute_scores
+from ..analysis.indicators import build_indicator_table, compute_cagr, compute_dupont, compute_indicators, compute_scores
 from ..analysis.risk import detect_risks
 from ..database import SessionLocal
 from ..llm import retriever, service as llm
@@ -37,12 +37,48 @@ def split_periods(financials: Dict[str, dict]):
     return cur, prev
 
 
-def build_indicators(financials: Dict[str, dict]):
-    """返回 (指标数据 {"items", "scores"}, 风险列表)。"""
+def build_indicators(financials: Dict[str, dict], extra_cur: Optional[dict] = None):
+    """返回 (指标数据 {"items", "scores", "dupont"}, 风险列表)。"""
     cur, prev = split_periods(financials)
+    if extra_cur:
+        cur.update(extra_cur)
     rows = build_indicator_table(cur, prev)
     values = compute_indicators(cur, prev)
-    return {"items": rows, "scores": compute_scores(values)}, detect_risks(cur, prev, values)
+    dupont = compute_dupont(cur, prev)
+    return {"items": rows, "scores": compute_scores(values), "dupont": dupont}, detect_risks(cur, prev, values)
+
+
+def _lookup_3y_cagr(db, report: Report, cur_values: Dict[str, dict]) -> dict:
+    """若同用户已解析过该公司 3 年前的数据，自动计算营收与净利润三年复合增速(CAGR)。"""
+    if not report.stock_code or not report.year:
+        return {}
+    target_year = report.year - 3
+    peers = (
+        db.query(Report)
+        .filter(
+            Report.user_id == report.user_id,
+            Report.stock_code == report.stock_code,
+            Report.status == "done",
+            Report.id != report.id,
+        )
+        .all()
+    )
+    base_data = None
+    for p in peers:
+        items = (p.financials or {}).get("items") or {}
+        if p.year == target_year:
+            base_data = {k: v.get("current") for k, v in items.items()}
+            break
+        if p.year == target_year + 1 and base_data is None:
+            base_data = {k: v.get("previous") for k, v in items.items()}
+    if not base_data:
+        return {}
+    cur_rev = cur_values["revenue"]["current"] or cur_values["total_revenue"]["current"]
+    base_rev = base_data.get("revenue") or base_data.get("total_revenue")
+    return {
+        "_revenue_cagr_3y": compute_cagr(cur_rev, base_rev, 3),
+        "_net_profit_cagr_3y": compute_cagr(cur_values["net_profit"]["current"], base_data.get("net_profit"), 3),
+    }
 
 
 def collect_excerpts(chunks: List[tuple], limit_chars: int = 6000) -> List[dict]:
@@ -79,8 +115,16 @@ def process_report(report_id: int) -> None:
 
         _set(db, report, progress="解析 PDF 文本")
         doc = parse_document(tmp_path)
-        _set(db, report, company_name=doc.company_name, full_name=doc.full_name, stock_code=doc.stock_code,
-             year=doc.year, page_count=doc.page_count, progress="提取三大报表数据")
+        _set(
+            db,
+            report,
+            company_name=doc.company_name or report.company_name,
+            full_name=doc.full_name or report.full_name,
+            stock_code=doc.stock_code or report.stock_code,
+            year=doc.year or report.year,
+            page_count=doc.page_count,
+            progress="提取三大报表数据",
+        )
 
         result = extract_financials(tmp_path, doc.pages)
         missing_core = [k for k in CORE_KEYS if result.values[k]["current"] is None]
@@ -89,7 +133,8 @@ def process_report(report_id: int) -> None:
             apply_llm_values(result, llm.extract_missing_items(result.section_texts, missing_core))
 
         _set(db, report, progress="计算财务指标与风险识别")
-        indicators, risks = build_indicators(result.values)
+        extra_cagr = _lookup_3y_cagr(db, report, result.values)
+        indicators, risks = build_indicators(result.values, extra_cur=extra_cagr)
         financials_payload = {
             "unit": result.unit,
             "sections": result.sections,

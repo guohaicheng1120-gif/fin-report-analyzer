@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from .api import auth, companies, reports
+from .api import auth, cninfo, companies, reports
 from .config import settings
 from .database import init_db
 from .llm import service as llm
@@ -30,6 +30,7 @@ app.add_middleware(
 )
 
 app.include_router(auth.router)
+app.include_router(cninfo.router)
 app.include_router(reports.router)
 app.include_router(companies.router)
 
