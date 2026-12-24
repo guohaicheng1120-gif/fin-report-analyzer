@@ -52,25 +52,57 @@
     <!-- 模式二：多公司横向对比 -->
     <template v-else>
       <div class="card">
-        <div class="card-title">
-          <span>选择 2～5 份已完成财报进行横向对比</span>
-          <button
-            class="btn btn-primary btn-sm"
-            :disabled="pickedIds.length < 2 || pickedIds.length > 5 || peerLoading"
-            @click="runPeerCompare"
-          >
-            {{ peerLoading ? '对比中…' : `开始对比（已选 ${pickedIds.length} 份）` }}
-          </button>
+        <div class="card-title" style="flex-wrap:wrap">
+          <div>
+            <span>选择 2～5 份已完成财报进行横向对比</span>
+            <span class="muted" style="margin-left:8px;font-weight:400">按公司分行，点击年份即可勾选</span>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <button
+              v-if="latestCrossCompanyIds.length >= 2"
+              class="btn btn-sm"
+              @click="pickLatestPerCompany"
+            >
+              一键选各公司最新年报
+            </button>
+            <select v-if="allYears.length" v-model="quickYear" class="select select-sm" @change="pickByYear">
+              <option value="">按年份一键勾选…</option>
+              <option v-for="y in allYears" :key="y" :value="y">选中各公司 {{ y }} 年</option>
+            </select>
+            <button v-if="pickedIds.length" class="btn btn-sm" @click="pickedIds = []">清空</button>
+            <button
+              class="btn btn-primary btn-sm"
+              :disabled="pickedIds.length < 2 || pickedIds.length > 5 || peerLoading"
+              @click="runPeerCompare"
+            >
+              {{ peerLoading ? '对比中…' : `开始对比（已选 ${pickedIds.length}/5）` }}
+            </button>
+          </div>
         </div>
+
         <div v-if="doneReports.length < 2" class="muted">
           当前已完成的财报不足 2 份，请先上传至少 2 家公司（或 2 个报告期）的财报再进行横向对比。
         </div>
-        <div v-else class="peer-picker">
-          <label v-for="r in doneReports" :key="r.id" class="peer-chip" :class="{ checked: pickedIds.includes(r.id) }">
-            <input type="checkbox" :value="r.id" v-model="pickedIds" />
-            <span>{{ r.company_name || r.filename }}</span>
-            <span class="muted">({{ r.stock_code || '—' }} · {{ r.year || '—' }})</span>
-          </label>
+        <div v-else class="peer-groups">
+          <div v-for="g in peerCompanyGroups" :key="g.key" class="peer-row">
+            <div class="peer-company">
+              <strong>{{ g.name }}</strong>
+              <code v-if="g.code" class="muted" style="font-size:12px">{{ g.code }}</code>
+            </div>
+            <div class="peer-years">
+              <button
+                v-for="r in g.items"
+                :key="r.id"
+                type="button"
+                class="year-pill"
+                :class="{ checked: pickedIds.includes(r.id) }"
+                :disabled="!pickedIds.includes(r.id) && pickedIds.length >= 5"
+                @click="togglePick(r.id)"
+              >
+                <span v-if="pickedIds.includes(r.id)">✓ </span>{{ r.year || '未识别' }} 年
+              </button>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -126,9 +158,66 @@ const selectedCode = ref('')
 const trend = ref(null)
 const doneReports = ref([])
 const pickedIds = ref([])
+const quickYear = ref('')
 const peerData = ref(null)
 const peerLoading = ref(false)
 const error = ref('')
+
+const peerCompanyGroups = computed(() => {
+  const map = new Map()
+  for (const r of doneReports.value) {
+    const key = r.stock_code || r.company_name || String(r.id)
+    if (!map.has(key)) {
+      map.set(key, { key, code: r.stock_code || '', name: r.company_name || r.filename, items: [] })
+    }
+    map.get(key).items.push(r)
+  }
+  return Array.from(map.values())
+    .map((g) => ({
+      ...g,
+      items: g.items.sort((a, b) => (b.year || 0) - (a.year || 0) || b.id - a.id),
+    }))
+    .sort((a, b) => (a.code || 'zzzzzz').localeCompare(b.code || 'zzzzzz'))
+})
+
+const allYears = computed(() => {
+  const set = new Set(doneReports.value.map((r) => r.year).filter(Boolean))
+  return Array.from(set).sort((a, b) => b - a)
+})
+
+const latestCrossCompanyIds = computed(() =>
+  peerCompanyGroups.value.slice(0, 5).map((g) => g.items[0].id)
+)
+
+function togglePick(id) {
+  if (pickedIds.value.includes(id)) {
+    pickedIds.value = pickedIds.value.filter((x) => x !== id)
+  } else if (pickedIds.value.length < 5) {
+    pickedIds.value = [...pickedIds.value, id]
+  }
+}
+
+function pickLatestPerCompany() {
+  pickedIds.value = [...latestCrossCompanyIds.value]
+  if (pickedIds.value.length >= 2) runPeerCompare()
+}
+
+function pickByYear() {
+  const y = Number(quickYear.value)
+  if (!y) return
+  const matched = peerCompanyGroups.value
+    .map((g) => g.items.find((r) => r.year === y))
+    .filter(Boolean)
+    .slice(0, 5)
+    .map((r) => r.id)
+  if (matched.length >= 2) {
+    pickedIds.value = matched
+    runPeerCompare()
+  } else {
+    error.value = `${y} 年仅有 ${matched.length} 家公司财报，至少需要 2 份才能对比`
+  }
+  quickYear.value = ''
+}
 
 const toYi = (arr) => (arr || []).map((v) => (v == null ? null : Number((v / 1e8).toFixed(2))))
 
@@ -290,7 +379,11 @@ onMounted(async () => {
           return
         }
       }
-      pickedIds.value = doneReports.value.slice(0, Math.min(3, doneReports.value.length)).map((r) => r.id)
+      // 默认智能勾选不同公司的最新一份财报，若只有一家公司则取最新 2~3 年
+      pickedIds.value =
+        latestCrossCompanyIds.value.length >= 2
+          ? [...latestCrossCompanyIds.value]
+          : doneReports.value.slice(0, Math.min(3, doneReports.value.length)).map((r) => r.id)
       await runPeerCompare()
     }
   } catch (e) {
@@ -307,26 +400,67 @@ onMounted(async () => {
   font-size: 14px;
   background: #fff;
 }
-.peer-picker {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
+.select-sm {
+  padding: 4px 10px;
+  font-size: 12px;
 }
-.peer-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 12px;
+.peer-groups {
+  display: flex;
+  flex-direction: column;
   border: 1px solid var(--border);
   border-radius: 8px;
+  overflow: hidden;
+}
+.peer-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  background: #fff;
+  flex-wrap: wrap;
+}
+.peer-row:last-child {
+  border-bottom: none;
+}
+.peer-row:nth-child(even) {
+  background: #fafbfd;
+}
+.peer-company {
+  min-width: 170px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+.peer-years {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex: 1;
+}
+.year-pill {
+  padding: 5px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: #fff;
+  color: var(--text);
   font-size: 13px;
   cursor: pointer;
-  background: #f8fafc;
   transition: all 0.15s;
 }
-.peer-chip.checked {
+.year-pill:hover:not(:disabled) {
   border-color: var(--primary);
-  background: var(--primary-soft);
   color: var(--primary);
+}
+.year-pill.checked {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+  font-weight: 500;
+}
+.year-pill:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 </style>
