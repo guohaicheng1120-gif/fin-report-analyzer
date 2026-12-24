@@ -129,6 +129,9 @@
               平铺列表
             </button>
           </div>
+          <button v-if="viewMode === 'grouped' && pagedGroupedReports.length > 1" class="btn btn-sm" @click="toggleAllCollapse">
+            {{ allCollapsed ? '全部展开' : '全部折叠' }}
+          </button>
         </div>
 
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
@@ -213,9 +216,9 @@
         {{ reports.length ? '没有符合筛选条件的财报。' : '暂无财报记录，请在上方从巨潮资讯网一键获取或手动上传 PDF。' }}
       </div>
 
-      <!-- 视图 A：按公司分组视图 -->
+      <!-- 视图 A：按公司分组视图（按整公司分页，每页约 pageSize 条） -->
       <div v-else-if="viewMode === 'grouped'" class="group-list">
-        <div v-for="g in groupedReports" :key="g.key" class="company-group">
+        <div v-for="g in pagedGroupedReports" :key="g.key" class="company-group">
           <div class="group-header">
             <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
               <input
@@ -300,9 +303,9 @@
               <th style="width:36px">
                 <input
                   type="checkbox"
-                  :checked="isAllFilteredSelected"
-                  @change="toggleSelectAll($event.target.checked)"
-                  title="全选当前列表"
+                  :checked="isAllPageSelected"
+                  @change="toggleSelectPage($event.target.checked)"
+                  title="全选当前页"
                 />
               </th>
               <th>公司</th>
@@ -316,7 +319,7 @@
             </tr>
           </thead>
           <tbody>
-            <tr v-for="r in filteredReports" :key="r.id" :class="{ 'row-selected': selectedIds.includes(r.id) }">
+            <tr v-for="r in pagedFlatReports" :key="r.id" :class="{ 'row-selected': selectedIds.includes(r.id) }">
               <td><input type="checkbox" :value="r.id" v-model="selectedIds" /></td>
               <td>
                 <router-link v-if="r.status === 'done'" :to="`/reports/${r.id}`" style="font-weight:600">
@@ -349,12 +352,39 @@
           </tbody>
         </table>
       </div>
+
+      <!-- 分页栏 -->
+      <div v-if="filteredReports.length" class="pagination-bar">
+        <div class="muted">
+          共 <strong>{{ filteredReports.length }}</strong> 份财报 · 第 <strong>{{ currentPage }}</strong> / {{ totalPages }} 页
+          <span v-if="viewMode === 'grouped' && totalPages > 1">（按整家公司分页，每页上限 {{ pageSize }} 份）</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+          <select v-model.number="pageSize" class="sort-select" title="每页显示条数">
+            <option :value="10">10 条/页</option>
+            <option :value="15">15 条/页</option>
+            <option :value="30">30 条/页</option>
+            <option :value="50">50 条/页</option>
+          </select>
+          <button class="btn btn-sm" :disabled="currentPage <= 1" @click="currentPage -= 1">上一页</button>
+          <button
+            v-for="p in pageNumbers"
+            :key="p"
+            class="btn btn-sm"
+            :class="{ 'btn-primary': p === currentPage }"
+            @click="currentPage = p"
+          >
+            {{ p }}
+          </button>
+          <button class="btn btn-sm" :disabled="currentPage >= totalPages" @click="currentPage += 1">下一页</button>
+        </div>
+      </div>
     </div>
   </div>
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   batchDeleteReports,
@@ -404,6 +434,8 @@ const sortBy = ref('year_desc')
 const selectedIds = ref([])
 const collapsedGroups = ref({})
 const batchBusy = ref(false)
+const currentPage = ref(1)
+const pageSize = ref(15)
 let timer = null
 
 const statusLabel = {
@@ -480,21 +512,83 @@ const groupedReports = computed(() => {
   })
 })
 
+// 分组分页：以每页 pageSize 条财报为容量，按整家公司打包分页，不把同一公司拆成两页
+const groupPages = computed(() => {
+  const pages = []
+  let cur = []
+  let count = 0
+  for (const g of groupedReports.value) {
+    if (cur.length && count + g.items.length > pageSize.value) {
+      pages.push(cur)
+      cur = []
+      count = 0
+    }
+    cur.push(g)
+    count += g.items.length
+  }
+  if (cur.length) pages.push(cur)
+  return pages
+})
+
+const totalPages = computed(() => {
+  if (viewMode.value === 'grouped') {
+    return Math.max(1, groupPages.value.length)
+  }
+  return Math.max(1, Math.ceil(filteredReports.value.length / pageSize.value))
+})
+
+const pagedGroupedReports = computed(() => groupPages.value[currentPage.value - 1] || [])
+
+const pagedFlatReports = computed(() => {
+  const start = (currentPage.value - 1) * pageSize.value
+  return filteredReports.value.slice(start, start + pageSize.value)
+})
+
+const pageNumbers = computed(() => {
+  const total = totalPages.value
+  const cur = currentPage.value
+  const start = Math.max(1, cur - 2)
+  const end = Math.min(total, start + 4)
+  const realStart = Math.max(1, end - 4)
+  const arr = []
+  for (let i = realStart; i <= end; i++) arr.push(i)
+  return arr
+})
+
+const allCollapsed = computed(
+  () => pagedGroupedReports.value.length > 0 && pagedGroupedReports.value.every((g) => collapsedGroups.value[g.key])
+)
+
+function toggleAllCollapse() {
+  const next = !allCollapsed.value
+  const copy = { ...collapsedGroups.value }
+  for (const g of pagedGroupedReports.value) copy[g.key] = next
+  collapsedGroups.value = copy
+}
+
+watch([searchText, statusFilter, companyFilter, sortBy, viewMode, pageSize], () => {
+  currentPage.value = 1
+})
+
+watch(totalPages, (tp) => {
+  if (currentPage.value > tp) currentPage.value = tp
+})
+
 const selectedDoneIds = computed(() => {
   const doneSet = new Set(reports.value.filter((r) => r.status === 'done').map((r) => r.id))
   return selectedIds.value.filter((id) => doneSet.has(id))
 })
 
-const isAllFilteredSelected = computed(
-  () => filteredReports.value.length > 0 && filteredReports.value.every((r) => selectedIds.value.includes(r.id))
+const isAllPageSelected = computed(
+  () => pagedFlatReports.value.length > 0 && pagedFlatReports.value.every((r) => selectedIds.value.includes(r.id))
 )
 
 function isAlreadyImported(code, year) {
   return reports.value.some((r) => r.stock_code === code && r.year === year)
 }
 
-function toggleSelectAll(checked) {
-  const ids = filteredReports.value.map((r) => r.id)
+function toggleSelectPage(checked) {
+  const ids = pagedFlatReports.value.map((r) => r.id)
   if (checked) {
     selectedIds.value = Array.from(new Set([...selectedIds.value, ...ids]))
   } else {
@@ -897,5 +991,16 @@ onBeforeUnmount(() => {
 }
 .row-selected {
   background: #f0f7ff;
+}
+.pagination-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
 }
 </style>
