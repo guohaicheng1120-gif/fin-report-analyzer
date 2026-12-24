@@ -47,6 +47,20 @@ def test_auth_register_login_and_me():
         me = client.get("/api/auth/me", headers={"Authorization": f"Bearer {ok.json()['access_token']}"})
         assert me.status_code == 200
         assert me.json()["username"] == auth["username"]
+        uid = me.json()["id"]
+        assert isinstance(uid, int)
+
+        # 上传头像（校验非图片拒绝 + 合法 PNG 上传与读取）
+        hdr = {"Authorization": f"Bearer {ok.json()['access_token']}"}
+        bad_img = client.post("/api/auth/avatar", headers=hdr, files={"file": ("a.txt", b"not image", "text/plain")})
+        assert bad_img.status_code == 400
+        png_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+        up = client.post("/api/auth/avatar", headers=hdr, files={"file": ("avatar.png", png_bytes, "image/png")})
+        assert up.status_code == 200
+        avatar_url = up.json()["avatar_url"]
+        assert avatar_url and f"/api/auth/avatar/{uid}" in avatar_url
+        img = client.get(avatar_url)
+        assert img.status_code == 200 and img.headers["content-type"] == "image/png"
 
 
 def test_reject_non_pdf():

@@ -10,6 +10,7 @@
         <router-link to="/compare" class="nav-link">趋势与横向对比</router-link>
       </nav>
       <div v-else style="flex:1"></div>
+
       <div style="display:flex;gap:10px;align-items:center;font-size:12px">
         <template v-if="sysInfo">
           <span class="badge" :class="sysInfo.llm_configured ? 'badge-done' : 'badge-medium'">
@@ -18,12 +19,60 @@
           <span class="muted">队列: {{ sysInfo.task_mode }}</span>
           <span class="muted">存储: {{ sysInfo.storage_backend.toUpperCase() }}</span>
         </template>
+
         <template v-if="currentUser">
-          <span class="badge badge-low">👤 {{ currentUser.username }}</span>
+          <button class="user-pill" @click="openProfile" title="点击查看 ID 与更换头像">
+            <img v-if="currentUser.avatar_url" :src="currentUser.avatar_url" alt="头像" class="avatar-sm" />
+            <span v-else class="avatar-sm avatar-fallback">{{ avatarInitial }}</span>
+            <span class="user-name">{{ currentUser.username }}</span>
+            <span class="uid-tag">ID #{{ currentUser.id }}</span>
+          </button>
           <button class="btn btn-sm" @click="onLogout">退出</button>
         </template>
       </div>
     </header>
+
+    <!-- 个人中心弹窗：显示 ID、用户信息与上传头像 -->
+    <div v-if="showProfile && currentUser" class="modal-mask" @click.self="showProfile = false">
+      <div class="card modal-card">
+        <div class="card-title">
+          <span>个人资料</span>
+          <button class="btn btn-sm" @click="showProfile = false">关闭</button>
+        </div>
+
+        <div v-if="avatarError" class="alert alert-error">{{ avatarError }}</div>
+        <div v-if="avatarSuccess" class="alert alert-info">{{ avatarSuccess }}</div>
+
+        <div class="profile-head">
+          <div class="avatar-wrap" @click="avatarInput && avatarInput.click()" title="点击上传或更换头像">
+            <img v-if="currentUser.avatar_url" :src="currentUser.avatar_url" alt="用户头像" class="avatar-lg" />
+            <div v-else class="avatar-lg avatar-fallback" style="font-size:30px">{{ avatarInitial }}</div>
+            <div class="avatar-edit-hint">{{ avatarUploading ? '上传中…' : '更换头像' }}</div>
+          </div>
+          <input ref="avatarInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden @change="onAvatarSelect" />
+
+          <div style="flex:1">
+            <div style="font-size:18px;font-weight:700">{{ currentUser.username }}</div>
+            <div class="muted" style="margin-top:4px">
+              用户 ID：<code class="uid-code">#{{ currentUser.id }}</code>
+            </div>
+            <div class="muted" style="margin-top:2px">
+              注册时间：{{ fmtTime(currentUser.created_at) }}
+            </div>
+            <button
+              class="btn btn-primary btn-sm"
+              style="margin-top:10px"
+              :disabled="avatarUploading"
+              @click="avatarInput && avatarInput.click()"
+            >
+              {{ avatarUploading ? '正在上传…' : '上传 / 更换头像' }}
+            </button>
+            <div class="muted" style="font-size:11px;margin-top:4px">支持 PNG / JPG / WEBP / GIF，不超过 2MB</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <main class="container">
       <router-view />
     </main>
@@ -31,15 +80,52 @@
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { getMe, getSystemInfo } from './api/client'
-import { authToken, clearAuth, currentUser } from './utils/auth'
+import { getMe, getSystemInfo, uploadAvatar } from './api/client'
+import { authToken, clearAuth, currentUser, updateUser } from './utils/auth'
+import { fmtTime } from './utils/format'
 
 const router = useRouter()
 const sysInfo = ref(null)
+const showProfile = ref(false)
+const avatarInput = ref(null)
+const avatarUploading = ref(false)
+const avatarError = ref('')
+const avatarSuccess = ref('')
+
+const avatarInitial = computed(() => (currentUser.value?.username || 'U').slice(0, 1).toUpperCase())
+
+function openProfile() {
+  avatarError.value = ''
+  avatarSuccess.value = ''
+  showProfile.value = true
+}
+
+async function onAvatarSelect(e) {
+  const file = e.target.files?.[0]
+  if (!file) return
+  avatarError.value = ''
+  avatarSuccess.value = ''
+  if (file.size > 2 * 1024 * 1024) {
+    avatarError.value = '头像图片不能超过 2MB'
+    return
+  }
+  avatarUploading.value = true
+  try {
+    const updated = await uploadAvatar(file)
+    updateUser(updated)
+    avatarSuccess.value = '头像更新成功！'
+  } catch (err) {
+    avatarError.value = err.message
+  } finally {
+    avatarUploading.value = false
+    if (avatarInput.value) avatarInput.value.value = ''
+  }
+}
 
 function onLogout() {
+  showProfile.value = false
   clearAuth()
   router.replace('/login')
 }
@@ -50,12 +136,112 @@ onMounted(async () => {
   } catch {
     // 忽略启动时短暂不可达
   }
-  if (authToken.value && !currentUser.value) {
+  if (authToken.value) {
     try {
-      currentUser.value = await getMe()
+      const me = await getMe()
+      updateUser(me)
     } catch {
       clearAuth()
     }
   }
 })
 </script>
+
+<style scoped>
+.user-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 10px 3px 4px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: #f8fafc;
+  color: var(--text);
+  cursor: pointer;
+  font-size: 13px;
+  transition: all 0.15s;
+}
+.user-pill:hover {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+.avatar-sm {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  object-fit: cover;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 700;
+}
+.avatar-lg {
+  width: 84px;
+  height: 84px;
+  border-radius: 50%;
+  object-fit: cover;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  border: 2px solid var(--border);
+}
+.avatar-fallback {
+  background: linear-gradient(135deg, #2563eb, #0d9488);
+  color: #fff;
+}
+.user-name {
+  font-weight: 600;
+}
+.uid-tag {
+  font-size: 11px;
+  color: var(--primary);
+  background: var(--primary-soft);
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-weight: 600;
+}
+.uid-code {
+  background: var(--primary-soft);
+  color: var(--primary);
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-weight: 600;
+}
+.modal-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: rgba(15, 23, 42, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+.modal-card {
+  width: 100%;
+  max-width: 440px;
+  margin: 0;
+}
+.profile-head {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+}
+.avatar-wrap {
+  position: relative;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.avatar-edit-hint {
+  position: absolute;
+  inset: auto 0 0 0;
+  background: rgba(15, 23, 42, 0.65);
+  color: #fff;
+  font-size: 11px;
+  text-align: center;
+  padding: 2px 0;
+  border-radius: 0 0 42px 42px;
+}
+</style>

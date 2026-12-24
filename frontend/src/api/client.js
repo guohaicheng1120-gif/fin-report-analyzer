@@ -33,6 +33,13 @@ export const getSystemInfo = () => api.get('/system/info')
 export const register = (username, password) => api.post('/auth/register', { username, password })
 export const login = (username, password) => api.post('/auth/login', { username, password })
 export const getMe = () => api.get('/auth/me')
+export const uploadAvatar = (file) => {
+  const form = new FormData()
+  form.append('file', file)
+  return api.post('/auth/avatar', form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  })
+}
 
 export const getReportStats = () => api.get('/reports/stats')
 export const listReports = (params) => api.get('/reports', { params })

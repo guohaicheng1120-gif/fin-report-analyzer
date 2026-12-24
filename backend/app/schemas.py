@@ -78,6 +78,7 @@ class UserInfo(BaseModel):
 
     id: int
     username: str
+    avatar_url: Optional[str] = None
     created_at: datetime
 
 
