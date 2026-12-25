@@ -33,6 +33,8 @@ class Settings(BaseSettings):
     llm_base_url: str = "https://api.deepseek.com"
     llm_model: str = "deepseek-chat"
     llm_timeout: int = 120
+    embedding_model: str = "text-embedding-v3"
+    enable_hybrid_rag: bool = True
 
     # ---------- 用户认证（JWT） ----------
     jwt_secret: str = "finreport-dev-secret-change-in-prod"

@@ -2,6 +2,7 @@ from app.analysis.indicators import (
     CATEGORIES,
     INDICATORS,
     build_indicator_table,
+    compute_altman_z,
     compute_cagr,
     compute_dupont,
     compute_indicators,
@@ -9,6 +10,7 @@ from app.analysis.indicators import (
     detect_financial_company,
 )
 from app.analysis.risk import detect_risks
+from app.llm.service import verify_analysis_citations
 
 CUR = {
     "cash": 50.0, "accounts_receivable": 20.0, "inventory": 30.0, "current_assets": 150.0,
@@ -88,3 +90,31 @@ def test_financial_company_na_indicators():
     assert rows["current_ratio"]["na_reason"] == "金融业不适用"
     assert rows["inventory_turnover"]["applicable"] is False
     assert rows["roe"]["applicable"] is True
+
+
+def test_altman_z_score_and_financial_na():
+    z = compute_altman_z(CUR, is_financial=False)
+    assert z["applicable"] is True
+    assert isinstance(z["score"], float)
+    assert z["zone"] in ("安全区", "灰色预警区", "高风险区")
+    z_fin = compute_altman_z(CUR, is_financial=True)
+    assert z_fin["applicable"] is False
+    assert z_fin["score"] is None
+
+
+def test_analysis_citation_verifier():
+    fin = {
+        "revenue": {"current": 1500e8},
+        "net_profit": {"current": 800e8},
+    }
+    inds = [{"key": "roe", "value": 32.5}, {"key": "gross_margin", "value": 91.8}]
+    md_ok = "本公司营业收入达到 1500.00 亿元（第58页），净利润 800.00 亿元，毛利率 91.80%，ROE 为 32.50%（第12页）。"
+    res = verify_analysis_citations(md_ok, fin, inds, page_count=150)
+    assert res["status"] == "verified"
+    assert res["valid_page_citations"] == 2
+    assert res["matched_metrics"] == 4
+
+    md_bad = "本公司营业收入达到 9999.00 亿元（第999页）。"
+    res_bad = verify_analysis_citations(md_bad, fin, inds, page_count=150)
+    assert res_bad["status"] == "warning"
+    assert 999 in res_bad["invalid_pages"]

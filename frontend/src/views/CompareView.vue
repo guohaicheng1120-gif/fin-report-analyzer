@@ -139,16 +139,81 @@
             </table>
           </div>
         </div>
+
+        <!-- 多财报联合 RAG 问答 -->
+        <div class="card">
+          <div class="card-title" style="flex-wrap:wrap">
+            <span>🤖 多财报联合 AI 问答（跨公司 / 跨年度混合 RAG）</span>
+            <button v-if="cmpMessages.length" class="btn btn-sm" @click="cmpMessages = []">清空对话</button>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+            <button
+              v-for="q in cmpPresets"
+              :key="q"
+              class="btn btn-sm"
+              :disabled="cmpChatLoading"
+              @click="askCompare(q)"
+            >
+              {{ q }}
+            </button>
+          </div>
+          <div ref="cmpChatEl" class="cmp-chat-box">
+            <div v-if="!cmpMessages.length" class="muted" style="text-align:center;padding:24px 0">
+              针对上方已选的 {{ peerData.items.length }} 份财报联合提问，AI 将同时检索多份年报原文并附带公司、年份与页码溯源。
+            </div>
+            <div v-for="(m, idx) in cmpMessages" :key="idx" class="cmp-msg" :class="m.role">
+              <div class="cmp-bubble">
+                <div v-if="m.content" class="markdown-body" v-html="renderMd(m.content)"></div>
+                <div v-else-if="m.streaming" class="muted">正在跨财报检索并生成对比回答…</div>
+                <div v-if="m.sources?.length" class="cmp-sources">
+                  <span class="muted" style="font-size:12px;margin-right:6px">点击页码核验原文：</span>
+                  <button
+                    v-for="(s, si) in m.sources"
+                    :key="si"
+                    type="button"
+                    class="cite-chip"
+                    @click="openCite(s.report_id, s.page, cmpLastQuery, `${s.company_name || ''} ${s.year || ''}年`)"
+                  >
+                    {{ s.company_name || '财报' }} {{ s.year || '' }} · 第{{ s.page }}页
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <form @submit.prevent="askCompare(cmpQuestion)" style="display:flex;gap:10px;margin-top:12px">
+            <input
+              v-model="cmpQuestion"
+              type="text"
+              class="cmp-chat-input"
+              placeholder="例如：对比这几份财报的盈利质量、现金流与主要经营风险差异…"
+              :disabled="cmpChatLoading"
+            />
+            <button type="submit" class="btn btn-primary" :disabled="cmpChatLoading || !cmpQuestion.trim()">
+              {{ cmpChatLoading ? '对比回答中…' : '联合提问' }}
+            </button>
+          </form>
+        </div>
       </template>
     </template>
+
+    <PdfCitationDrawer
+      :visible="citeDrawer.visible"
+      :report-id="citeDrawer.reportId"
+      :page="citeDrawer.page"
+      :query="citeDrawer.query"
+      :title="citeDrawer.title"
+      @close="citeDrawer.visible = false"
+    />
   </div>
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import { compareReports, getCompanyTrend, listCompanies, listReports } from '../api/client'
+import { marked } from 'marked'
+import { compareReports, getCompanyTrend, listCompanies, listReports, streamCompareChat } from '../api/client'
 import EChartBox from '../components/EChartBox.vue'
+import PdfCitationDrawer from '../components/PdfCitationDrawer.vue'
 import { fmtAmount, fmtNum } from '../utils/format'
 
 const route = useRoute()
@@ -347,12 +412,76 @@ async function loadTrend() {
 async function runPeerCompare() {
   error.value = ''
   peerLoading.value = true
+  cmpMessages.value = []
   try {
     peerData.value = await compareReports(pickedIds.value)
   } catch (e) {
     error.value = e.message
   } finally {
     peerLoading.value = false
+  }
+}
+
+// 多财报联合 RAG 问答
+const cmpQuestion = ref('')
+const cmpLastQuery = ref('')
+const cmpMessages = ref([])
+const cmpChatLoading = ref(false)
+const cmpChatEl = ref(null)
+const cmpPresets = [
+  '对比所选财报的盈利能力（毛利率、净利率、ROE）及核心原因差异',
+  '对比现金流质量与分红/偿债安全边际，哪份表现更稳健？',
+  '对比各份财报中管理层提示的主要风险与业务变化',
+]
+const citeDrawer = ref({ visible: false, reportId: null, page: 1, query: '', title: '' })
+
+function openCite(reportId, page, query = '', title = '') {
+  if (!reportId || !page) return
+  citeDrawer.value = { visible: true, reportId, page: Number(page), query, title }
+}
+
+function renderMd(md) {
+  return marked.parse(md || '')
+}
+
+function scrollCmpBottom() {
+  nextTick(() => {
+    if (cmpChatEl.value) cmpChatEl.value.scrollTop = cmpChatEl.value.scrollHeight
+  })
+}
+
+async function askCompare(q) {
+  const text = (q || '').trim()
+  if (!text || cmpChatLoading.value || pickedIds.value.length < 2) return
+  cmpQuestion.value = ''
+  cmpLastQuery.value = text
+  error.value = ''
+  const history = cmpMessages.value.filter((m) => m.content).map((m) => ({ role: m.role, content: m.content }))
+  cmpMessages.value.push({ role: 'user', content: text })
+  const assistantMsg = { role: 'assistant', content: '', sources: [], streaming: true }
+  cmpMessages.value.push(assistantMsg)
+  scrollCmpBottom()
+  cmpChatLoading.value = true
+  try {
+    await streamCompareChat(pickedIds.value, text, history, {
+      onSources: (srcs) => {
+        assistantMsg.sources = srcs
+        scrollCmpBottom()
+      },
+      onDelta: (chunk) => {
+        assistantMsg.content += chunk
+        scrollCmpBottom()
+      },
+      onDone: () => {
+        assistantMsg.streaming = false
+      },
+    })
+  } catch (e) {
+    error.value = e.message
+    if (!assistantMsg.content) cmpMessages.value.pop()
+  } finally {
+    assistantMsg.streaming = false
+    cmpChatLoading.value = false
   }
 }
 
@@ -475,5 +604,62 @@ onMounted(async () => {
   .select {
     width: 100%;
   }
+}
+.cmp-chat-box {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 14px;
+  min-height: 180px;
+  max-height: 460px;
+  overflow-y: auto;
+  background: #f9fafb;
+}
+.cmp-msg {
+  display: flex;
+  margin-bottom: 12px;
+}
+.cmp-msg.user {
+  justify-content: flex-end;
+}
+.cmp-bubble {
+  max-width: 86%;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: #fff;
+  border: 1px solid var(--border);
+  font-size: 14px;
+}
+.cmp-msg.user .cmp-bubble {
+  background: var(--primary);
+  color: #fff;
+  border-color: var(--primary);
+}
+.cmp-chat-input {
+  flex: 1;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 14px;
+}
+.cmp-sources {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.cite-chip {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid #bfdbfe;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-size: 12px;
+  cursor: pointer;
+}
+.cite-chip:hover {
+  background: #dbeafe;
 }
 </style>

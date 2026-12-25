@@ -1,0 +1,260 @@
+<template>
+  <Teleport to="body">
+    <div v-if="visible" class="pdf-drawer-backdrop" @click.self="close">
+      <aside class="pdf-drawer" role="dialog" aria-label="PDF 原文溯源预览">
+        <div class="pdf-drawer-header">
+          <div>
+            <div class="pdf-drawer-title">
+              📄 原文溯源核验
+              <span v-if="title" class="muted" style="font-weight:400;font-size:13px"> · {{ title }}</span>
+            </div>
+            <div class="muted" style="font-size:12px;margin-top:2px">
+              第 <strong>{{ currentPage }}</strong> 页<span v-if="pageCount"> / 共 {{ pageCount }} 页</span>
+              <span v-if="preview?.match_count > 0" class="hl-badge">
+                荧光标注 {{ preview.match_count }} 处
+              </span>
+            </div>
+          </div>
+          <button type="button" class="btn btn-sm" @click="close">关闭 ✕</button>
+        </div>
+
+        <div class="pdf-drawer-toolbar">
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+            <button type="button" class="btn btn-sm" :disabled="loading || currentPage <= 1" @click="goPage(currentPage - 1)">
+              ‹ 上一页
+            </button>
+            <input
+              v-model.number="jumpInput"
+              type="number"
+              min="1"
+              :max="pageCount || 9999"
+              class="page-jump-input"
+              @keyup.enter="goPage(jumpInput)"
+            />
+            <button type="button" class="btn btn-sm" :disabled="loading || (pageCount && currentPage >= pageCount)" @click="goPage(currentPage + 1)">
+              下一页 ›
+            </button>
+          </div>
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+            <div class="pill-group">
+              <button type="button" class="pill-btn" :class="{ active: viewMode === 'image' }" @click="viewMode = 'image'">
+                原件扫描图
+              </button>
+              <button type="button" class="pill-btn" :class="{ active: viewMode === 'text' }" @click="viewMode = 'text'">
+                提取文本
+              </button>
+            </div>
+            <button type="button" class="btn btn-sm" @click="onOpenOriginal">打开原 PDF</button>
+          </div>
+        </div>
+
+        <div class="pdf-drawer-search">
+          <input
+            v-model="kwInput"
+            type="text"
+            class="search-input"
+            style="flex:1;padding:6px 10px;font-size:13px"
+            placeholder="输入页内高亮关键词（如：营业收入、关联交易）…"
+            @keyup.enter="loadPage"
+          />
+          <button type="button" class="btn btn-sm btn-primary" :disabled="loading" @click="loadPage">高亮定位</button>
+        </div>
+
+        <div class="pdf-drawer-body">
+          <div v-if="loading" class="pdf-loading">
+            正在高清渲染第 {{ currentPage }} 页原文影像…
+          </div>
+          <div v-else-if="err" class="alert alert-error">{{ err }}</div>
+          <template v-else-if="preview">
+            <div v-if="viewMode === 'image'" class="pdf-img-wrap">
+              <img :src="preview.image_data_url" :alt="`第 ${currentPage} 页`" class="pdf-page-img" />
+            </div>
+            <pre v-else class="pdf-text-box">{{ preview.text || '（该页未提取到纯文本，请切换原件扫描图查看）' }}</pre>
+          </template>
+        </div>
+      </aside>
+    </div>
+  </Teleport>
+</template>
+
+<script setup>
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { getReportPagePreview, openReportPdf } from '../api/client'
+
+const props = defineProps({
+  visible: { type: Boolean, default: false },
+  reportId: { type: [Number, String], default: null },
+  page: { type: Number, default: 1 },
+  query: { type: String, default: '' },
+  title: { type: String, default: '' },
+})
+const emit = defineEmits(['close'])
+
+const currentPage = ref(1)
+const jumpInput = ref(1)
+const pageCount = ref(0)
+const kwInput = ref('')
+const viewMode = ref('image')
+const loading = ref(false)
+const err = ref('')
+const preview = ref(null)
+
+function close() {
+  emit('close')
+}
+
+async function loadPage() {
+  if (!props.reportId || !currentPage.value) return
+  loading.value = true
+  err.value = ''
+  try {
+    const data = await getReportPagePreview(props.reportId, currentPage.value, kwInput.value)
+    preview.value = data
+    pageCount.value = data.page_count || pageCount.value
+    jumpInput.value = data.page
+  } catch (e) {
+    err.value = e.message || '加载失败'
+    preview.value = null
+  } finally {
+    loading.value = false
+  }
+}
+
+function goPage(p) {
+  const n = Number(p)
+  if (!n || n < 1) return
+  if (pageCount.value && n > pageCount.value) return
+  currentPage.value = n
+  jumpInput.value = n
+  loadPage()
+}
+
+async function onOpenOriginal() {
+  if (!props.reportId) return
+  try {
+    await openReportPdf(props.reportId, `${props.title || 'report'}.pdf`)
+  } catch (e) {
+    err.value = e.message
+  }
+}
+
+watch(
+  () => [props.visible, props.reportId, props.page, props.query],
+  ([vis, rid, pg, q]) => {
+    if (vis && rid) {
+      currentPage.value = Math.max(1, Number(pg) || 1)
+      jumpInput.value = currentPage.value
+      kwInput.value = q || ''
+      loadPage()
+    }
+  },
+  { immediate: true }
+)
+
+function onKeydown(e) {
+  if (!props.visible) return
+  if (e.key === 'Escape') close()
+}
+
+onMounted(() => window.addEventListener('keydown', onKeydown))
+onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
+</script>
+
+<style scoped>
+.pdf-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.45);
+  z-index: 1200;
+  display: flex;
+  justify-content: flex-end;
+}
+.pdf-drawer {
+  width: min(680px, 100vw);
+  height: 100vh;
+  background: #fff;
+  display: flex;
+  flex-direction: column;
+  box-shadow: -8px 0 32px rgba(15, 23, 42, 0.22);
+}
+.pdf-drawer-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--border);
+}
+.pdf-drawer-title {
+  font-size: 15px;
+  font-weight: 700;
+}
+.hl-badge {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #b45309;
+  font-weight: 600;
+}
+.pdf-drawer-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 10px 18px;
+  background: #f8fafc;
+  border-bottom: 1px solid var(--border);
+}
+.pdf-drawer-search {
+  display: flex;
+  gap: 8px;
+  padding: 8px 18px;
+  border-bottom: 1px solid var(--border);
+}
+.page-jump-input {
+  width: 64px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  text-align: center;
+  font-size: 13px;
+}
+.pdf-drawer-body {
+  flex: 1;
+  overflow: auto;
+  padding: 16px;
+  background: #f1f5f9;
+}
+.pdf-loading {
+  text-align: center;
+  padding: 60px 16px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.pdf-img-wrap {
+  background: #fff;
+  border-radius: 8px;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.08);
+  overflow: hidden;
+}
+.pdf-page-img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.pdf-text-box {
+  margin: 0;
+  padding: 16px;
+  background: #fff;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 13px;
+  line-height: 1.7;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+</style>

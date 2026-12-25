@@ -1,24 +1,60 @@
-"""检索模块：财报原文分块 + BM25 关键词检索（jieba 中文分词）。
+"""检索模块：财报原文分块 + BM25 与语义向量混合检索（Hybrid RAG + RRF 倒数排名融合）。
 
-选择 BM25 而非向量检索的原因：无需额外的 Embedding 服务和向量数据库，部署简单、成本低，
-对财报这类术语明确的文本检索效果良好。
+架构说明：
+1. 第一阶段（BM25 粗召回）：利用 jieba 中文分词 + 金融领域同义词扩展，从全文分块中快速召回 Top-25 候选片段；
+2. 第二阶段（语义向量精排 + RRF 融合）：若配置了大模型 API Key 且启用混合检索，调用 OpenAI 兼容 Embeddings 接口
+   （如阿里云百炼 text-embedding-v3）计算问题与候选片段的余弦相似度，再通过 RRF（Reciprocal Rank Fusion）
+   融合 BM25 排名与语义向量排名；
+3. 优雅降级：离线环境、单元测试或 Embedding 接口不可用时，自动无缝回退为纯 BM25 检索，保障系统 100% 稳定。
 """
+import hashlib
+import logging
+import math
 import re
 import threading
 from collections import OrderedDict
-from typing import List, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 import jieba
 from rank_bm25 import BM25Okapi
 
+from ..config import settings
+
+logger = logging.getLogger(__name__)
 jieba.setLogLevel(60)
 
-_STOPWORDS = set("的 了 和 与 及 或 是 在 为 对 等 中 上 下 其 之 以 于 由 被 将 并 也 而 公司 本 年 该 有 无".split())
+_STOPWORDS = set("的 了 和 与 及 或 是 在 为 对 等 中 上 下 其 之 以 于 由 被 将 并 也 而 公司 本 年 该 有 无 什么 哪些 怎么 如何 为什么".split())
 _TOKEN_RE = re.compile(r"^[\W_]+$")
 
+# 金融领域常见口语化提问 -> 年报规范术语同义词扩展，提升 BM25 召回率
+_SYNONYMS: Dict[str, List[str]] = {
+    "赚钱": ["盈利", "净利润", "毛利率", "营业利润", "ROE"],
+    "亏钱": ["亏损", "净利润", "减值", "营业成本"],
+    "欠债": ["负债", "借款", "偿债", "资产负债率", "流动负债"],
+    "还债": ["偿债", "短期借款", "现金流", "流动比率"],
+    "分红": ["分红", "股利", "利润分配", "派发", "现金分红"],
+    "产品": ["主营业务", "产品", "业务", "收入构成", "销量"],
+    "客户": ["客户", "前五名客户", "销售额", "集中度"],
+    "供应商": ["供应商", "前五名供应商", "采购额", "原材料"],
+    "关联": ["关联交易", "关联方", "控股股东", "采购", "销售"],
+    "研发": ["研发", "研发费用", "研发投入", "专利", "技术创新"],
+    "现金": ["现金流", "货币资金", "经营活动现金流量净额", "回款"],
+    "风险": ["风险", "不确定性", "减值", "诉讼", "担保"],
+    "增长": ["增长", "同比", "变动", "扩张", "产能"],
+}
 
-def tokenize(text: str) -> List[str]:
-    return [w for w in jieba.lcut(text) if w.strip() and w not in _STOPWORDS and not _TOKEN_RE.match(w)]
+
+def tokenize(text: str, expand_synonyms: bool = False) -> List[str]:
+    tokens = [w for w in jieba.lcut(text) if w.strip() and w not in _STOPWORDS and not _TOKEN_RE.match(w)]
+    if expand_synonyms and tokens:
+        extra: List[str] = []
+        for t in tokens:
+            for k, vals in _SYNONYMS.items():
+                if k in t or t == k:
+                    extra.extend(vals)
+        if extra:
+            tokens = tokens + extra
+    return tokens
 
 
 def chunk_pages(pages: List[str], size: int = 500, overlap: int = 80) -> List[Tuple[int, str]]:
@@ -39,34 +75,144 @@ def chunk_pages(pages: List[str], size: int = 500, overlap: int = 80) -> List[Tu
     return chunks
 
 
+# ---------------------------------------------------------------------------
+# 语义向量（Embedding）缓存与批量调用（适配百炼单次最多 10 条限制）
+# ---------------------------------------------------------------------------
+_EMBED_CACHE: "OrderedDict[str, List[float]]" = OrderedDict()
+_EMBED_LOCK = threading.Lock()
+_EMBED_CACHE_MAX = 1500
+_EMBED_BATCH_SIZE = 10
+
+
+def _embed_key(text: str) -> str:
+    raw = f"{settings.embedding_model}:{text[:800]}".encode("utf-8", errors="ignore")
+    return hashlib.sha1(raw).hexdigest()
+
+
+def _cosine(a: List[float], b: List[float]) -> float:
+    dot = sum(x * y for x, y in zip(a, b))
+    na = math.sqrt(sum(x * x for x in a))
+    nb = math.sqrt(sum(y * y for y in b))
+    if na == 0.0 or nb == 0.0:
+        return 0.0
+    return dot / (na * nb)
+
+
+def embed_texts(texts: List[str]) -> Optional[List[List[float]]]:
+    """批量获取文本向量（带进程内 LRU 缓存），失败时返回 None 以自动降级到 BM25。"""
+    if not texts or not settings.llm_api_key or not settings.enable_hybrid_rag or not settings.embedding_model:
+        return None
+
+    keys = [_embed_key(t) for t in texts]
+    vectors: List[Optional[List[float]]] = [None] * len(texts)
+    missing_indices: List[int] = []
+
+    with _EMBED_LOCK:
+        for i, k in enumerate(keys):
+            vec = _EMBED_CACHE.get(k)
+            if vec is not None:
+                _EMBED_CACHE.move_to_end(k)
+                vectors[i] = vec
+            else:
+                missing_indices.append(i)
+
+    if missing_indices:
+        try:
+            from openai import OpenAI
+
+            client = OpenAI(api_key=settings.llm_api_key, base_url=settings.llm_base_url, timeout=15)
+            for start in range(0, len(missing_indices), _EMBED_BATCH_SIZE):
+                batch_idx = missing_indices[start:start + _EMBED_BATCH_SIZE]
+                batch_inputs = [texts[i][:800] or " " for i in batch_idx]
+                resp = client.embeddings.create(model=settings.embedding_model, input=batch_inputs)
+                if not resp.data or len(resp.data) != len(batch_idx):
+                    return None
+                with _EMBED_LOCK:
+                    for idx, item in zip(batch_idx, resp.data):
+                        vec = list(item.embedding)
+                        vectors[idx] = vec
+                        _EMBED_CACHE[keys[idx]] = vec
+                        while len(_EMBED_CACHE) > _EMBED_CACHE_MAX:
+                            _EMBED_CACHE.popitem(last=False)
+        except Exception as e:
+            logger.warning("Embedding 向量检索不可用，自动降级为 BM25：%s", e)
+            return None
+
+    if any(v is None for v in vectors):
+        return None
+    return vectors  # type: ignore[return-value]
+
+
+def current_rag_mode() -> str:
+    if settings.llm_api_key and settings.enable_hybrid_rag and settings.embedding_model:
+        return f"Hybrid RAG (BM25 + {settings.embedding_model})"
+    return "BM25 关键词检索"
+
+
 class Retriever:
     def __init__(self, chunks: List[Tuple[int, str]]):
         self.chunks = chunks
         corpus = [tokenize(c[1]) or ["_"] for c in chunks]
         self.bm25 = BM25Okapi(corpus) if corpus else None
 
-    def search(self, query: str, k: int = 5) -> List[dict]:
+    def search(self, query: str, k: int = 5, use_hybrid: bool = True) -> List[dict]:
         if not self.bm25:
             return []
-        q = tokenize(query)
+        q = tokenize(query, expand_synonyms=True)
         if not q:
             return []
         scores = self.bm25.get_scores(q)
-        ranked = sorted(range(len(scores)), key=lambda i: scores[i], reverse=True)[:k]
+        cand_limit = min(len(self.chunks), max(k * 4, 20)) if use_hybrid else k
+        ranked = [i for i in sorted(range(len(scores)), key=lambda i: scores[i], reverse=True)[:cand_limit] if scores[i] > 0]
+        if not ranked:
+            return []
+
+        # Hybrid RAG：对 BM25 粗召回候选做语义向量精排 + RRF 融合
+        if use_hybrid and len(ranked) > 1 and settings.enable_hybrid_rag and settings.llm_api_key:
+            cand_texts = [self.chunks[i][1] for i in ranked]
+            vecs = embed_texts([query] + cand_texts)
+            if vecs and len(vecs) == len(cand_texts) + 1:
+                q_vec = vecs[0]
+                sim_list = [_cosine(q_vec, v) for v in vecs[1:]]
+                vec_order = sorted(range(len(ranked)), key=lambda pos: sim_list[pos], reverse=True)
+                vec_rank = {pos: r + 1 for r, pos in enumerate(vec_order)}
+
+                fused = []
+                rrf_k = 60.0
+                for bm25_pos, chunk_idx in enumerate(ranked):
+                    rrf = 1.0 / (rrf_k + bm25_pos + 1) + 1.0 / (rrf_k + vec_rank[bm25_pos])
+                    fused.append((rrf, chunk_idx, float(scores[chunk_idx]), float(sim_list[bm25_pos])))
+                fused.sort(key=lambda x: x[0], reverse=True)
+                return [
+                    {
+                        "page": self.chunks[idx][0],
+                        "content": self.chunks[idx][1],
+                        "score": round(rrf * 100, 3),
+                        "bm25_score": round(b_sc, 3),
+                        "vector_score": round(v_sc, 3),
+                        "retrieval_mode": "hybrid_rrf",
+                    }
+                    for rrf, idx, b_sc, v_sc in fused[:k]
+                ]
+
         return [
-            {"page": self.chunks[i][0], "content": self.chunks[i][1], "score": round(float(scores[i]), 3)}
-            for i in ranked
-            if scores[i] > 0
+            {
+                "page": self.chunks[i][0],
+                "content": self.chunks[i][1],
+                "score": round(float(scores[i]), 3),
+                "retrieval_mode": "bm25",
+            }
+            for i in ranked[:k]
         ]
 
 
 # 进程内 LRU 缓存，避免每次问答都重新建立索引
 _cache: "OrderedDict[int, Retriever]" = OrderedDict()
 _lock = threading.Lock()
-_CACHE_SIZE = 8
+_CACHE_SIZE = 16
 
 
-def get_retriever(report_id: int, loader) -> Retriever:
+def get_retriever(report_id: int, loader: Callable[[], List[Tuple[int, str]]]) -> Retriever:
     with _lock:
         if report_id in _cache:
             _cache.move_to_end(report_id)
@@ -82,3 +228,41 @@ def get_retriever(report_id: int, loader) -> Retriever:
 def invalidate(report_id: int) -> None:
     with _lock:
         _cache.pop(report_id, None)
+
+
+def search_multi_reports(
+    report_entries: List[dict],
+    query: str,
+    k_per_report: int = 3,
+    k_total: int = 8,
+) -> List[dict]:
+    """跨多份财报联合检索：保证每份选中财报至少贡献 Top 片段并附带公司/年份/页码元数据。"""
+    per_report_hits: List[List[dict]] = []
+    for entry in report_entries:
+        ret = get_retriever(entry["report_id"], entry["loader"])
+        hits = ret.search(query, k=k_per_report, use_hybrid=True)
+        enriched = []
+        for h in hits:
+            item = dict(h)
+            item["report_id"] = entry["report_id"]
+            item["company_name"] = entry.get("company_name") or ""
+            item["year"] = entry.get("year")
+            enriched.append(item)
+        if enriched:
+            per_report_hits.append(enriched)
+
+    # 轮询均衡归并（Round-Robin），避免某一份大年报独占全部上下文
+    merged: List[dict] = []
+    depth = 0
+    while len(merged) < k_total:
+        added = False
+        for bucket in per_report_hits:
+            if depth < len(bucket):
+                merged.append(bucket[depth])
+                added = True
+                if len(merged) >= k_total:
+                    break
+        if not added:
+            break
+        depth += 1
+    return merged

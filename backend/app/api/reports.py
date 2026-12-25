@@ -1,22 +1,36 @@
 import csv
 import io
 import json
+import time
 import urllib.parse
 import uuid
 from datetime import datetime
 from typing import List, Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import Response, StreamingResponse
 from sqlalchemy.orm import Session
 
 from ..analysis.business_profile import extract_business_profile
+from ..analysis.indicators import compute_altman_z
 from ..auth import get_current_user
 from ..config import settings
-from ..database import get_db
+from ..database import SessionLocal, get_db
 from ..llm import retriever, service as llm
-from ..models import Report, TaskLog, TextChunk, User
-from ..schemas import BatchIdsRequest, ChatRequest, ChatResponse, ReportBrief, ReportDetail, TaskLogItem
+from ..models import ChatMessageRecord, Report, TaskLog, TextChunk, User
+from ..schemas import (
+    BatchIdsRequest,
+    ChatHistoryItem,
+    ChatRequest,
+    ChatResponse,
+    ReanalyzeRequest,
+    ReportBrief,
+    ReportDetail,
+    TaskLogItem,
+)
+from ..services.excel_export import build_report_xlsx
+from ..services.pdf_preview import render_page_preview
+from ..services.pipeline import collect_excerpts
 from ..services.task_log import record_log
 from ..storage import get_storage
 from ..tasks import dispatch
@@ -183,7 +197,59 @@ def batch_reanalyze_reports(
 
 @router.get("/{report_id}", response_model=ReportDetail, summary="财报分析详情")
 def get_report(report_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    return _get_report(db, report_id, current_user.id)
+    report = _get_report(db, report_id, current_user.id)
+    detail = ReportDetail.model_validate(report)
+    # 兼容历史已解析报告：动态补齐 Altman Z'' 评分与报告引用核验
+    if detail.financials and detail.indicators and not detail.indicators.get("altman_z"):
+        items = detail.financials.get("items") or {}
+        cur = {k: v.get("current") for k, v in items.items()}
+        is_fin = bool(detail.indicators.get("is_financial_company"))
+        detail.indicators = dict(detail.indicators)
+        detail.indicators["altman_z"] = compute_altman_z(cur, is_financial=is_fin)
+    if detail.status == "done" and detail.analysis:
+        detail.analysis_verification = llm.verify_analysis_citations(
+            detail.analysis,
+            (detail.financials or {}).get("items"),
+            (detail.indicators or {}).get("items"),
+            detail.page_count,
+        )
+    return detail
+
+
+@router.get("/{report_id}/pdf", summary="查看或下载原始财报 PDF")
+def get_report_pdf(report_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    report = _get_report(db, report_id, current_user.id)
+    try:
+        data = get_storage().load(report.storage_key)
+    except Exception:
+        raise HTTPException(status_code=404, detail="原始 PDF 文件不存在或已被清理")
+    quoted = urllib.parse.quote(report.filename or "report.pdf")
+    return Response(
+        content=data,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f"inline; filename*=UTF-8''{quoted}"},
+    )
+
+
+@router.get("/{report_id}/page/{page_no}", summary="渲染指定 PDF 页码的高清图像与高亮文本（原文溯源）")
+def get_report_page_preview(
+    report_id: int,
+    page_no: int,
+    q: str = Query("", max_length=120, description="可选：在页面上荧光高亮的关键词"),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    report = _get_report(db, report_id, current_user.id)
+    try:
+        pdf_bytes = get_storage().load(report.storage_key)
+    except Exception:
+        raise HTTPException(status_code=404, detail="原始 PDF 文件不存在，无法渲染预览")
+    try:
+        return render_page_preview(report.storage_key, pdf_bytes, page_no, query=q)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"PDF 页面渲染失败：{e}")
 
 
 @router.delete("/{report_id}", summary="删除财报")
@@ -250,6 +316,99 @@ def refresh_business_profile(
     return profile
 
 
+@router.post("/{report_id}/reanalyze/stream", summary="流式重新生成智能分析报告（支持多专业视角与防幻觉核验）")
+def reanalyze_report_stream(
+    report_id: int,
+    req: Optional[ReanalyzeRequest] = None,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    report = _get_report(db, report_id, current_user.id)
+    if report.status != "done" or not report.financials or not report.indicators:
+        raise HTTPException(status_code=409, detail="报告尚未解析完成")
+
+    perspective = (req.perspective if req else "investor")
+    rows = db.query(TextChunk.page, TextChunk.content).filter(TextChunk.report_id == report_id).order_by(TextChunk.id).all()
+    chunks = [(r.page, r.content) for r in rows]
+    excerpts = collect_excerpts(chunks, limit_chars=4000)
+    meta = {"company_name": report.company_name, "stock_code": report.stock_code, "year": report.year}
+    fin_items = report.financials["items"]
+    ind_items = report.indicators["items"]
+    risks = report.risks or []
+    page_count = report.page_count
+    user_id = current_user.id
+    target_label = f"{report.company_name or report.filename} ({report.year or '—'})"
+
+    def event_gen():
+        t0 = time.time()
+        ttft = None
+        parts: List[str] = []
+        p_label = llm.PERSPECTIVES.get(perspective, llm.PERSPECTIVES["investor"])["label"]
+        yield f"event: meta\ndata: {json.dumps({'perspective': perspective, 'perspective_label': p_label}, ensure_ascii=False)}\n\n"
+        try:
+            for chunk in llm.stream_generate_analysis(meta, fin_items, ind_items, risks, excerpts, perspective=perspective):
+                if ttft is None:
+                    ttft = round(time.time() - t0, 2)
+                parts.append(chunk)
+                yield f"event: delta\ndata: {json.dumps({'content': chunk}, ensure_ascii=False)}\n\n"
+
+            full_text = "".join(parts).strip()
+            elapsed = round(time.time() - t0, 2)
+            verification = llm.verify_analysis_citations(full_text, fin_items, ind_items, page_count)
+
+            # 持久化新报告与日志
+            save_db = SessionLocal()
+            try:
+                rep = save_db.get(Report, report_id)
+                if rep is not None and full_text:
+                    rep.analysis = full_text
+                    save_db.commit()
+                record_log(
+                    save_db,
+                    user_id,
+                    "reanalyze",
+                    target_label,
+                    status="success",
+                    report_id=report_id,
+                    duration_seconds=elapsed,
+                    detail=f"{p_label}，首字 {ttft or elapsed}s，总耗时 {elapsed}s",
+                )
+            finally:
+                save_db.close()
+
+            yield f"event: done\ndata: {json.dumps({'elapsed_seconds': elapsed, 'ttft_seconds': ttft, 'verification': verification}, ensure_ascii=False)}\n\n"
+        except Exception as e:
+            yield f"event: error\ndata: {json.dumps({'detail': str(e)}, ensure_ascii=False)}\n\n"
+
+    return StreamingResponse(
+        event_gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.get("/{report_id}/chat/history", response_model=List[ChatHistoryItem], summary="获取财报智能问答历史")
+def get_chat_history(report_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    _get_report(db, report_id, current_user.id)
+    return (
+        db.query(ChatMessageRecord)
+        .filter(ChatMessageRecord.report_id == report_id, ChatMessageRecord.user_id == current_user.id)
+        .order_by(ChatMessageRecord.id.asc())
+        .limit(100)
+        .all()
+    )
+
+
+@router.delete("/{report_id}/chat/history", summary="清空财报智能问答历史")
+def clear_chat_history(report_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    _get_report(db, report_id, current_user.id)
+    db.query(ChatMessageRecord).filter(
+        ChatMessageRecord.report_id == report_id, ChatMessageRecord.user_id == current_user.id
+    ).delete()
+    db.commit()
+    return {"ok": True}
+
+
 @router.post("/{report_id}/chat", response_model=ChatResponse, summary="财报智能问答")
 def chat(
     report_id: int,
@@ -266,13 +425,20 @@ def chat(
         return [(r.page, r.content) for r in rows]
 
     contexts = retriever.get_retriever(report_id, loader).search(req.question, k=5)
+    mode = contexts[0].get("retrieval_mode", "bm25") if contexts else "bm25"
     meta = {"company_name": report.company_name, "stock_code": report.stock_code, "year": report.year}
     summary = llm.build_data_summary(meta, report.financials["items"], report.indicators["items"], report.risks or [])
     try:
         answer = llm.answer_question(summary, contexts, req.question, [h.model_dump() for h in req.history])
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"大模型调用失败：{e}")
-    return ChatResponse(answer=answer, sources=contexts)
+
+    db.add(ChatMessageRecord(report_id=report_id, user_id=current_user.id, role="user", content=req.question))
+    db.add(ChatMessageRecord(
+        report_id=report_id, user_id=current_user.id, role="assistant", content=answer, sources=contexts, retrieval_mode=mode
+    ))
+    db.commit()
+    return ChatResponse(answer=answer, sources=contexts, retrieval_mode=mode)
 
 
 @router.post("/{report_id}/chat/stream", summary="财报智能问答（SSE 流式输出）")
@@ -291,16 +457,32 @@ def chat_stream(
         return [(r.page, r.content) for r in rows]
 
     contexts = retriever.get_retriever(report_id, loader).search(req.question, k=5)
+    mode = contexts[0].get("retrieval_mode", "bm25") if contexts else "bm25"
     meta = {"company_name": report.company_name, "stock_code": report.stock_code, "year": report.year}
     summary = llm.build_data_summary(meta, report.financials["items"], report.indicators["items"], report.risks or [])
     history = [h.model_dump() for h in req.history]
+    user_id = current_user.id
 
     def event_gen():
+        parts: List[str] = []
         yield f"event: sources\ndata: {json.dumps(contexts, ensure_ascii=False)}\n\n"
         try:
             for chunk in llm.stream_answer_question(summary, contexts, req.question, history):
+                parts.append(chunk)
                 yield f"event: delta\ndata: {json.dumps({'content': chunk}, ensure_ascii=False)}\n\n"
-            yield "event: done\ndata: {}\n\n"
+            full_answer = "".join(parts).strip()
+            if full_answer:
+                save_db = SessionLocal()
+                try:
+                    save_db.add(ChatMessageRecord(report_id=report_id, user_id=user_id, role="user", content=req.question))
+                    save_db.add(ChatMessageRecord(
+                        report_id=report_id, user_id=user_id, role="assistant",
+                        content=full_answer, sources=contexts, retrieval_mode=mode,
+                    ))
+                    save_db.commit()
+                finally:
+                    save_db.close()
+            yield f"event: done\ndata: {json.dumps({'retrieval_mode': mode}, ensure_ascii=False)}\n\n"
         except Exception as e:
             yield f"event: error\ndata: {json.dumps({'detail': str(e)}, ensure_ascii=False)}\n\n"
 
@@ -314,6 +496,20 @@ def chat_stream(
 def _content_disposition(filename: str) -> str:
     quoted = urllib.parse.quote(filename)
     return f"attachment; filename*=UTF-8''{quoted}"
+
+
+@router.get("/{report_id}/export/xlsx", summary="导出多 Sheet 格式化 Excel 工作簿 (.xlsx)")
+def export_xlsx(report_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    report = _get_report(db, report_id, current_user.id)
+    if report.status != "done" or not report.financials:
+        raise HTTPException(status_code=409, detail="报告尚未解析完成")
+    data = build_report_xlsx(report)
+    fname = f"{report.company_name or '财报'}_{report.year or ''}_财务分析研报.xlsx"
+    return Response(
+        content=data,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": _content_disposition(fname)},
+    )
 
 
 @router.get("/{report_id}/export/markdown", summary="导出 Markdown 分析报告")

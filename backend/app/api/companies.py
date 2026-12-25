@@ -1,7 +1,9 @@
 """多年度趋势分析：汇总同一公司（股票代码）的多份年报，逐年计算财务指标。"""
+import json
 from typing import Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from ..analysis.indicators import INDICATORS, compute_cagr, compute_indicators
@@ -9,9 +11,10 @@ from ..analysis.sustainability import evaluate_sustainability
 from ..analysis.valuation import compute_valuation
 from ..auth import get_current_user
 from ..database import get_db
-from ..models import Report, User
+from ..llm import retriever, service as llm
+from ..models import Report, TextChunk, User
 from ..parser.items import ITEM_BY_KEY
-from ..schemas import CompanyBrief
+from ..schemas import CompanyBrief, CompareChatRequest
 
 router = APIRouter(prefix="/api/companies", tags=["公司趋势"])
 
@@ -203,6 +206,59 @@ def compare_reports(
             "risk_count": len(r.risks or []),
         })
     return {"items": series}
+
+
+@router.post("/compare/chat/stream", summary="多财报 / 跨年度联合 RAG 智能问答（SSE 流式输出）")
+def compare_chat_stream(
+    req: CompareChatRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    reports = (
+        db.query(Report)
+        .filter(Report.user_id == current_user.id, Report.id.in_(req.report_ids), Report.status == "done")
+        .all()
+    )
+    by_id = {r.id: r for r in reports}
+    ordered = [by_id[i] for i in req.report_ids if i in by_id]
+    if len(ordered) < 2:
+        raise HTTPException(status_code=404, detail="请选择至少 2 份已完成的财报进行联合问答")
+
+    # 预先加载各份财报的摘要与分块（避免流式迭代时依赖请求级 db session）
+    summaries: List[str] = []
+    entries: List[dict] = []
+    for r in ordered:
+        meta = {"company_name": r.company_name, "stock_code": r.stock_code, "year": r.year}
+        summaries.append(
+            llm.build_data_summary(meta, (r.financials or {}).get("items", {}), (r.indicators or {}).get("items", []), r.risks or [])
+        )
+        rows = db.query(TextChunk.page, TextChunk.content).filter(TextChunk.report_id == r.id).order_by(TextChunk.id).all()
+        chunks_snapshot = [(c.page, c.content) for c in rows]
+        entries.append({
+            "report_id": r.id,
+            "company_name": r.company_name or r.filename,
+            "year": r.year,
+            "loader": (lambda snap=chunks_snapshot: snap),
+        })
+
+    contexts = retriever.search_multi_reports(entries, req.question, k_per_report=3, k_total=8)
+    mode = contexts[0].get("retrieval_mode", "bm25") if contexts else "bm25"
+    history = [h.model_dump() for h in req.history]
+
+    def event_gen():
+        yield f"event: sources\ndata: {json.dumps(contexts, ensure_ascii=False)}\n\n"
+        try:
+            for chunk in llm.stream_answer_compare_question(summaries, contexts, req.question, history):
+                yield f"event: delta\ndata: {json.dumps({'content': chunk}, ensure_ascii=False)}\n\n"
+            yield f"event: done\ndata: {json.dumps({'retrieval_mode': mode}, ensure_ascii=False)}\n\n"
+        except Exception as e:
+            yield f"event: error\ndata: {json.dumps({'detail': str(e)}, ensure_ascii=False)}\n\n"
+
+    return StreamingResponse(
+        event_gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 def merge_yearly_values_with_citations(reports: List[Report]):

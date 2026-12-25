@@ -29,11 +29,12 @@
             <router-link v-if="report.stock_code" :to="{ path: '/compare', query: { code: report.stock_code } }" class="btn">
               趋势与同业对比
             </router-link>
-            <button v-if="report.status === 'done'" class="btn" @click="onExportCsv">导出 Excel(CSV)</button>
+            <button v-if="report.status === 'done'" class="btn" @click="onOpenPdf">原 PDF</button>
+            <button v-if="report.status === 'done'" class="btn" @click="onExportXlsx">导出 Excel(.xlsx)</button>
             <button v-if="report.status === 'done'" class="btn" @click="onExportMd">导出报告(.md)</button>
             <button v-if="report.status === 'done'" class="btn" @click="onPrint">打印 / PDF</button>
-            <button class="btn btn-primary" :disabled="report.status !== 'done'" @click="onReanalyze">
-              重新生成分析报告
+            <button class="btn btn-primary" :disabled="report.status !== 'done' || reanalyzing" @click="onStartStreamReanalyze">
+              {{ reanalyzing ? 'AI 流式生成中…' : '流式生成分析报告' }}
             </button>
           </div>
         </div>
@@ -95,6 +96,13 @@
               </div>
             </div>
           </div>
+          <div class="card" v-if="waterfallOption" style="margin-top:20px">
+            <div class="card-title">
+              <span>利润结构瀑布图（营业收入 → 成本 → 期间费用/其他 → 净利润，亿元）</span>
+              <span class="muted">直观呈现收入到净利润的逐级留存</span>
+            </div>
+            <EChartBox :option="waterfallOption" height="300px" />
+          </div>
         </div>
 
         <!-- Tab 2: 公司业务、主营产品与关联交易方 -->
@@ -144,7 +152,11 @@
                     营收规模 / 占比：<strong>{{ p.revenue_share || '未披露' }}</strong>
                   </div>
                   <div class="muted" style="margin-top:6px;line-height:1.55">{{ p.description }}</div>
-                  <div v-if="p.page" class="muted" style="font-size:11px;margin-top:8px">原文引用：第 {{ p.page }} 页</div>
+                  <div v-if="p.page" style="margin-top:8px">
+                    <button type="button" class="cite-link-btn" @click="openPage(p.page, p.name)">
+                      📄 查看原文第 {{ p.page }} 页
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -195,7 +207,12 @@
                       <td><span class="badge badge-medium">{{ rp.relationship || '关联方' }}</span></td>
                       <td>{{ rp.transaction_type || '—' }}</td>
                       <td class="num" style="white-space:nowrap">{{ rp.amount || '未披露' }}</td>
-                      <td class="muted" style="white-space:nowrap">{{ rp.page ? `第 ${rp.page} 页` : '—' }}</td>
+                      <td style="white-space:nowrap">
+                        <button v-if="rp.page" type="button" class="cite-link-btn" @click="openPage(rp.page, rp.name)">
+                          📄 第 {{ rp.page }} 页
+                        </button>
+                        <span v-else class="muted">—</span>
+                      </td>
                     </tr>
                   </tbody>
                 </table>
@@ -209,7 +226,18 @@
           <div class="card" v-for="st in statements" :key="st.key">
             <div class="card-title">
               <span>{{ st.label }}</span>
-              <span class="muted" v-if="sections[st.key]?.length">原文第 {{ sections[st.key].join(', ') }} 页</span>
+              <div v-if="sections[st.key]?.length" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+                <span class="muted" style="font-weight:400;font-size:12px">原文页码：</span>
+                <button
+                  v-for="pg in sections[st.key]"
+                  :key="pg"
+                  type="button"
+                  class="cite-link-btn"
+                  @click="openPage(pg, st.label)"
+                >
+                  第 {{ pg }} 页
+                </button>
+              </div>
             </div>
             <div class="table-wrap">
               <table>
@@ -229,7 +257,17 @@
                     <td class="num">{{ fmtAmount(item.current) }}</td>
                     <td class="num">{{ fmtAmount(item.previous) }}</td>
                     <td class="num" :class="yoyClass(item.current, item.previous)">{{ fmtYoY(item.current, item.previous) }}</td>
-                    <td class="muted">{{ item.page ? `第 ${item.page} 页` : '—' }}</td>
+                    <td>
+                      <button
+                        v-if="item.page"
+                        type="button"
+                        class="cite-link-btn"
+                        @click="openPage(item.page, item.name)"
+                      >
+                        📄 第 {{ item.page }} 页
+                      </button>
+                      <span v-else class="muted">—</span>
+                    </td>
                     <td class="muted">{{ sourceMap[item.source] || item.source || '—' }}</td>
                   </tr>
                 </tbody>
@@ -277,6 +315,30 @@
                 （三因子乘积核验：{{ dupont.current.check_product }}%）
               </span>
             </div>
+            <div v-if="dupontTreeOption" style="margin-top:14px">
+              <EChartBox :option="dupontTreeOption" height="280px" />
+            </div>
+          </div>
+
+          <!-- Altman Z''-Score 财务困境预警模型 -->
+          <div class="card" v-if="altmanZ">
+            <div class="card-title">
+              <span>Altman Z''-Score 财务安全预警模型</span>
+              <span class="badge" :class="altmanBadgeClass">{{ altmanZ.zone }}</span>
+            </div>
+            <div v-if="altmanZ.applicable" style="display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap">
+              <div style="flex:1;min-width:260px">
+                <div style="font-size:14px;margin-bottom:6px">{{ altmanZ.summary }}</div>
+                <div class="muted" style="font-size:12px">{{ altmanZ.formula }}</div>
+                <div v-if="altmanZ.note" class="muted" style="font-size:12px;margin-top:4px">{{ altmanZ.note }}</div>
+              </div>
+              <div class="altman-score-box" :class="`altman-${altmanZ.level}`">
+                <div style="font-size:11px;opacity:.85">Z'' 综合得分</div>
+                <div style="font-size:26px;font-weight:700">{{ altmanZ.score }}</div>
+                <div style="font-size:11px;opacity:.9">安全线 &gt; 2.60</div>
+              </div>
+            </div>
+            <div v-else class="muted">{{ altmanZ.reason }}</div>
           </div>
 
           <div v-if="isFinancialCompany" class="alert alert-info">
@@ -599,16 +661,83 @@
           </template>
         </div>
 
-        <!-- Tab 6: 智能分析报告 -->
+        <!-- Tab 6: 智能分析报告（多视角 + 流式生成 + 防幻觉核验 + 可点击页码溯源） -->
         <div v-if="activeTab === 'analysis'" class="card">
-          <div class="markdown-body" v-html="analysisHtml"></div>
+          <div class="analysis-toolbar no-print">
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+              <span class="muted" style="font-size:13px">分析视角：</span>
+              <div class="pill-group">
+                <button
+                  v-for="p in perspectives"
+                  :key="p.key"
+                  type="button"
+                  class="pill-btn"
+                  :class="{ active: perspective === p.key }"
+                  :disabled="reanalyzing"
+                  @click="perspective = p.key"
+                >
+                  {{ p.label }}
+                </button>
+              </div>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+              <span v-if="streamStats" class="muted" style="font-size:12px">
+                首字 {{ streamStats.ttft }}s · 总耗时 {{ streamStats.elapsed }}s
+              </span>
+              <button
+                type="button"
+                class="btn btn-primary btn-sm"
+                :disabled="reanalyzing"
+                @click="onStartStreamReanalyze"
+              >
+                {{ reanalyzing ? '流式生成中…' : '按所选视角流式生成' }}
+              </button>
+            </div>
+          </div>
+
+          <!-- 防幻觉页码与核心指标核验徽章 -->
+          <div v-if="verification && !reanalyzing" class="verify-banner" :class="`verify-${verification.status}`">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+              <div>
+                <strong>
+                  {{ verification.status === 'verified' ? '✅ 防幻觉一致性核验通过' : verification.status === 'warning' ? '⚠️ 部分引用待人工复核' : 'ℹ️ 引用核验提示' }}
+                </strong>
+                <span style="margin-left:8px">{{ verification.summary }}</span>
+              </div>
+              <span v-if="verification.pass_rate != null" class="badge badge-done">
+                核验一致率 {{ verification.pass_rate }}%
+              </span>
+            </div>
+            <details v-if="verification.details?.length" style="margin-top:6px;font-size:12px">
+              <summary style="cursor:pointer">查看核心财务数值核验明细（{{ verification.details.length }} 项）</summary>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
+                <span
+                  v-for="d in verification.details"
+                  :key="d.metric"
+                  class="badge"
+                  :class="d.matched ? 'badge-done' : 'badge-high'"
+                >
+                  {{ d.metric }}：报告 {{ d.cited }} / 实测 {{ d.expected }} {{ d.matched ? '✔' : '✘' }}
+                </span>
+              </div>
+            </details>
+          </div>
+
+          <div class="muted no-print" style="font-size:12px;margin-bottom:10px">
+            提示：报告中带下划线的 <strong>第 X 页</strong> 均可直接点击，右侧滑出原始 PDF 扫描页核验真伪。
+          </div>
+
+          <div class="markdown-body" v-html="analysisHtml" @click="onMarkdownClick"></div>
         </div>
 
-        <!-- Tab 7: 财报问答 (RAG 流式) -->
+        <!-- Tab 7: 财报问答 (Hybrid RAG 混合检索 + 历史持久化 + 流式输出) -->
         <div v-if="activeTab === 'chat'" class="card">
-          <div class="card-title">
-            <span>财报智能问答（BM25 检索增强 + SSE 流式输出）</span>
-            <button v-if="messages.length" class="btn btn-sm" @click="messages = []">清空对话</button>
+          <div class="card-title" style="flex-wrap:wrap">
+            <span>财报智能问答（BM25 + 语义向量混合检索 · 历史自动保存）</span>
+            <div style="display:flex;gap:8px;align-items:center">
+              <button v-if="messages.length" class="btn btn-sm" @click="exportChatMd">导出问答(.md)</button>
+              <button v-if="messages.length" class="btn btn-sm" @click="onClearChat">清空历史</button>
+            </div>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
             <button
@@ -622,17 +751,26 @@
             </button>
           </div>
           <div ref="chatBoxEl" class="chat-box">
-            <div v-if="!messages.length" class="muted" style="text-align:center;padding:36px 0">
-              可以针对年报中的主营业务、研发投入、风险因素、现金流变化等进行提问。
+            <div v-if="historyLoading" class="muted" style="text-align:center;padding:36px 0">正在加载历史问答记录…</div>
+            <div v-else-if="!messages.length" class="muted" style="text-align:center;padding:36px 0">
+              可以针对年报中的主营业务、研发投入、风险因素、现金流变化等进行提问，对话记录会自动保存。
             </div>
             <div v-for="(m, idx) in messages" :key="idx" class="chat-msg" :class="m.role">
               <div class="chat-bubble">
-                <div v-if="m.content" class="markdown-body" v-html="renderMd(m.content)"></div>
-                <div v-else-if="m.streaming" class="muted">正在检索年报并生成回答…</div>
+                <div v-if="m.content" class="markdown-body" v-html="renderMdWithCitations(m.content)" @click="onMarkdownClick"></div>
+                <div v-else-if="m.streaming" class="muted">正在执行混合检索并生成回答…</div>
+                <div v-if="m.role === 'assistant' && m.retrieval_mode" style="margin-top:6px">
+                  <span class="badge" :class="m.retrieval_mode === 'hybrid_rrf' ? 'badge-done' : 'badge-low'" style="font-size:11px">
+                    {{ m.retrieval_mode === 'hybrid_rrf' ? 'Hybrid RAG (BM25 + 向量 RRF)' : 'BM25 关键词检索' }}
+                  </span>
+                </div>
                 <details v-if="m.sources && m.sources.length" style="margin-top:8px;font-size:12px">
-                  <summary class="muted" style="cursor:pointer">查看引用原文（{{ m.sources.length }} 条）</summary>
+                  <summary class="muted" style="cursor:pointer">查看引用原文（{{ m.sources.length }} 条，点击页码可预览原 PDF）</summary>
                   <div v-for="(s, si) in m.sources" :key="si" class="source-item">
-                    <strong>第 {{ s.page }} 页</strong>（相关度 {{ s.score }}）：{{ s.content }}
+                    <button type="button" class="cite-link-btn" style="margin-right:6px" @click="openPage(s.page, lastAskedQuery)">
+                      📄 第 {{ s.page }} 页
+                    </button>
+                    <span class="muted">（相关度 {{ s.score }}）</span>：{{ s.content }}
                   </div>
                 </details>
               </div>
@@ -653,6 +791,15 @@
         </div>
       </template>
     </template>
+
+    <PdfCitationDrawer
+      :visible="pdfDrawer.visible"
+      :report-id="route.params.id"
+      :page="pdfDrawer.page"
+      :query="pdfDrawer.query"
+      :title="`${report?.company_name || ''} ${report?.year || ''}年报`.trim()"
+      @close="pdfDrawer.visible = false"
+    />
   </div>
 </template>
 
@@ -661,15 +808,19 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { marked } from 'marked'
 import {
+  clearChatHistory,
   downloadExport,
+  getChatHistory,
   getCompanySustainability,
   getCompanyValuation,
   getReport,
-  reanalyzeReport,
+  openReportPdf,
   refreshBusinessProfile,
   streamChatWithReport,
+  streamReanalyzeReport,
 } from '../api/client'
 import EChartBox from '../components/EChartBox.vue'
+import PdfCitationDrawer from '../components/PdfCitationDrawer.vue'
 import { fmtAmount, fmtNum, fmtYoY } from '../utils/format'
 
 const route = useRoute()
@@ -726,6 +877,137 @@ const checks = computed(() => report.value?.financials?.checks || [])
 const indicatorRows = computed(() => report.value?.indicators?.items || [])
 const isFinancialCompany = computed(() => Boolean(report.value?.indicators?.is_financial_company))
 const dupont = computed(() => report.value?.indicators?.dupont || null)
+const altmanZ = computed(() => report.value?.indicators?.altman_z || null)
+const altmanBadgeClass = computed(() => {
+  const lv = altmanZ.value?.level
+  if (lv === 'safe') return 'badge-done'
+  if (lv === 'warning') return 'badge-medium'
+  if (lv === 'danger') return 'badge-high'
+  return 'badge-low'
+})
+const verification = computed(() => report.value?.analysis_verification || null)
+
+// PDF 原文溯源抽屉
+const pdfDrawer = ref({ visible: false, page: 1, query: '' })
+function openPage(page, query = '') {
+  const n = Number(page)
+  if (!n || n < 1) return
+  pdfDrawer.value = { visible: true, page: n, query: query || '' }
+}
+
+function linkifyPages(html) {
+  if (!html) return ''
+  return html.replace(/第\s*(\d{1,4})\s*页/g, '<a href="javascript:void(0)" class="page-cite-link" data-page="$1">第$1页</a>')
+}
+
+function onMarkdownClick(e) {
+  const link = e.target?.closest?.('.page-cite-link')
+  if (!link) return
+  e.preventDefault()
+  const pg = Number(link.getAttribute('data-page'))
+  if (pg > 0) openPage(pg, '')
+}
+
+// 利润结构瀑布图
+const waterfallOption = computed(() => {
+  const f = finItems.value
+  const rev = f.revenue?.current ?? f.total_revenue?.current
+  const cost = f.operating_cost?.current
+  const np = f.net_profit?.current
+  if (rev == null || np == null || rev <= 0) return null
+  const toYi = (v) => Number((v / 1e8).toFixed(2))
+  const revY = toYi(rev)
+  const costY = cost != null ? toYi(cost) : 0
+  const grossY = Number((revY - costY).toFixed(2))
+  const expSum = ['selling_expense', 'admin_expense', 'rd_expense', 'finance_expense']
+    .map((k) => f[k]?.current || 0)
+    .reduce((a, b) => a + b, 0)
+  const expY = toYi(expSum)
+  const npY = toYi(np)
+  const otherY = Number((grossY - expY - npY).toFixed(2))
+  return {
+    tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+    grid: { left: 56, right: 20, top: 24, bottom: 32 },
+    xAxis: { type: 'category', data: ['营业收入', '减:营业成本', '毛利润', '减:期间费用', '税费及其他净额', '净利润'] },
+    yAxis: { type: 'value', name: '亿元' },
+    series: [
+      {
+        name: '辅助',
+        type: 'bar',
+        stack: 'wf',
+        silent: true,
+        itemStyle: { borderColor: 'transparent', color: 'transparent' },
+        data: [0, Math.max(0, grossY), 0, Math.max(0, grossY - expY), Math.max(0, Math.min(npY, grossY - expY)), 0],
+      },
+      {
+        name: '金额(亿元)',
+        type: 'bar',
+        stack: 'wf',
+        label: { show: true, position: 'top', formatter: '{c}' },
+        data: [
+          { value: revY, itemStyle: { color: '#2563eb' } },
+          { value: Math.abs(costY), itemStyle: { color: '#f97316' } },
+          { value: grossY, itemStyle: { color: '#0ea5e9' } },
+          { value: Math.abs(expY), itemStyle: { color: '#f59e0b' } },
+          { value: Math.abs(otherY), itemStyle: { color: otherY >= 0 ? '#94a3b8' : '#10b981' } },
+          { value: npY, itemStyle: { color: npY >= 0 ? '#059669' : '#dc2626' } },
+        ],
+      },
+    ],
+  }
+})
+
+// 杜邦分解树状图
+const dupontTreeOption = computed(() => {
+  const dp = dupont.value?.current
+  const f = finItems.value
+  if (!dp || dp.roe == null) return null
+  return {
+    tooltip: { trigger: 'item', triggerOn: 'mousemove' },
+    series: [
+      {
+        type: 'tree',
+        top: '8%',
+        left: '14%',
+        bottom: '8%',
+        right: '22%',
+        symbolSize: 10,
+        orient: 'LR',
+        label: { position: 'top', verticalAlign: 'middle', align: 'center', fontSize: 12, backgroundColor: '#f8fafc', padding: [4, 8], borderRadius: 6, borderColor: '#cbd5e1', borderWidth: 1 },
+        leaves: { label: { position: 'right', align: 'left' } },
+        expandAndCollapse: false,
+        data: [
+          {
+            name: `ROE\n${fmtNum(dp.roe, '%')}`,
+            itemStyle: { color: '#2563eb' },
+            children: [
+              {
+                name: `销售净利率\n${fmtNum(dp.net_margin, '%')}`,
+                children: [
+                  { name: `净利润：${fmtAmount(f.net_profit?.current)}` },
+                  { name: `营业收入：${fmtAmount(f.revenue?.current ?? f.total_revenue?.current)}` },
+                ],
+              },
+              {
+                name: `总资产周转率\n${fmtNum(dp.asset_turnover, '次')}`,
+                children: [
+                  { name: `资产总计：${fmtAmount(f.total_assets?.current)}` },
+                ],
+              },
+              {
+                name: `权益乘数\n${fmtNum(dp.equity_multiplier, '倍')}`,
+                children: [
+                  { name: `所有者权益：${fmtAmount(f.total_equity?.current)}` },
+                  { name: `负债合计：${fmtAmount(f.total_liabilities?.current)}` },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  }
+})
 const filteredIndicators = computed(() =>
   categoryFilter.value === 'all'
     ? indicatorRows.value
@@ -900,6 +1182,8 @@ async function switchTab(key) {
     await loadValuation(false)
   } else if (key === 'sustainability' && !sustainability.value && report.value?.stock_code) {
     await loadSustainability()
+  } else if (key === 'chat' && !historyLoaded.value) {
+    await loadChatHistory()
   }
 }
 
@@ -961,18 +1245,107 @@ function renderMd(md) {
   return marked.parse(md || '')
 }
 
-const analysisHtml = computed(() => renderMd(report.value?.analysis))
+function renderMdWithCitations(md) {
+  return linkifyPages(renderMd(md))
+}
 
-// RAG 流式问答
+const analysisHtml = computed(() => renderMdWithCitations(report.value?.analysis))
+
+// 流式智能分析报告 + 多视角
+const perspectives = [
+  { key: 'investor', label: '价值投资者' },
+  { key: 'credit', label: '信贷风控审计' },
+  { key: 'growth', label: '成长股研究员' },
+]
+const perspective = ref('investor')
+const reanalyzing = ref(false)
+const streamStats = ref(null)
+
+async function onStartStreamReanalyze() {
+  if (!report.value || reanalyzing.value) return
+  activeTab.value = 'analysis'
+  reanalyzing.value = true
+  error.value = ''
+  streamStats.value = null
+  const prevAnalysis = report.value.analysis
+  report.value = { ...report.value, analysis: '' }
+  try {
+    await streamReanalyzeReport(route.params.id, perspective.value, {
+      onDelta: (chunk) => {
+        report.value.analysis = (report.value.analysis || '') + chunk
+      },
+      onDone: (meta) => {
+        streamStats.value = { ttft: meta.ttft_seconds ?? '—', elapsed: meta.elapsed_seconds ?? '—' }
+        if (meta.verification) {
+          report.value = { ...report.value, analysis_verification: meta.verification }
+        }
+      },
+    })
+  } catch (e) {
+    error.value = e.message
+    if (!report.value.analysis) report.value = { ...report.value, analysis: prevAnalysis }
+  } finally {
+    reanalyzing.value = false
+  }
+}
+
+// RAG 流式问答 + 历史持久化
 const question = ref('')
+const lastAskedQuery = ref('')
 const messages = ref([])
 const chatLoading = ref(false)
+const historyLoading = ref(false)
+const historyLoaded = ref(false)
 const presetQuestions = [
   '公司的主营业务和核心产品是什么？',
   '本期营业收入和净利润变化的主要原因是什么？',
   '公司盈利是否具有可持续性？现金流匹配情况如何？',
   '年报中提示了哪些主要经营风险？',
 ]
+
+async function loadChatHistory() {
+  historyLoading.value = true
+  try {
+    const rows = await getChatHistory(route.params.id)
+    messages.value = rows.map((r) => ({
+      role: r.role,
+      content: r.content,
+      sources: r.sources || [],
+      retrieval_mode: r.retrieval_mode,
+      streaming: false,
+    }))
+    historyLoaded.value = true
+    scrollChatBottom()
+  } catch {
+    // 忽略历史加载异常，不影响提问
+  } finally {
+    historyLoading.value = false
+  }
+}
+
+async function onClearChat() {
+  try {
+    await clearChatHistory(route.params.id)
+    messages.value = []
+  } catch (e) {
+    error.value = e.message
+  }
+}
+
+function exportChatMd() {
+  const lines = [`# ${report.value?.company_name || '财报'} (${report.value?.year || ''}) 智能问答记录`, '']
+  for (const m of messages.value) {
+    lines.push(m.role === 'user' ? `## 提问：${m.content}` : m.content)
+    lines.push('')
+  }
+  const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `${report.value?.company_name || '财报'}_问答记录.md`
+  a.click()
+  URL.revokeObjectURL(url)
+}
 
 function scrollChatBottom() {
   nextTick(() => {
@@ -986,10 +1359,11 @@ async function askQuestion(q) {
   const text = (q || '').trim()
   if (!text || chatLoading.value) return
   question.value = ''
+  lastAskedQuery.value = text
   error.value = ''
   const history = messages.value.filter((m) => m.content).map((m) => ({ role: m.role, content: m.content }))
   messages.value.push({ role: 'user', content: text })
-  const assistantMsg = { role: 'assistant', content: '', sources: [], streaming: true }
+  const assistantMsg = { role: 'assistant', content: '', sources: [], retrieval_mode: null, streaming: true }
   messages.value.push(assistantMsg)
   scrollChatBottom()
   chatLoading.value = true
@@ -997,13 +1371,15 @@ async function askQuestion(q) {
     await streamChatWithReport(route.params.id, text, history, {
       onSources: (srcs) => {
         assistantMsg.sources = srcs
+        if (srcs?.[0]?.retrieval_mode) assistantMsg.retrieval_mode = srcs[0].retrieval_mode
         scrollChatBottom()
       },
       onDelta: (chunk) => {
         assistantMsg.content += chunk
         scrollChatBottom()
       },
-      onDone: () => {
+      onDone: (meta) => {
+        if (meta?.retrieval_mode) assistantMsg.retrieval_mode = meta.retrieval_mode
         assistantMsg.streaming = false
       },
     })
@@ -1016,21 +1392,30 @@ async function askQuestion(q) {
   }
 }
 
-async function onExportMd() {
+async function onOpenPdf() {
   error.value = ''
   try {
-    const name = `${report.value.company_name || '财报'}_${report.value.year || ''}_智能分析报告.md`
-    await downloadExport(route.params.id, 'markdown', name)
+    await openReportPdf(route.params.id, report.value?.filename || 'report.pdf')
   } catch (e) {
     error.value = e.message
   }
 }
 
-async function onExportCsv() {
+async function onExportXlsx() {
   error.value = ''
   try {
-    const name = `${report.value.company_name || '财报'}_${report.value.year || ''}_财务数据与指标.csv`
-    await downloadExport(route.params.id, 'csv', name)
+    const name = `${report.value.company_name || '财报'}_${report.value.year || ''}_财务分析研报.xlsx`
+    await downloadExport(route.params.id, 'xlsx', name)
+  } catch (e) {
+    error.value = e.message
+  }
+}
+
+async function onExportMd() {
+  error.value = ''
+  try {
+    const name = `${report.value.company_name || '财报'}_${report.value.year || ''}_智能分析报告.md`
+    await downloadExport(route.params.id, 'markdown', name)
   } catch (e) {
     error.value = e.message
   }
@@ -1050,16 +1435,6 @@ async function load() {
       clearInterval(timer)
       timer = null
     }
-  } catch (e) {
-    error.value = e.message
-  }
-}
-
-async function onReanalyze() {
-  error.value = ''
-  try {
-    await reanalyzeReport(route.params.id)
-    await load()
   } catch (e) {
     error.value = e.message
   }
@@ -1205,4 +1580,72 @@ onBeforeUnmount(() => {
   border-left: 2px solid #cbd5e1;
   color: var(--muted);
 }
+.cite-link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid #bfdbfe;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-size: 12px;
+  cursor: pointer;
+}
+.cite-link-btn:hover {
+  background: #dbeafe;
+}
+:deep(.page-cite-link) {
+  color: #1d4ed8;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+  font-weight: 600;
+  padding: 0 2px;
+  border-radius: 3px;
+  background: #eff6ff;
+}
+:deep(.page-cite-link:hover) {
+  background: #dbeafe;
+}
+.analysis-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 12px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+.verify-banner {
+  padding: 10px 14px;
+  border-radius: 8px;
+  margin-bottom: 14px;
+  font-size: 13px;
+  border: 1px solid var(--border);
+}
+.verify-verified {
+  background: #ecfdf5;
+  border-color: #a7f3d0;
+  color: #065f46;
+}
+.verify-warning {
+  background: #fffbeb;
+  border-color: #fde68a;
+  color: #92400e;
+}
+.verify-unverified {
+  background: #f8fafc;
+  color: var(--muted);
+}
+.altman-score-box {
+  min-width: 130px;
+  text-align: center;
+  padding: 10px 18px;
+  border-radius: 10px;
+  color: #fff;
+}
+.altman-safe { background: #059669; }
+.altman-warning { background: #d97706; }
+.altman-danger { background: #dc2626; }
 </style>

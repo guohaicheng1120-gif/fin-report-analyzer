@@ -74,15 +74,41 @@ def build_data_summary(meta: dict, financials: Dict[str, dict], indicators: List
 
 
 # ---------------------------------------------------------------------------
-# 智能分析报告
+# 智能分析报告（支持多专业视角 + SSE 流式输出 + 防幻觉核验）
 # ---------------------------------------------------------------------------
-ANALYSIS_SYSTEM = (
-    "你是一名资深的证券分析师和注册会计师，擅长解读上市公司年度报告。"
-    "请严格依据用户提供的财务数据和原文摘录进行分析，不得编造数据；数据缺失时请明确说明。"
-    "语言专业但通俗易懂，面向普通投资者。"
-)
+PERSPECTIVES = {
+    "investor": {
+        "label": "稳健价值投资者视角",
+        "system": (
+            "你是一名资深的证券分析师和注册会计师，站在稳健价值投资者视角解读上市公司年度报告。"
+            "重点关注商业护城河、ROE 驱动质量、盈利含金量与长期估值安全边际。"
+            "请严格依据用户提供的财务数据和原文摘录进行分析，不得编造数据；数据缺失时请明确说明。"
+        ),
+        "focus": "重点评价盈利护城河、ROE 杜邦质量、现金流含金量与长期价值判断。",
+    },
+    "credit": {
+        "label": "银行信贷与风控审计视角",
+        "system": (
+            "你是一名严谨的商业银行授信审批官与资深审计师，站在债权人与风控视角审查上市公司年报。"
+            "重点关注偿债覆盖能力、短期流动性、有息负债与利息保障、应收账款/存货异常及现金流造血能力。"
+            "请严格依据用户提供的财务数据和原文摘录进行分析，不得编造数据。"
+        ),
+        "focus": "重点审查资产负债结构、短长期偿债安全垫、Altman Z'' 财务安全度、回款与存货风险以及授信结论。",
+    },
+    "growth": {
+        "label": "成长股行业研究员视角",
+        "system": (
+            "你是一名敏锐的买方成长股行业研究员，重点剖析上市公司的成长动能、产品结构升级、研发投入转化与经营杠杆弹性。"
+            "请严格依据用户提供的财务数据和原文摘录进行分析，不得编造数据。"
+        ),
+        "focus": "重点分析营收与利润增速质量、主营产品与新业务增长引擎、研发费用与毛利率趋势以及未来成长空间。",
+    },
+}
 
-ANALYSIS_PROMPT = """请根据以下资料，撰写一份该公司年度财务分析报告。
+ANALYSIS_SYSTEM = PERSPECTIVES["investor"]["system"]
+
+ANALYSIS_PROMPT = """请根据以下资料，从【{perspective_label}】撰写一份该公司年度财务分析报告。
+分析侧重点：{perspective_focus}
 
 {summary}
 
@@ -101,17 +127,161 @@ ANALYSIS_PROMPT = """请根据以下资料，撰写一份该公司年度财务�
 5. 本报告仅供学习研究，不构成投资建议，请在末尾注明。"""
 
 
-def generate_analysis(meta: dict, financials: Dict[str, dict], indicators: List[dict], risks: List[dict],
-                      excerpts: List[dict]) -> str:
+def _build_analysis_messages(
+    meta: dict,
+    financials: Dict[str, dict],
+    indicators: List[dict],
+    risks: List[dict],
+    excerpts: List[dict],
+    perspective: str = "investor",
+) -> List[dict]:
+    p = PERSPECTIVES.get(perspective) or PERSPECTIVES["investor"]
     summary = build_data_summary(meta, financials, indicators, risks)
+    excerpt_text = "\n\n".join(f"[第{e['page']}页] {e['content']}" for e in excerpts)[:4000]
+    return [
+        {"role": "system", "content": p["system"]},
+        {
+            "role": "user",
+            "content": ANALYSIS_PROMPT.format(
+                perspective_label=p["label"],
+                perspective_focus=p["focus"],
+                summary=summary,
+                excerpts=excerpt_text or "（无）",
+            ),
+        },
+    ]
+
+
+def generate_analysis(
+    meta: dict,
+    financials: Dict[str, dict],
+    indicators: List[dict],
+    risks: List[dict],
+    excerpts: List[dict],
+    perspective: str = "investor",
+) -> str:
     if not is_configured():
         return template_analysis(meta, indicators, risks, note="（当前未配置大语言模型 API Key，以下为规则引擎自动生成的报告。）")
-    excerpt_text = "\n\n".join(f"[第{e['page']}页] {e['content']}" for e in excerpts)[:4000]
-    messages = [
-        {"role": "system", "content": ANALYSIS_SYSTEM},
-        {"role": "user", "content": ANALYSIS_PROMPT.format(summary=summary, excerpts=excerpt_text or "（无）")},
-    ]
+    messages = _build_analysis_messages(meta, financials, indicators, risks, excerpts, perspective=perspective)
     return chat(messages, temperature=0.3, max_tokens=1800)
+
+
+def stream_generate_analysis(
+    meta: dict,
+    financials: Dict[str, dict],
+    indicators: List[dict],
+    risks: List[dict],
+    excerpts: List[dict],
+    perspective: str = "investor",
+):
+    """流式生成智能分析报告，用于 SSE 实时打字机展示。"""
+    if not is_configured():
+        fallback = template_analysis(
+            meta, indicators, risks, note="（当前未配置大语言模型 API Key，以下为规则引擎自动生成的报告。）"
+        )
+        for i in range(0, len(fallback), 32):
+            yield fallback[i:i + 32]
+        return
+    messages = _build_analysis_messages(meta, financials, indicators, risks, excerpts, perspective=perspective)
+    stream = _client().chat.completions.create(
+        model=settings.llm_model, messages=messages, temperature=0.3, max_tokens=1800, stream=True
+    )
+    for chunk in stream:
+        delta = chunk.choices[0].delta.content if chunk.choices else None
+        if delta:
+            yield delta
+
+
+def verify_analysis_citations(
+    markdown: Optional[str],
+    financials: Optional[Dict[str, dict]],
+    indicators: Optional[List[dict]],
+    page_count: Optional[int],
+) -> dict:
+    """确定性防幻觉核验器：校验报告中的页码引用合法性与核心金额/指标数值一致性。"""
+    text = (markdown or "").strip()
+    if not text:
+        return {
+            "status": "unverified",
+            "total_page_citations": 0,
+            "valid_page_citations": 0,
+            "invalid_pages": [],
+            "checked_metrics": 0,
+            "matched_metrics": 0,
+            "pass_rate": None,
+            "summary": "尚未生成分析报告。",
+            "details": [],
+        }
+
+    # 1. 校验页码引用（如 第58页 / P58）
+    cited_pages = [int(m) for m in re.findall(r"第\s*(\d{1,4})\s*页", text)]
+    unique_pages = sorted(set(cited_pages))
+    invalid_pages = [p for p in unique_pages if p < 1 or (page_count and p > page_count)]
+    valid_pages = [p for p in unique_pages if p not in invalid_pages]
+
+    # 2. 校验核心财务金额（亿元）与百分比指标是否在报告中与真实解析值一致
+    fin_items = financials or {}
+    ind_map = {x.get("key"): x.get("value") for x in (indicators or []) if isinstance(x, dict)}
+
+    checks_spec = [
+        ("营业收入", (fin_items.get("revenue") or {}).get("current") or (fin_items.get("total_revenue") or {}).get("current"), "yi", r"营业收入[^。；;\n]{0,24}?([-+]?\d+(?:\.\d+)?)\s*亿元"),
+        ("净利润", (fin_items.get("net_profit") or {}).get("current"), "yi", r"(?<!归母)净利润[^。；;\n]{0,24}?([-+]?\d+(?:\.\d+)?)\s*亿元"),
+        ("归母净利润", (fin_items.get("parent_net_profit") or {}).get("current"), "yi", r"归母净利润[^。；;\n]{0,24}?([-+]?\d+(?:\.\d+)?)\s*亿元"),
+        ("经营现金流", (fin_items.get("operating_cash_flow") or {}).get("current"), "yi", r"经营(?:活动)?现金流(?:量净额)?[^。；;\n]{0,24}?([-+]?\d+(?:\.\d+)?)\s*亿元"),
+        ("ROE", ind_map.get("roe"), "pct", r"(?:ROE|净资产收益率)[^。；;\n]{0,20}?([-+]?\d+(?:\.\d+)?)\s*%"),
+        ("毛利率", ind_map.get("gross_margin"), "pct", r"毛利率[^。；;\n]{0,20}?([-+]?\d+(?:\.\d+)?)\s*%"),
+        ("资产负债率", ind_map.get("debt_ratio"), "pct", r"资产负债率[^。；;\n]{0,20}?([-+]?\d+(?:\.\d+)?)\s*%"),
+    ]
+
+    details = []
+    checked_metrics = 0
+    matched_metrics = 0
+    for label, truth, kind, pattern in checks_spec:
+        if truth is None:
+            continue
+        m = re.search(pattern, text)
+        if not m:
+            continue
+        cited_val = float(m.group(1))
+        expected = round(truth / 1e8, 2) if kind == "yi" else round(float(truth), 2)
+        unit = "亿元" if kind == "yi" else "%"
+        tol = max(abs(expected) * 0.05, 0.5 if kind == "yi" else 0.8)
+        ok = abs(cited_val - expected) <= tol
+        checked_metrics += 1
+        if ok:
+            matched_metrics += 1
+        details.append({
+            "metric": label,
+            "cited": f"{cited_val:.2f}{unit}",
+            "expected": f"{expected:.2f}{unit}",
+            "matched": ok,
+        })
+
+    total_checks = len(unique_pages) + checked_metrics
+    total_passed = len(valid_pages) + matched_metrics
+    pass_rate = round(total_passed / total_checks * 100, 1) if total_checks > 0 else None
+
+    if total_checks == 0:
+        status = "unverified"
+        summary = "报告未包含可自动核验的页码或核心数值引用。"
+    elif not invalid_pages and matched_metrics == checked_metrics:
+        status = "verified"
+        summary = f"已核验 {len(valid_pages)} 处页码引用与 {matched_metrics}/{checked_metrics} 项核心财务指标，全部一致。"
+    else:
+        status = "warning"
+        summary = f"页码有效 {len(valid_pages)}/{len(unique_pages)}，核心指标一致 {matched_metrics}/{checked_metrics}，请结合原文复核。"
+
+    return {
+        "status": status,
+        "total_page_citations": len(unique_pages),
+        "valid_page_citations": len(valid_pages),
+        "invalid_pages": invalid_pages,
+        "checked_metrics": checked_metrics,
+        "matched_metrics": matched_metrics,
+        "pass_rate": pass_rate,
+        "summary": summary,
+        "details": details,
+    }
 
 
 def template_analysis(meta: dict, indicators: List[dict], risks: List[dict], note: str = "") -> str:
@@ -234,6 +404,57 @@ def stream_answer_question(summary: str, contexts: List[dict], question: str, hi
     })
     stream = _client().chat.completions.create(
         model=settings.llm_model, messages=messages, temperature=0.2, max_tokens=1500, stream=True
+    )
+    for chunk in stream:
+        delta = chunk.choices[0].delta.content if chunk.choices else None
+        if delta:
+            yield delta
+
+
+COMPARE_QA_SYSTEM = (
+    "你是一名资深的跨公司及多年度财务对比分析专家。请严格依据提供的【多份财报关键财务数据】和【多份财报原文片段】回答用户问题。"
+    "回答要求：1) 对比时必须清晰标明公司名称、年份与来源页码，例如（贵州茅台 2025年第58页）；"
+    "2) 优先给出结构化对比结论或 Markdown 表格，避免空泛套话；"
+    "3) 资料中未提及的内容请明确说明，不要编造。"
+)
+
+
+def stream_answer_compare_question(
+    summaries: List[str],
+    contexts: List[dict],
+    question: str,
+    history: Optional[List[dict]] = None,
+):
+    """跨多份财报（多年或多家公司）联合流式 RAG 问答。"""
+    if not is_configured():
+        if not contexts:
+            fallback = "当前未配置大语言模型，且未在所选财报中检索到相关原文。"
+        else:
+            parts = ["当前未配置大语言模型，以下为多份财报中检索到的最相关片段：", ""]
+            for c in contexts[:5]:
+                tag = f"{c.get('company_name') or ''} {c.get('year') or ''}年 第{c['page']}页".strip()
+                parts.append(f"**{tag}**：{c['content'][:220]}…")
+                parts.append("")
+            fallback = "\n".join(parts)
+        for i in range(0, len(fallback), 28):
+            yield fallback[i:i + 28]
+        return
+
+    summary_block = "\n\n---\n\n".join(summaries)[:6000]
+    ctx = "\n\n".join(
+        f"[{c.get('company_name') or ''} {c.get('year') or ''}年 第{c['page']}页] {c['content']}"
+        for c in contexts
+    )
+    messages = [{"role": "system", "content": COMPARE_QA_SYSTEM}]
+    for h in (history or [])[-6:]:
+        if h.get("role") in ("user", "assistant") and h.get("content"):
+            messages.append({"role": h["role"], "content": h["content"][:2000]})
+    messages.append({
+        "role": "user",
+        "content": f"【多份财报财务数据】\n{summary_block}\n\n【多份财报原文片段】\n{ctx or '（无）'}\n\n【对比问题】{question}",
+    })
+    stream = _client().chat.completions.create(
+        model=settings.llm_model, messages=messages, temperature=0.2, max_tokens=1800, stream=True
     )
     for chunk in stream:
         delta = chunk.choices[0].delta.content if chunk.choices else None

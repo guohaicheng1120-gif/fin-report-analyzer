@@ -64,6 +64,9 @@ class Report(Base):
     chunks: Mapped[List["TextChunk"]] = relationship(
         back_populates="report", cascade="all, delete-orphan", passive_deletes=True
     )
+    chat_messages: Mapped[List["ChatMessageRecord"]] = relationship(
+        back_populates="report", cascade="all, delete-orphan", passive_deletes=True
+    )
 
 
 class TextChunk(Base):
@@ -77,6 +80,25 @@ class TextChunk(Base):
     content: Mapped[str] = mapped_column(LongText)
 
     report: Mapped[Report] = relationship(back_populates="chunks")
+
+
+class ChatMessageRecord(Base):
+    """财报智能问答（RAG）持久化历史记录。"""
+
+    __tablename__ = "chat_messages"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    report_id: Mapped[int] = mapped_column(ForeignKey("reports.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    role: Mapped[str] = mapped_column(String(16))  # user | assistant
+    content: Mapped[str] = mapped_column(LongText)
+    sources: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)
+    retrieval_mode: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, index=True)
+
+    report: Mapped[Report] = relationship(back_populates="chat_messages")
 
 
 class TaskLog(Base):

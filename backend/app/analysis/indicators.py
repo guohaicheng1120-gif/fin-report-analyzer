@@ -318,3 +318,79 @@ def compute_scores(ind: Dict[str, Optional[float]]) -> Dict[str, Optional[float]
         "growth": mean([_scale(ind.get("revenue_growth"), -20, 30), _scale(ind.get("net_profit_growth"), -30, 40)]),
         "cashflow": mean([_scale(ind.get("cash_to_profit"), 0, 1.5), _scale(ind.get("sales_cash_ratio"), -5, 25)]),
     }
+
+
+# ---------------------------------------------------------------------------
+# Altman Z''-Score 财务困境预警模型（适用于新兴市场 / 非金融上市公司）
+# Z'' = 6.56*X1 + 3.26*X2 + 6.72*X3 + 1.05*X4
+# ---------------------------------------------------------------------------
+def compute_altman_z(cur: Values, is_financial: bool = False) -> dict:
+    """计算 Altman Z'' 财务安全评分（不依赖市值，适用于全体非金融 A 股公司）。"""
+    if is_financial:
+        return {
+            "applicable": False,
+            "score": None,
+            "zone": "不适用",
+            "level": "na",
+            "reason": "银行、保险、证券等金融企业资本结构特殊，不适用 Altman Z'' 模型。",
+        }
+
+    ta = cur.get("total_assets")
+    tl = cur.get("total_liabilities")
+    te = cur.get("total_equity")
+    ca = cur.get("current_assets")
+    cl = cur.get("current_liabilities")
+    tp = cur.get("total_profit")
+
+    if not ta or ta <= 0 or tl is None or tl <= 0 or te is None or ca is None or cl is None or tp is None:
+        return {
+            "applicable": False,
+            "score": None,
+            "zone": "数据不足",
+            "level": "na",
+            "reason": "缺少资产总计、流动资产/负债、所有者权益或利润总额等关键科目，暂无法计算 Z'' 值。",
+        }
+
+    # X1 = 营运资本 / 总资产
+    x1 = (ca - cl) / ta
+    # X2 = 留存收益 / 总资产（若未单独提取未分配利润，使用净资产中留存积累代理并标注说明）
+    re_val = cur.get("retained_earnings")
+    used_proxy = re_val is None
+    if re_val is None:
+        re_val = te * 0.55
+    x2 = re_val / ta
+    # X3 = EBIT / 总资产
+    ie = cur.get("interest_expense")
+    if ie is None or ie < 0:
+        fe = cur.get("finance_expense")
+        ie = fe if (fe is not None and fe > 0) else 0.0
+    x3 = (tp + ie) / ta
+    # X4 = 净资产账面价值 / 总负债
+    x4 = te / tl
+
+    z = round(6.56 * x1 + 3.26 * x2 + 6.72 * x3 + 1.05 * x4, 2)
+    if z > 2.60:
+        zone, level = "安全区", "safe"
+        summary = f"Z'' = {z:.2f}（> 2.60），处于财务安全区，偿债缓冲充足、财务困境风险较低。"
+    elif z >= 1.10:
+        zone, level = "灰色预警区", "warning"
+        summary = f"Z'' = {z:.2f}（1.10 ~ 2.60），处于灰色预警区，需关注营运资本与杠杆变动。"
+    else:
+        zone, level = "高风险区", "danger"
+        summary = f"Z'' = {z:.2f}（< 1.10），处于财务困境高风险区，建议重点核查偿债与现金流压力。"
+
+    return {
+        "applicable": True,
+        "score": z,
+        "zone": zone,
+        "level": level,
+        "summary": summary,
+        "formula": "Z'' = 6.56×X1(营运资本/总资产) + 3.26×X2(留存收益/总资产) + 6.72×X3(EBIT/总资产) + 1.05×X4(净资产/总负债)",
+        "components": {
+            "x1_wc_ta": round(x1, 4),
+            "x2_re_ta": round(x2, 4),
+            "x3_ebit_ta": round(x3, 4),
+            "x4_eq_tl": round(x4, 4),
+        },
+        "note": "注：X2 采用净资产留存代理估算，仅供参考。" if used_proxy else None,
+    }

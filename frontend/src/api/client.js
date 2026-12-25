@@ -71,25 +71,19 @@ export const uploadReport = (file, onProgress) => {
 export const chatWithReport = (id, question, history = []) =>
   api.post(`/reports/${id}/chat`, { question, history })
 
-/**
- * SSE 流式财报问答：依次回调 onSources(sources), onDelta(text), onDone()
- */
-export async function streamChatWithReport(id, question, history, { onSources, onDelta, onDone }) {
-  const resp = await fetch(`/api/reports/${id}/chat/stream`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(authToken.value ? { Authorization: `Bearer ${authToken.value}` } : {}),
-    },
-    body: JSON.stringify({ question, history }),
-  })
+export const getChatHistory = (id) => api.get(`/reports/${id}/chat/history`)
+export const clearChatHistory = (id) => api.delete(`/reports/${id}/chat/history`)
+export const getReportPagePreview = (id, pageNo, q = '') =>
+  api.get(`/reports/${id}/page/${pageNo}`, { params: q ? { q } : {} })
+
+async function _readSseStream(resp, handlers) {
   if (resp.status === 401) {
     clearAuth()
     window.location.href = '/login'
     throw new Error('登录已过期，请重新登录')
   }
   if (!resp.ok) {
-    let detail = '问答请求失败'
+    let detail = '请求失败'
     try {
       const err = await resp.json()
       detail = err.detail || detail
@@ -116,12 +110,86 @@ export async function streamChatWithReport(id, question, history, { onSources, o
       }
       if (!dataStr) continue
       const data = JSON.parse(dataStr)
-      if (event === 'sources' && onSources) onSources(data)
-      else if (event === 'delta' && onDelta) onDelta(data.content || '')
-      else if (event === 'error') throw new Error(data.detail || '生成失败')
-      else if (event === 'done' && onDone) onDone()
+      if (event === 'error') throw new Error(data.detail || '生成失败')
+      if (handlers[event]) handlers[event](data)
     }
   }
+}
+
+/**
+ * SSE 流式财报问答：依次回调 onSources(sources), onDelta(text), onDone(meta)
+ */
+export async function streamChatWithReport(id, question, history, { onSources, onDelta, onDone }) {
+  const resp = await fetch(`/api/reports/${id}/chat/stream`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(authToken.value ? { Authorization: `Bearer ${authToken.value}` } : {}),
+    },
+    body: JSON.stringify({ question, history }),
+  })
+  await _readSseStream(resp, {
+    sources: (d) => onSources && onSources(d),
+    delta: (d) => onDelta && onDelta(d.content || ''),
+    done: (d) => onDone && onDone(d || {}),
+  })
+}
+
+/**
+ * SSE 流式重新生成智能分析报告（支持多专业视角）
+ */
+export async function streamReanalyzeReport(id, perspective, { onMeta, onDelta, onDone }) {
+  const resp = await fetch(`/api/reports/${id}/reanalyze/stream`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(authToken.value ? { Authorization: `Bearer ${authToken.value}` } : {}),
+    },
+    body: JSON.stringify({ perspective }),
+  })
+  await _readSseStream(resp, {
+    meta: (d) => onMeta && onMeta(d),
+    delta: (d) => onDelta && onDelta(d.content || ''),
+    done: (d) => onDone && onDone(d || {}),
+  })
+}
+
+/**
+ * 多财报 / 跨年度联合 RAG 流式问答
+ */
+export async function streamCompareChat(reportIds, question, history, { onSources, onDelta, onDone }) {
+  const resp = await fetch('/api/companies/compare/chat/stream', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(authToken.value ? { Authorization: `Bearer ${authToken.value}` } : {}),
+    },
+    body: JSON.stringify({ report_ids: reportIds, question, history }),
+  })
+  await _readSseStream(resp, {
+    sources: (d) => onSources && onSources(d),
+    delta: (d) => onDelta && onDelta(d.content || ''),
+    done: (d) => onDone && onDone(d || {}),
+  })
+}
+
+export async function openReportPdf(id, filename = 'report.pdf') {
+  const resp = await fetch(`/api/reports/${id}/pdf`, {
+    headers: authToken.value ? { Authorization: `Bearer ${authToken.value}` } : {},
+  })
+  if (!resp.ok) throw new Error('无法读取原始 PDF 文件')
+  const blob = await resp.blob()
+  const url = URL.createObjectURL(blob)
+  const w = window.open(url, '_blank')
+  if (!w) {
+    const a = document.createElement('a')
+    a.href = url
+    a.download = filename
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+  }
+  setTimeout(() => URL.revokeObjectURL(url), 60000)
 }
 
 export async function downloadExport(id, type, fallbackName) {

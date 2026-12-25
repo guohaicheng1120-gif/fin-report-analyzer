@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from .api import auth, cninfo, companies, reports
 from .config import settings
 from .database import init_db
-from .llm import service as llm
+from .llm import retriever, service as llm
 from .schemas import SystemInfo
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s [%(name)s] %(message)s")
@@ -57,4 +57,5 @@ def system_info():
         storage_backend=settings.storage_backend,
         task_mode="Celery + Redis" if settings.use_celery else "后台线程",
         database=settings.database_url.split(":", 1)[0],
+        rag_mode=retriever.current_rag_mode(),
     )

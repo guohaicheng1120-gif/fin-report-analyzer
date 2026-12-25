@@ -30,6 +30,7 @@ class ReportDetail(ReportBrief):
     risks: Optional[List[Dict[str, Any]]] = None
     business_profile: Optional[Dict[str, Any]] = None
     analysis: Optional[str] = None
+    analysis_verification: Optional[Dict[str, Any]] = None
 
 
 class ChatMessage(BaseModel):
@@ -42,15 +43,41 @@ class ChatRequest(BaseModel):
     history: List[ChatMessage] = []
 
 
+class CompareChatRequest(BaseModel):
+    report_ids: List[int] = Field(..., min_length=2, max_length=5)
+    question: str = Field(..., min_length=1, max_length=500)
+    history: List[ChatMessage] = []
+
+
+class ReanalyzeRequest(BaseModel):
+    perspective: str = Field("investor", pattern="^(investor|credit|growth)$")
+
+
 class ChatSource(BaseModel):
     page: int
     content: str
     score: float
+    retrieval_mode: Optional[str] = None
+    report_id: Optional[int] = None
+    company_name: Optional[str] = None
+    year: Optional[int] = None
 
 
 class ChatResponse(BaseModel):
     answer: str
     sources: List[ChatSource]
+    retrieval_mode: Optional[str] = None
+
+
+class ChatHistoryItem(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    role: str
+    content: str
+    sources: Optional[List[Dict[str, Any]]] = None
+    retrieval_mode: Optional[str] = None
+    created_at: datetime
 
 
 class CompanyBrief(BaseModel):
@@ -67,6 +94,7 @@ class SystemInfo(BaseModel):
     storage_backend: str
     task_mode: str
     database: str
+    rag_mode: str = "BM25 关键词检索"
 
 
 class AuthRequest(BaseModel):

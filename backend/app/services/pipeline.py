@@ -9,6 +9,7 @@ from typing import Dict, List, Optional
 from ..analysis.business_profile import extract_business_profile
 from ..analysis.indicators import (
     build_indicator_table,
+    compute_altman_z,
     compute_cagr,
     compute_dupont,
     compute_indicators,
@@ -61,10 +62,12 @@ def build_indicators(
     rows = build_indicator_table(cur, prev, is_financial=is_fin)
     values = compute_indicators(cur, prev)
     dupont = compute_dupont(cur, prev)
+    altman_z = compute_altman_z(cur, is_financial=is_fin)
     return {
         "items": rows,
         "scores": compute_scores(values),
         "dupont": dupont,
+        "altman_z": altman_z,
         "is_financial_company": is_fin,
     }, detect_risks(cur, prev, values)
 

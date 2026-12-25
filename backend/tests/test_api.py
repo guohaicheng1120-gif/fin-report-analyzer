@@ -138,15 +138,53 @@ def test_e2e_real_reports_and_user_isolation():
         csv_resp = client.get(f"/api/reports/{ids[-1]}/export/csv", headers=alice)
         assert csv_resp.status_code == 200 and "营业收入" in csv_resp.content.decode("utf-8-sig")
 
+        # 新增：多 Sheet Excel (.xlsx) 导出验证
+        xlsx_resp = client.get(f"/api/reports/{ids[-1]}/export/xlsx", headers=alice)
+        assert xlsx_resp.status_code == 200
+        assert xlsx_resp.content[:2] == b"PK"  # ZIP/XLSX magic header
+
+        # 新增：PDF 原文页码渲染 + 关键词高亮溯源验证（含用户隔离）
+        page_resp = client.get(f"/api/reports/{ids[-1]}/page/1?q=贵州茅台", headers=alice)
+        assert page_resp.status_code == 200
+        pj = page_resp.json()
+        assert pj["page"] == 1 and pj["page_count"] >= 1
+        assert pj["image_data_url"].startswith("data:image/png;base64,")
+        assert client.get(f"/api/reports/{ids[-1]}/page/1", headers=bob).status_code == 404
+
+        pdf_resp = client.get(f"/api/reports/{ids[-1]}/pdf", headers=alice)
+        assert pdf_resp.status_code == 200 and pdf_resp.content.startswith(b"%PDF")
+
+        # 新增：流式重新生成智能分析报告（多视角 + 防幻觉核验）
+        re_stream = client.post(
+            f"/api/reports/{ids[-1]}/reanalyze/stream", headers=alice, json={"perspective": "credit"}
+        )
+        assert re_stream.status_code == 200
+        assert "event: meta" in re_stream.text and "event: delta" in re_stream.text and "event: done" in re_stream.text
+
         stream_resp = client.post(
             f"/api/reports/{ids[-1]}/chat/stream", headers=alice, json={"question": "茅台营业收入"}
         )
         assert stream_resp.status_code == 200
         assert "event: sources" in stream_resp.text and "event: delta" in stream_resp.text and "event: done" in stream_resp.text
 
+        # 新增：问答历史持久化与清空验证
+        hist = client.get(f"/api/reports/{ids[-1]}/chat/history", headers=alice)
+        assert hist.status_code == 200 and len(hist.json()) >= 2
+        assert client.delete(f"/api/reports/{ids[-1]}/chat/history", headers=alice).status_code == 200
+        assert client.get(f"/api/reports/{ids[-1]}/chat/history", headers=alice).json() == []
+
         peer = client.get(f"/api/companies/compare?report_ids={ids[0]},{ids[1]}", headers=alice)
         assert peer.status_code == 200 and len(peer.json()["items"]) == 2
         assert client.get(f"/api/companies/compare?report_ids={ids[0]},{ids[1]}", headers=bob).status_code == 404
+
+        # 新增：多财报联合 RAG 问答（流式）
+        cmp_chat = client.post(
+            "/api/companies/compare/chat/stream",
+            headers=alice,
+            json={"report_ids": [ids[0], ids[1]], "question": "对比两年茅台的营业收入与分红情况"},
+        )
+        assert cmp_chat.status_code == 200
+        assert "event: sources" in cmp_chat.text and "event: done" in cmp_chat.text
 
         # 业务与关联方画像提取接口
         bp = client.post(f"/api/reports/{ids[-1]}/business-profile", headers=alice)
