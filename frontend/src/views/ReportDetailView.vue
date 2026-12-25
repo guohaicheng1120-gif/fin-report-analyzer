@@ -453,29 +453,67 @@
           <!-- Altman Z″-Score 财务困境预警模型 -->
           <div class="card" v-if="altmanZ">
             <div class="card-title">
-              <span>Altman Z″-Score 财务安全预警模型</span>
+              <span>Altman <span class="math-var">Z″</span>-Score 财务安全预警模型</span>
               <span class="badge" :class="altmanBadgeClass">{{ altmanZ.zone }}</span>
             </div>
-            <div v-if="altmanZ.applicable" style="display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap">
-              <div style="flex:1;min-width:260px">
-                <div style="font-size:14px;margin-bottom:6px">{{ altmanZ.summary }}</div>
-                <div class="muted" style="font-size:12px">
-                  <em>Z″</em> = 6.56<em>X</em><sub>1</sub>(营运资本/总资产) + 3.26<em>X</em><sub>2</sub>(留存收益/总资产) + 6.72<em>X</em><sub>3</sub>(EBIT/总资产) + 1.05<em>X</em><sub>4</sub>(净资产/总负债)
+            <div v-if="altmanZ.applicable" class="altman-layout">
+              <div class="altman-main">
+                <div class="altman-verdict">
+                  <template v-if="altmanZ.level === 'safe'">财务状况处于安全区，偿债缓冲充足、财务困境风险较低。</template>
+                  <template v-else-if="altmanZ.level === 'warning'">财务状况处于灰色预警区，建议持续关注营运资本与杠杆变动。</template>
+                  <template v-else>财务状况处于困境高风险区，建议重点核查短期偿债与现金流压力。</template>
                 </div>
-                <div v-if="altmanZ.components" class="muted" style="font-size:12px;margin-top:6px;display:flex;gap:12px;flex-wrap:wrap">
-                  <span><em>X</em><sub>1</sub> = <strong>{{ altmanZ.components.x1_wc_ta }}</strong></span>
-                  <span><em>X</em><sub>2</sub> = <strong>{{ altmanZ.components.x2_re_ta }}</strong></span>
-                  <span><em>X</em><sub>3</sub> = <strong>{{ altmanZ.components.x3_ebit_ta }}</strong></span>
-                  <span><em>X</em><sub>4</sub> = <strong>{{ altmanZ.components.x4_eq_tl }}</strong></span>
+
+                <div class="math-eq-bar">
+                  <span class="math-eq">
+                    <var>Z″</var> = 6.56<var>X</var><sub>1</sub> + 3.26<var>X</var><sub>2</sub> + 6.72<var>X</var><sub>3</sub> + 1.05<var>X</var><sub>4</sub>
+                  </span>
                 </div>
-                <div v-if="altmanZ.note" class="muted" style="font-size:12px;margin-top:4px">
-                  注：<em>X</em><sub>2</sub> 采用净资产留存代理估算，仅供参考。
+
+                <div v-if="altmanZ.components" class="altman-factors">
+                  <div class="af-item">
+                    <div class="af-head">
+                      <span class="math-eq"><var>X</var><sub>1</sub></span>
+                      <span class="af-weight">× 6.56</span>
+                    </div>
+                    <div class="af-val">{{ altmanZ.components.x1_wc_ta }}</div>
+                    <div class="af-desc">营运资本 / 总资产</div>
+                  </div>
+                  <div class="af-item">
+                    <div class="af-head">
+                      <span class="math-eq"><var>X</var><sub>2</sub></span>
+                      <span class="af-weight">× 3.26</span>
+                    </div>
+                    <div class="af-val">{{ altmanZ.components.x2_re_ta }}</div>
+                    <div class="af-desc">留存收益 / 总资产</div>
+                  </div>
+                  <div class="af-item">
+                    <div class="af-head">
+                      <span class="math-eq"><var>X</var><sub>3</sub></span>
+                      <span class="af-weight">× 6.72</span>
+                    </div>
+                    <div class="af-val">{{ altmanZ.components.x3_ebit_ta }}</div>
+                    <div class="af-desc">EBIT / 总资产</div>
+                  </div>
+                  <div class="af-item">
+                    <div class="af-head">
+                      <span class="math-eq"><var>X</var><sub>4</sub></span>
+                      <span class="af-weight">× 1.05</span>
+                    </div>
+                    <div class="af-val">{{ altmanZ.components.x4_eq_tl }}</div>
+                    <div class="af-desc">净资产 / 总负债</div>
+                  </div>
+                </div>
+
+                <div v-if="altmanZ.note" class="altman-note">
+                  注：<span class="math-eq"><var>X</var><sub>2</sub></span> 采用净资产留存代理估算，仅供参考。
                 </div>
               </div>
+
               <div class="altman-score-box" :class="`altman-${altmanZ.level}`">
-                <div style="font-size:11px;opacity:.85"><em>Z″</em> 综合得分</div>
-                <div style="font-size:26px;font-weight:700">{{ altmanZ.score }}</div>
-                <div style="font-size:11px;opacity:.9">安全线 &gt; 2.60</div>
+                <div class="as-label"><span class="math-var">Z″</span> 综合得分</div>
+                <div class="as-val">{{ altmanZ.score }}</div>
+                <div class="as-sub">安全阈值 &gt; 2.60</div>
               </div>
             </div>
             <div v-else class="muted">{{ altmanZ.reason }}</div>
@@ -2202,16 +2240,129 @@ onBeforeUnmount(() => {
   background: #f8fafc;
   color: var(--muted);
 }
-.altman-score-box {
-  min-width: 130px;
-  text-align: center;
-  padding: 10px 18px;
+.altman-layout {
+  display: flex;
+  justify-content: space-between;
+  align-items: stretch;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+.altman-main {
+  flex: 1;
+  min-width: 280px;
+}
+.altman-verdict {
+  font-size: 14.5px;
+  font-weight: 500;
+  color: var(--text);
+  margin-bottom: 12px;
+}
+.math-var,
+.math-eq {
+  font-family: "Cambria Math", "Times New Roman", Georgia, serif;
+}
+.math-var {
+  font-style: italic;
+  padding-right: 1px;
+}
+.math-eq var {
+  font-style: italic;
+  font-weight: 500;
+}
+.math-eq sub {
+  font-size: 0.72em;
+  line-height: 0;
+  vertical-align: -0.22em;
+  margin-left: 1px;
+}
+.math-eq-bar {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 14px;
+  border-radius: 8px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  font-size: 14px;
+  letter-spacing: 0.02em;
+  margin-bottom: 14px;
+}
+.altman-factors {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.af-item {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
   border-radius: 10px;
+  padding: 10px 12px;
+}
+.af-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-size: 13px;
+  color: var(--text);
+}
+.af-weight {
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.af-val {
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  margin-top: 4px;
+}
+.af-desc {
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+.altman-note {
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.altman-score-box {
+  min-width: 148px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  padding: 16px 22px;
+  border-radius: 12px;
   color: #fff;
 }
-.altman-safe { background: #059669; }
-.altman-warning { background: #d97706; }
-.altman-danger { background: #dc2626; }
+.as-label {
+  font-size: 12px;
+  opacity: 0.86;
+}
+.as-val {
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  margin: 4px 0;
+}
+.as-sub {
+  font-size: 11.5px;
+  opacity: 0.88;
+}
+.altman-safe { background: #047857; }
+.altman-warning { background: #b45309; }
+.altman-danger { background: #b91c1c; }
+@media (max-width: 768px) {
+  .altman-factors {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
 .detail-actions {
   display: flex;
   gap: 8px;
