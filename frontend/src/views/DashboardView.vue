@@ -64,7 +64,45 @@
           </div>
 
           <div class="card">
-            <div class="card-title">各公司最新一期核心财务摘要</div>
+            <div class="card-title" style="flex-wrap:wrap">
+              <span>各公司最新一期核心财务摘要（{{ filteredCompanies.length }} / {{ dash.companies.length }} 家）</span>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                <button
+                  v-if="selectedCompanyCodes.length >= 2 && selectedCompanyCodes.length <= 5"
+                  class="btn btn-primary btn-sm"
+                  @click="goCompareSelected"
+                >
+                  横向对比已选 ({{ selectedCompanyCodes.length }})
+                </button>
+                <button v-if="selectedCompanyCodes.length" class="btn btn-sm" @click="selectedCompanyCodes = []">
+                  显示全部
+                </button>
+              </div>
+            </div>
+
+            <!-- 公司多选筛选胶囊栏 -->
+            <div v-if="dash.companies.length > 1" class="dash-company-bar mobile-scroll-row">
+              <button
+                type="button"
+                class="dash-chip"
+                :class="{ active: selectedCompanyCodes.length === 0 }"
+                @click="selectedCompanyCodes = []"
+              >
+                全部公司 ({{ dash.companies.length }})
+              </button>
+              <button
+                v-for="c in dash.companies"
+                :key="c.report_id"
+                type="button"
+                class="dash-chip"
+                :class="{ active: selectedCompanyCodes.includes(c.report_id) }"
+                @click="toggleCompanyPick(c.report_id)"
+              >
+                <span v-if="selectedCompanyCodes.includes(c.report_id)">✓ </span>{{ c.company_name }}
+                <span class="muted" style="font-size:11px">{{ c.stock_code }}</span>
+              </button>
+            </div>
+
             <div class="table-wrap desktop-table">
               <table>
                 <thead>
@@ -82,7 +120,7 @@
                   </tr>
                 </thead>
                 <tbody>
-                  <tr v-for="c in dash.companies" :key="c.report_id">
+                  <tr v-for="c in filteredCompanies" :key="c.report_id">
                     <td>
                       <strong>{{ c.company_name }}</strong>
                       <span v-if="c.is_financial_company" class="badge badge-medium" style="margin-left:6px">金融业</span>
@@ -104,7 +142,7 @@
             </div>
 
             <div class="mobile-cards">
-              <div v-for="c in dash.companies" :key="c.report_id" class="m-dash-card">
+              <div v-for="c in filteredCompanies" :key="c.report_id" class="m-dash-card">
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
                   <div>
                     <strong>{{ c.company_name }}</strong>
@@ -338,13 +376,35 @@
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { getDashboard, getSystemHealthDetail, getTaskLogs } from '../api/client'
 import EChartBox from '../components/EChartBox.vue'
 import { fmtNum, fmtTime } from '../utils/format'
 
+const router = useRouter()
 const dash = ref(null)
 const logs = ref([])
 const health = ref(null)
+const selectedCompanyCodes = ref([])
+
+const filteredCompanies = computed(() => {
+  const list = dash.value?.companies || []
+  if (!selectedCompanyCodes.value.length) return list
+  const picked = new Set(selectedCompanyCodes.value)
+  return list.filter((c) => picked.has(c.report_id))
+})
+
+function toggleCompanyPick(reportId) {
+  if (selectedCompanyCodes.value.includes(reportId)) {
+    selectedCompanyCodes.value = selectedCompanyCodes.value.filter((x) => x !== reportId)
+  } else {
+    selectedCompanyCodes.value = [...selectedCompanyCodes.value, reportId]
+  }
+}
+
+function goCompareSelected() {
+  router.push({ path: '/compare', query: { ids: selectedCompanyCodes.value.slice(0, 5).join(',') } })
+}
 const loading = ref(false)
 const error = ref('')
 const screenMode = ref(false)
@@ -624,6 +684,36 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+.dash-company-bar {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+.dash-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: #f8fafc;
+  color: var(--text);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.dash-chip:hover {
+  border-color: #cbd5e1;
+}
+.dash-chip.active {
+  background: var(--primary-soft);
+  border-color: var(--primary);
+  color: var(--primary);
+  font-weight: 600;
 }
 .m-dash-metrics {
   display: grid;

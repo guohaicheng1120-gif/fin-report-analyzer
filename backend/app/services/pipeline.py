@@ -1,11 +1,14 @@
 """财报处理流水线：读取文件 → 解析 PDF → 提取财务数据 → 计算指标 → 风险识别 → 建立检索分块 → 生成智能分析报告。"""
 import logging
 import os
+import random
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional
+
+from sqlalchemy.exc import OperationalError
 
 from ..analysis.business_profile import extract_business_profile
 from ..analysis.indicators import (
@@ -77,10 +80,52 @@ def _sync_queued_logs(db, report_id: int, final_status: str) -> None:
         db.rollback()
 
 
+def _is_deadlock_error(exc: Exception) -> bool:
+    msg = str(exc).lower()
+    return "1213" in msg or "1205" in msg or "deadlock" in msg or "lock wait timeout" in msg
+
+
+def _replace_text_chunks(db, report_id: int, chunks: List[tuple]) -> None:
+    """安全替换 text_chunks，避免 MySQL InnoDB 并发执行 DELETE+INSERT 引发 1213 间隙锁死锁。"""
+    for attempt in range(5):
+        try:
+            # 1. 仅在确实存在旧分块时（重跑场景）才按主键删除并独立提交，新报告跳过 DELETE 彻底避免间隙锁
+            old_ids = [row[0] for row in db.query(TextChunk.id).filter(TextChunk.report_id == report_id).all()]
+            if old_ids:
+                for i in range(0, len(old_ids), 200):
+                    db.query(TextChunk).filter(TextChunk.id.in_(old_ids[i:i + 200])).delete(synchronize_session=False)
+                db.commit()
+
+            # 2. 分批写入新分块并立即提交，缩短锁持有时间
+            if chunks:
+                objs = [TextChunk(report_id=report_id, page=p, content=c) for p, c in chunks]
+                for i in range(0, len(objs), 150):
+                    db.bulk_save_objects(objs[i:i + 150])
+                db.commit()
+            return
+        except OperationalError as e:
+            db.rollback()
+            if _is_deadlock_error(e) and attempt < 4:
+                wait = round(0.15 * (attempt + 1) + random.uniform(0.05, 0.25), 2)
+                logger.warning("写入 text_chunks 遇到数据库锁冲突（report=%s, attempt=%s），%ss 后重试", report_id, attempt + 1, wait)
+                time.sleep(wait)
+                continue
+            raise
+
+
 def _set(db, report: Report, **kwargs) -> None:
-    for k, v in kwargs.items():
-        setattr(report, k, v)
-    db.commit()
+    for attempt in range(4):
+        try:
+            for k, v in kwargs.items():
+                setattr(report, k, v)
+            db.commit()
+            return
+        except OperationalError as e:
+            db.rollback()
+            if _is_deadlock_error(e) and attempt < 3:
+                time.sleep(0.15 * (attempt + 1) + random.uniform(0.05, 0.2))
+                continue
+            raise
 
 
 def split_periods(financials: Dict[str, dict]):
@@ -211,8 +256,7 @@ def process_report(report_id: int) -> None:
         }
 
         chunks = retriever.chunk_pages(doc.pages)
-        db.query(TextChunk).filter(TextChunk.report_id == report.id).delete()
-        db.add_all([TextChunk(report_id=report.id, page=p, content=c) for p, c in chunks])
+        _replace_text_chunks(db, report.id, chunks)
         retriever.invalidate(report.id)
         parse_seconds = round(time.time() - t0, 2)
         PDF_PARSE_SECONDS.observe(parse_seconds)

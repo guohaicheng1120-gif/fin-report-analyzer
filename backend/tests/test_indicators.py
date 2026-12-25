@@ -121,7 +121,7 @@ def test_analysis_citation_verifier():
 
 
 def test_pdf_highlight_wrapped_cell_no_false_positive():
-    from app.services.pdf_preview import _match_words_in_group
+    from app.services.pdf_preview import _extract_fallback_terms, _match_words_in_group
 
     cell_match = [
         {"text": "互联网应", "x0": 10, "top": 10, "x1": 50, "bottom": 20},
@@ -134,6 +134,9 @@ def test_pdf_highlight_wrapped_cell_no_false_positive():
     ]
     assert len(_match_words_in_group(cell_match, "互联网应用渠道服务")) == 3
     assert _match_words_in_group(cell_unrelated, "互联网应用渠道服务") == []
+    # 智能特征词兜底：“AI智能体”应提取出高辨识度专词“智能体”，而非“服务”等泛词
+    assert "智能体" in _extract_fallback_terms("ai智能体")
+    assert "服务" not in _extract_fallback_terms("互联网应用渠道服务")
 
 
 def test_cninfo_fuzzy_stock_search():
