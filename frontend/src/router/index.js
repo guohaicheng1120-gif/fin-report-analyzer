@@ -25,4 +25,27 @@ router.beforeEach((to) => {
   }
 })
 
+// 防止发版更新静态资源哈希后，旧页面点击懒加载路由出现“点不动”：自动刷新到目标新页面（带防循环保护）
+function recoverStaleChunk(targetPath) {
+  const key = 'chunk_reload_ts'
+  const last = Number(sessionStorage.getItem(key) || 0)
+  if (Date.now() - last < 8000) return
+  sessionStorage.setItem(key, String(Date.now()))
+  window.location.assign(targetPath || window.location.href)
+}
+
+router.onError((err, to) => {
+  const msg = String(err?.message || err || '')
+  if (/Failed to fetch dynamically imported module|Importing a module script failed|Loading chunk/i.test(msg)) {
+    recoverStaleChunk(to?.fullPath)
+  }
+})
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('vite:preloadError', (event) => {
+    event.preventDefault()
+    recoverStaleChunk(window.location.href)
+  })
+}
+
 export default router

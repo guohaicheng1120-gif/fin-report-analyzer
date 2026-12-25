@@ -125,7 +125,7 @@
     <main class="container">
       <router-view v-slot="{ Component }">
         <Transition name="page-soft" mode="out-in">
-          <component :is="Component" :key="route.path" />
+          <component v-if="Component" :is="Component" :key="route.path" />
         </Transition>
       </router-view>
     </main>
