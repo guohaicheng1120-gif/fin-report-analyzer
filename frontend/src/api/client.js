@@ -220,3 +220,8 @@ export const searchCninfo = (q) => api.get('/cninfo/search', { params: { q } })
 export const listCninfoAnnouncements = (code, orgId, limit = 5) =>
   api.get('/cninfo/announcements', { params: { code, org_id: orgId, limit } })
 export const fetchCninfoReports = (items) => api.post('/cninfo/fetch', { items })
+
+export const searchSec = (q) => api.get('/sec/search', { params: { q } })
+export const listSecFilings = (cik, ticker, companyName = '', limit = 5) =>
+  api.get('/sec/filings', { params: { cik, ticker, company_name: companyName, limit } })
+export const fetchSecReports = (items) => api.post('/sec/fetch', { items })

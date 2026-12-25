@@ -23,6 +23,12 @@ _BUSINESS_QUERIES = [
     ("cust_supp", "前五名客户 销售额 占年度销售总额 前五名供应商 采购额 关联方销售额", 4),
     ("related", "关联方 关联交易 控股股东 实际控制人 采购商品 接受劳务 出售商品 提供劳务", 6),
 ]
+_BUSINESS_QUERIES_EN = [
+    ("business", "business overview company strategy competitive strengths segments", 4),
+    ("products", "products services net sales revenue by category disaggregation", 5),
+    ("cust_supp", "customers concentration suppliers manufacturing supply chain", 4),
+    ("related", "related party transactions affiliates joint ventures agreements", 5),
+]
 
 _PROFILE_PROMPT = """你是一名资深股票研究员，请严格根据以下上市公司年报原文摘录，提取该公司的业务画像、主营产品（卖什么货物/服务）、上下游客户供应商情况以及主要关联交易方。
 
@@ -74,10 +80,13 @@ _SUPP_RATIO_RE = re.compile(r"前五名供应商采购额[^。；\n]{0,60}?占�
 
 def _gather_excerpts(chunks: List[Tuple[int, str]], max_chars: int = 4200) -> Dict[str, List[dict]]:
     r = retriever.Retriever(chunks)
+    sample = "".join(c for _, c in chunks[:8])
+    is_en = (sum(1 for ch in sample if "a" <= ch.lower() <= "z") / max(len(sample), 1)) > 0.45
+    queries = _BUSINESS_QUERIES_EN if is_en else _BUSINESS_QUERIES
     grouped: Dict[str, List[dict]] = {}
     seen = set()
     total = 0
-    for tag, q, k in _BUSINESS_QUERIES:
+    for tag, q, k in queries:
         hits = []
         # 内部固定关键词检索直接走极速 BM25（~5ms），避免触发 20 次冗余 Embedding 调用
         for h in r.search(q, k=k, use_hybrid=False):

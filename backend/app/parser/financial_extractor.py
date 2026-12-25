@@ -17,26 +17,45 @@ from .utils import UNIT_MULTIPLIER, is_amount_token, is_empty_token, normalize_n
 
 SECTION_RULES = {
     "balance": {
-        "start": ["合并资产负债表", "合并及公司资产负债表", "合并及母公司资产负债表"],
-        "end": ["母公司资产负债表", "资产负债表（母公司）", "合并利润表", "合并及公司利润表", "合并及母公司利润表"],
-        "anchors": ["货币资金", "流动资产"],
+        "start": [
+            "合并资产负债表", "合并及公司资产负债表", "合并及母公司资产负债表",
+            "consolidatedbalancesheets", "consolidatedbalancesheet", "consolidatedstatementsoffinancialposition",
+        ],
+        "end": [
+            "母公司资产负债表", "资产负债表（母公司）", "合并利润表", "合并及公司利润表", "合并及母公司利润表",
+            "consolidatedstatementsofoperations", "consolidatedstatementsofincome", "consolidatedstatementsofcashflows",
+            "consolidatedstatementsofshareholdersequity", "consolidatedstatementsofstockholdersequity",
+        ],
+        "anchors": ["货币资金", "流动资产", "totalassets", "currentassets"],
     },
     "income": {
-        "start": ["合并利润表", "合并损益表", "合并及公司利润表", "合并及母公司利润表"],
-        "end": ["母公司利润表", "利润表（母公司）", "母公司损益表", "合并现金流量表", "合并及公司现金流量表", "合并及母公司现金流量表"],
-        "anchors": ["营业收入", "营业成本", "营业利润"],
+        "start": [
+            "合并利润表", "合并损益表", "合并及公司利润表", "合并及母公司利润表",
+            "consolidatedstatementsofoperations", "consolidatedstatementsofincome", "consolidatedincomestatements",
+        ],
+        "end": [
+            "母公司利润表", "利润表（母公司）", "母公司损益表", "合并现金流量表", "合并及公司现金流量表", "合并及母公司现金流量表",
+            "consolidatedstatementsofcomprehensiveincome", "consolidatedbalancesheets", "consolidatedstatementsofcashflows",
+        ],
+        "anchors": ["营业收入", "营业成本", "营业利润", "netincome", "netsales", "totalrevenue", "operatingincome"],
     },
     "cashflow": {
-        "start": ["合并现金流量表", "合并及公司现金流量表", "合并及母公司现金流量表"],
+        "start": [
+            "合并现金流量表", "合并及公司现金流量表", "合并及母公司现金流量表",
+            "consolidatedstatementsofcashflows", "consolidatedcashflowstatements",
+        ],
         "end": [
             "母公司现金流量表", "现金流量表（母公司）",
             "合并所有者权益变动表", "合并股东权益变动表", "所有者权益变动表", "股东权益变动表",
+            "notes to consolidated", "notestoconsolidatedfinancialstatements",
         ],
-        "anchors": ["经营活动"],
+        "anchors": ["经营活动", "operatingactivities", "investingactivities"],
     },
 }
 
 _UNIT_RE = re.compile(r"(?:单位\s*[：:]\s*(?:人民币)?|金额单位为(?:人民币)?)\s*(百万元|千元|万元|亿元|元)")
+_EN_UNIT_RE = re.compile(r"\bin\s+(billions|millions|thousands)\b", re.I)
+_EN_UNIT_MAP = {"thousands": "千元", "millions": "百万元", "billions": "十亿元"}
 _TRAILING_NOTE_RES = [
     re.compile(r"(附注)?[一二三四五六七八九十]+[、\.．][\(（]?[\d\.]*[\)）]?[\d\.]*$"),
     re.compile(r"(?<=[\u4e00-\u9fa5])\d+(\.\d+)*$"),
@@ -47,6 +66,7 @@ _TRAILING_NOTE_RES = [
 class ExtractResult:
     values: Dict[str, dict] = field(default_factory=dict)
     unit: str = "元"
+    currency: str = "CNY"
     sections: Dict[str, List[int]] = field(default_factory=dict)  # 报表 -> 页码（从 1 开始）
     checks: List[dict] = field(default_factory=list)
     section_texts: Dict[str, str] = field(default_factory=dict)
@@ -66,7 +86,7 @@ _HEADING_PREFIX_RE = re.compile(r"^(?:[\d一二三四五六七八九十]+[、\.�
 
 
 def _is_heading(line: str, keywords: Sequence[str]) -> bool:
-    c = _compact(line).replace("(", "（").replace(")", "）")
+    c = _compact(line).replace("(", "（").replace(")", "）").lower()
     c = _HEADING_PREFIX_RE.sub("", c)
     return any(c.startswith(k) and len(c) <= len(k) + 25 for k in keywords)
 
@@ -78,7 +98,7 @@ def find_section_pages(pages: List[str], statement: str, max_pages: int = 8) -> 
     for i, text in enumerate(pages):
         if not any(_is_heading(line, rule["start"]) for line in text.split("\n")):
             continue
-        nearby = _compact(text + (pages[i + 1] if i + 1 < len(pages) else ""))
+        nearby = _compact(text + (pages[i + 1] if i + 1 < len(pages) else "")).lower()
         if any(a in nearby for a in rule["anchors"]):
             start = i
             break
@@ -144,6 +164,9 @@ def match_label(label_tokens: Sequence[str], statement: str) -> Optional[str]:
             continue
         if name in alias_map:
             return alias_map[name]
+        low = re.sub(r"[,'’\.\-]", "", name.lower())
+        if low in alias_map:
+            return alias_map[low]
         for r in _TRAILING_NOTE_RES:
             stripped = r.sub("", name)
             if stripped != name and stripped in alias_map:
@@ -247,15 +270,24 @@ def extract_financials(pdf_path: str, page_texts: List[str]) -> ExtractResult:
             section_text = "\n".join(lines)
             result.section_texts[statement] = section_text
             if unit is None:
-                m = _UNIT_RE.search("\n".join(texts))
+                joined_t = "\n".join(texts)
+                m = _UNIT_RE.search(joined_t)
                 if m:
                     unit = m.group(1)
+                else:
+                    m_en = _EN_UNIT_RE.search(joined_t)
+                    if m_en:
+                        unit = _EN_UNIT_MAP.get(m_en.group(1).lower())
+                        if "HK$" in joined_t or "HKD" in joined_t:
+                            result.currency = "HKD"
+                        elif "$" in joined_t or "USD" in joined_t:
+                            result.currency = "USD"
 
             def _find_item_page(key_name: str) -> Optional[int]:
                 aliases = ITEM_BY_KEY[key_name].aliases
                 for pno, ptext in page_line_map:
-                    compact_p = _compact(ptext)
-                    if any(a in compact_p for a in aliases):
+                    compact_p = _compact(ptext).lower()
+                    if any(a.lower() in compact_p for a in aliases):
                         return pno
                 return page_idx[0] + 1 if page_idx else None
 

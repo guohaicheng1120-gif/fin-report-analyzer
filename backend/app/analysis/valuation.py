@@ -179,7 +179,18 @@ def compute_valuation(
 ) -> dict:
     """计算公司估值指标、近 5 年分位、申万二级行业对比与低估/合理/高估综合判断。"""
     fin = latest_financials or {}
-    bundle = _fetch_market_bundle(stock_code) if fetch_market else {"ok": False, "error": "离线手工测算模式", "latest": None, "history": [], "peers": [], "dividends": []}
+    is_ashare = bool(stock_code and len(stock_code) == 6 and stock_code.isdigit())
+    if not is_ashare:
+        bundle = {
+            "ok": False,
+            "error": f"当前标的（{stock_code}）为海外/美股代码，暂不支持东方财富 A 股申万行业自动拉取；可在下方输入最新股价与总股本进行估值测算。",
+            "latest": None,
+            "history": [],
+            "peers": [],
+            "dividends": [],
+        }
+    else:
+        bundle = _fetch_market_bundle(stock_code) if fetch_market else {"ok": False, "error": "离线手工测算模式", "latest": None, "history": [], "peers": [], "dividends": []}
     latest = bundle.get("latest") or {}
 
     # 1. 股价与总股本（支持手工覆盖测算）

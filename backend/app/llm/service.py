@@ -39,14 +39,23 @@ def chat(messages: List[dict], temperature: float = 0.3, max_tokens: int = 2500)
 # ---------------------------------------------------------------------------
 # 数据格式化
 # ---------------------------------------------------------------------------
-def fmt_amount(v: Optional[float]) -> str:
+_CUR_UNIT = {
+    "CNY": ("亿元", "万元", "元"),
+    "USD": ("亿美元", "万美元", "美元"),
+    "HKD": ("亿港元", "万港元", "港元"),
+    "EUR": ("亿欧元", "万欧元", "欧元"),
+}
+
+
+def fmt_amount(v: Optional[float], currency: str = "CNY") -> str:
     if v is None:
         return "—"
+    u_yi, u_wan, u_base = _CUR_UNIT.get((currency or "CNY").upper(), ("亿元", "万元", "元"))
     if abs(v) >= 1e8:
-        return f"{v / 1e8:.2f}亿元"
+        return f"{v / 1e8:.2f}{u_yi}"
     if abs(v) >= 1e4:
-        return f"{v / 1e4:.2f}万元"
-    return f"{v:.2f}元"
+        return f"{v / 1e4:.2f}{u_wan}"
+    return f"{v:.2f}{u_base}"
 
 
 def fmt_indicator(v: Optional[float], unit: str) -> str:
@@ -56,13 +65,15 @@ def fmt_indicator(v: Optional[float], unit: str) -> str:
 
 
 def build_data_summary(meta: dict, financials: Dict[str, dict], indicators: List[dict], risks: List[dict]) -> str:
-    lines = [f"公司：{meta.get('company_name') or '未知'}（{meta.get('stock_code') or '—'}），报告期：{meta.get('year') or '—'}年度"]
+    currency = (meta.get("currency") or "CNY").upper()
+    cur_note = f"，报告币种：{currency}" if currency != "CNY" else ""
+    lines = [f"公司：{meta.get('company_name') or '未知'}（{meta.get('stock_code') or '—'}），报告期：{meta.get('year') or '—'}年度{cur_note}"]
     lines.append("\n【主要财务数据】（本期 / 上期）")
     for key, v in financials.items():
         if v.get("current") is None:
             continue
         pg = f"（第{v['page']}页）" if v.get("page") else ""
-        lines.append(f"- {v['name']}{pg}：{fmt_amount(v['current'])} / {fmt_amount(v.get('previous'))}")
+        lines.append(f"- {v['name']}{pg}：{fmt_amount(v['current'], currency)} / {fmt_amount(v.get('previous'), currency)}")
     lines.append("\n【财务指标】（本期 / 上期）")
     for row in indicators:
         if row.get("value") is None:
@@ -127,9 +138,10 @@ ANALYSIS_PROMPT = """请根据以下资料，从【{perspective_label}】撰写�
    ## 三、风险提示（结合风险信号与原文，列出 3~5 条主要风险）
    ## 四、总结（100 字以内的总体基本面判断）
 2. 所有引用的核心财务数据与原文论据必须标注来源页码，例如（第58页），确保结论可核查。
-3. 引用数字时保留两位小数，金额使用“亿元”。
-4. 总字数控制在 600~900 字，语言精炼、重点突出。
-5. 本报告仅供学习研究，不构成投资建议，请在末尾注明。"""
+3. 引用数字时保留两位小数，金额保持与所给财务数据一致的货币单位（人民币用“亿元”，美元用“亿美元”）。
+4. 若年报原文为英文（如美股 10-K/20-F），请全部用专业流畅的中文撰写分析结论，并标注英文原文页码。
+5. 总字数控制在 600~900 字，语言精炼、重点突出。
+6. 本报告仅供学习研究，不构成投资建议，请在末尾注明。"""
 
 
 def _build_analysis_messages(

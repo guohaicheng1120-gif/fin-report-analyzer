@@ -41,10 +41,15 @@ _YEAR_PATTERNS = [
     re.compile(r"(20\d{2})\s*年度报告"),
     re.compile(r"(20\d{2})\s*年\s*度\s*报\s*告"),
     re.compile(r"(20\d{2})\s*年\s*(?:第[一二三]季度|半年度)\s*报\s*告"),
+    re.compile(r"(?:fiscal\s+year\s+ended|year\s+ended)[^\n]{0,40}?(20\d{2})", re.I),
+    re.compile(r"(?:annual\s+report|form\s+10-k|form\s+20-f)[^\n]{0,30}?(20\d{2})", re.I),
+    re.compile(r"(20\d{2})\s+(?:annual\s+report|form\s+10-k)", re.I),
 ]
 _CODE_RE = re.compile(r"(?:股票代码|证券代码|公司代码|A股代码)\s*[：:]?\s*(\d{6})")
+_EN_TICKER_RE = re.compile(r"(?:Trading\s+Symbol(?:\(s\))?|NASDAQ|NYSE)\s*[:：]?\s*([A-Z]{1,5})\b")
 _SHORT_RE = re.compile(r"(?:股票简称|证券简称|公司简称|A股简称)\s*[：:]?\s*([\u4e00-\u9fa5A-Za-z\*]{2,12})")
 _FULL_RE = re.compile(r"([\u4e00-\u9fa5（）()]{2,40}?(?:股份有限公司|集团有限公司|有限责任公司|有限公司))")
+_EN_CORP_RE = re.compile(r"\b([A-Z][A-Za-z0-9&,\.\- ]{2,50}?(?:Inc\.|Corporation|Corp\.|Limited|Ltd\.|PLC|Company))\b")
 
 
 def detect_meta(doc: ParsedDocument) -> None:
@@ -57,12 +62,20 @@ def detect_meta(doc: ParsedDocument) -> None:
     m = _CODE_RE.search(head)
     if m:
         doc.stock_code = m.group(1)
+    else:
+        m_en = _EN_TICKER_RE.search("\n".join(doc.pages[:4]))
+        if m_en:
+            doc.stock_code = m_en.group(1)
     m = _SHORT_RE.search(head)
     if m:
         doc.company_name = m.group(1)
     m = _FULL_RE.search("\n".join(doc.pages[:2]))
     if m:
         doc.full_name = m.group(1)
+    elif not doc.company_name:
+        m_corp = _EN_CORP_RE.search("\n".join(doc.pages[:3]))
+        if m_corp:
+            doc.full_name = m_corp.group(1).strip()
     if not doc.company_name and doc.full_name:
         doc.company_name = doc.full_name
 

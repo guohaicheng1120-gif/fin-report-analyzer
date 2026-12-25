@@ -9,7 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from .api import auth, cninfo, companies, reports
+from .api import auth, cninfo, companies, reports, sec
 from .auth import get_current_user
 from .config import settings
 from .database import get_db, init_db
@@ -69,6 +69,7 @@ async def request_id_and_timing_middleware(request: Request, call_next):
 
 app.include_router(auth.router)
 app.include_router(cninfo.router)
+app.include_router(sec.router)
 app.include_router(reports.router)
 app.include_router(companies.router)
 

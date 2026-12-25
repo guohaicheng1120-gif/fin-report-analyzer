@@ -163,3 +163,29 @@ def test_cninfo_fuzzy_stock_search():
     # 行业主题热词
     assert fuzzy_search_in_list(mock_stocks, "白酒")[0]["code"] == "600519"
     assert fuzzy_search_in_list(mock_stocks, "半导体")[0]["code"] == "688981"
+
+
+def test_sec_us_fuzzy_and_english_pdf_lines():
+    from app.parser.financial_extractor import extract_from_lines
+    from app.services.sec_edgar import fuzzy_search_us_list
+
+    mock_us = [
+        {"ticker": "AAPL", "ticker_low": "aapl", "cik": "0000320193", "name": "Apple Inc.", "name_low": "apple inc."},
+        {"ticker": "NVDA", "ticker_low": "nvda", "cik": "0001045810", "name": "NVIDIA CORP", "name_low": "nvidia corp"},
+        {"ticker": "TSLA", "ticker_low": "tsla", "cik": "0001318605", "name": "Tesla, Inc.", "name_low": "tesla, inc."},
+    ]
+    assert fuzzy_search_us_list(mock_us, "苹果")[0]["ticker"] == "AAPL"
+    assert fuzzy_search_us_list(mock_us, "英伟达")[0]["ticker"] == "NVDA"
+    assert fuzzy_search_us_list(mock_us, "tesla")[0]["ticker"] == "TSLA"
+
+    en_income_lines = [
+        "Total net sales $391,035 $383,285",
+        "Cost of sales 210,352 214,137",
+        "Operating income 123,216 114,301",
+        "Net income 93,736 96,995",
+    ]
+    found = extract_from_lines(en_income_lines, "income")
+    assert found["revenue"] == (391035.0, 383285.0)
+    assert found["operating_cost"] == (210352.0, 214137.0)
+    assert found["operating_profit"] == (123216.0, 114301.0)
+    assert found["net_profit"] == (93736.0, 96995.0)

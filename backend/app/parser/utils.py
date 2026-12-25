@@ -3,9 +3,9 @@ import re
 from typing import Optional
 
 _EMPTY_TOKENS = {"", "-", "—", "--", "–", "－", "——", "/", "不适用", "nan", "None"}
-_AMOUNT_RE = re.compile(r"^[\(（]?[-－]?\d[\d,，]*(\.\d+)?[\)）]?$")
+_AMOUNT_RE = re.compile(r"^(?:US\$|HK\$|\$)?[\(（]?[-－]?(?:US\$|HK\$|\$)?\d[\d,，]*(\.\d+)?[\)）]?$", re.I)
 
-UNIT_MULTIPLIER = {"元": 1, "千元": 1e3, "万元": 1e4, "百万元": 1e6, "亿元": 1e8}
+UNIT_MULTIPLIER = {"元": 1, "千元": 1e3, "万元": 1e4, "百万元": 1e6, "亿元": 1e8, "十亿元": 1e9}
 
 
 def is_empty_token(token: str) -> bool:
@@ -29,10 +29,12 @@ def parse_number(text) -> Optional[float]:
     s = str(text).strip().replace(" ", "").replace("\n", "").replace("\u3000", "")
     if s in _EMPTY_TOKENS:
         return None
+    s = re.sub(r"^(?:US\$|HK\$|\$)", "", s, flags=re.I)
     negative = False
     if (s.startswith("(") and s.endswith(")")) or (s.startswith("（") and s.endswith("）")):
         negative = True
         s = s[1:-1]
+    s = re.sub(r"^(?:US\$|HK\$|\$)", "", s, flags=re.I)
     s = s.replace(",", "").replace("，", "").replace("－", "-")
     try:
         value = float(s)

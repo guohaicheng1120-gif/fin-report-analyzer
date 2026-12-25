@@ -31,10 +31,13 @@
     <div class="card">
       <div class="tabs" style="margin-bottom:16px">
         <button class="tab-btn" :class="{ active: importMode === 'cninfo' }" @click="importMode = 'cninfo'">
-          🌐 巨潮资讯网自动获取年报
+          🌐 巨潮 A 股年报
+        </button>
+        <button class="tab-btn" :class="{ active: importMode === 'sec' }" @click="importMode = 'sec'">
+          🇺🇸 美股 SEC 英文年报
         </button>
         <button class="tab-btn" :class="{ active: importMode === 'upload' }" @click="importMode = 'upload'">
-          📄 本地手动上传 PDF
+          📄 本地上传 PDF（中/英）
         </button>
       </div>
 
@@ -112,7 +115,81 @@
         </div>
       </div>
 
-      <!-- 模式 2：本地手动上传 -->
+      <!-- 模式 2：美国证监会 SEC EDGAR 英文年报自动获取 -->
+      <div v-else-if="importMode === 'sec'">
+        <form @submit.prevent="onSecSearch(false)" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px">
+          <input
+            v-model.trim="secQuery"
+            type="text"
+            placeholder="输入美股代码 / 英文名 / 中文俗称（如 AAPL、苹果、NVDA、英伟达、特斯拉、微软、阿里）…"
+            class="cn-input"
+            @input="onSecQueryInput"
+          />
+          <button type="submit" class="btn btn-primary" :disabled="secSearching || !secQuery">
+            {{ secSearching ? '检索中…' : '搜索美股公司' }}
+          </button>
+        </form>
+
+        <div class="mobile-scroll-row" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:12px">
+          <span class="muted" style="font-size:12px">热门美股 / 中概：</span>
+          <button
+            v-for="kw in secExamples"
+            :key="kw"
+            type="button"
+            class="fuzzy-chip"
+            @click="quickSecSearch(kw)"
+          >
+            {{ kw }}
+          </button>
+        </div>
+
+        <div v-if="secStocks.length" style="margin-bottom:14px">
+          <div class="muted" style="margin-bottom:6px">匹配到 {{ secStocks.length }} 家 SEC 上市公司（点击查询 10-K / 20-F 英文年报）：</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button
+              v-for="s in secStocks"
+              :key="s.ticker"
+              class="btn btn-sm"
+              :class="{ 'btn-primary': selectedSecStock?.ticker === s.ticker }"
+              @click="onSelectSecStock(s)"
+            >
+              <span>{{ s.name }} ({{ s.ticker }})</span>
+              <span
+                v-if="s.match_hint"
+                class="match-hint-tag"
+                :class="{ 'match-hint-active': selectedSecStock?.ticker === s.ticker }"
+              >
+                {{ s.match_hint }}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <div v-if="secLoadingFilings" class="muted">正在从美国证监会 SEC EDGAR 查询历年 10-K / 20-F 英文年报…</div>
+        <div v-else-if="secFilings.length" class="cn-anns-box">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px">
+            <strong>{{ selectedSecStock?.name }}（{{ selectedSecStock?.ticker }}）SEC 正式英文年报（自动提取官方 XBRL 三大报表 + 生成中文研报）：</strong>
+            <button
+              class="btn btn-primary btn-sm"
+              :disabled="!pickedSecFilings.length || secFetching"
+              @click="onSecFetch"
+            >
+              {{ secFetching ? '正在入库解析…' : `一键抓取并分析（已选 ${pickedSecFilings.length} 份）` }}
+            </button>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:6px">
+            <label v-for="f in secFilings" :key="f.accession" class="ann-row">
+              <input type="checkbox" :value="f.accession" v-model="pickedSecFilings" />
+              <span class="badge badge-low">FY{{ f.year }} · {{ f.form }}</span>
+              <span>{{ f.title }}</span>
+              <span v-if="isAlreadyImported(f.ticker, f.year)" class="badge badge-done">已在列表</span>
+              <span class="muted" style="margin-left:auto">申报日：{{ f.filing_date }}</span>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <!-- 模式 3：本地手动上传 -->
       <div v-else>
         <div
           class="dropzone"
@@ -126,7 +203,7 @@
           <div style="font-size:30px;margin-bottom:6px">📄</div>
           <div v-if="!uploading">
             <strong>点击选择或拖拽 PDF 财报到此处</strong>
-            <div class="muted" style="margin-top:4px">支持上交所 / 深交所 A 股年报及季报，单文件 ≤ 50MB，支持多选批量上传</div>
+            <div class="muted" style="margin-top:4px">支持 A 股中文年报/季报及美股/港股英文 PDF 财报，单文件 ≤ 50MB，支持多选批量上传</div>
           </div>
           <div v-else>
             <strong>正在上传：{{ uploadName }} ({{ uploadPct }}%)</strong>
@@ -475,11 +552,14 @@ import {
   batchReprocessReports,
   deleteReport,
   fetchCninfoReports,
+  fetchSecReports,
   getReportStats,
   listCninfoAnnouncements,
   listReports,
+  listSecFilings,
   reprocessReport,
   searchCninfo,
+  searchSec,
   uploadReport,
 } from '../api/client'
 import { fmtFileSize, fmtTime } from '../utils/format'
@@ -503,6 +583,19 @@ const cnFetching = ref(false)
 const fuzzyExamples = ['白酒', '运营商', '新能源', '芯片', '宁王', '招行', '中芯']
 let cnSearchTimer = null
 let cnSearchSeq = 0
+
+// 美股 SEC EDGAR 英文年报自动获取状态
+const secQuery = ref('')
+const secSearching = ref(false)
+const secStocks = ref([])
+const selectedSecStock = ref(null)
+const secLoadingFilings = ref(false)
+const secFilings = ref([])
+const pickedSecFilings = ref([])
+const secFetching = ref(false)
+const secExamples = ['苹果', '英伟达', '特斯拉', '微软', '谷歌', '亚马逊', '阿里', '台积电']
+let secSearchTimer = null
+let secSearchSeq = 0
 
 // 手动上传状态
 const dragging = ref(false)
@@ -871,6 +964,92 @@ async function onSelectStock(stock) {
   }
 }
 
+function onSecQueryInput() {
+  clearTimeout(secSearchTimer)
+  const q = secQuery.value.trim()
+  if (!q) {
+    secStocks.value = []
+    return
+  }
+  secSearchTimer = setTimeout(() => {
+    onSecSearch(true)
+  }, 300)
+}
+
+function quickSecSearch(kw) {
+  secQuery.value = kw
+  onSecSearch(false)
+}
+
+async function onSecSearch(isAuto = false) {
+  const q = secQuery.value.trim()
+  if (!q) return
+  clearTimeout(secSearchTimer)
+  const seq = ++secSearchSeq
+  if (!isAuto) {
+    error.value = ''
+    notice.value = ''
+    secFilings.value = []
+    selectedSecStock.value = null
+  }
+  secSearching.value = true
+  try {
+    const res = await searchSec(q)
+    if (seq !== secSearchSeq) return
+    secStocks.value = res
+    if (!isAuto && !secStocks.value.length) {
+      error.value = '未找到匹配的 SEC 上市公司，请尝试美股代码（如 AAPL / NVDA）或中文俗称'
+    } else if (!isAuto && secStocks.value.length === 1) {
+      await onSelectSecStock(secStocks.value[0])
+    }
+  } catch (e) {
+    if (!isAuto && seq === secSearchSeq) error.value = e.message
+  } finally {
+    if (seq === secSearchSeq) secSearching.value = false
+  }
+}
+
+async function onSelectSecStock(stock) {
+  error.value = ''
+  selectedSecStock.value = stock
+  secLoadingFilings.value = true
+  secFilings.value = []
+  pickedSecFilings.value = []
+  try {
+    secFilings.value = await listSecFilings(stock.cik, stock.ticker, stock.name, 5)
+    pickedSecFilings.value = secFilings.value
+      .filter((f) => !isAlreadyImported(f.ticker, f.year))
+      .slice(0, 3)
+      .map((f) => f.accession)
+    if (!secFilings.value.length) {
+      error.value = '未查询到该公司的 10-K / 20-F 正式年度报告'
+    }
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    secLoadingFilings.value = false
+  }
+}
+
+async function onSecFetch() {
+  const chosen = secFilings.value.filter((f) => pickedSecFilings.value.includes(f.accession))
+  if (!chosen.length) return
+  error.value = ''
+  notice.value = ''
+  secFetching.value = true
+  try {
+    const created = await fetchSecReports(chosen)
+    notice.value = `已接入 ${created.length} 份 SEC 英文年报（XBRL 官方数据 + 10-K 正文），正在生成中文智能分析报告…`
+    secFilings.value = []
+    pickedSecFilings.value = []
+    await load()
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    secFetching.value = false
+  }
+}
+
 async function onCninfoFetch() {
   const chosen = cnAnns.value.filter((a) => pickedAnns.value.includes(a.announcement_id))
   if (!chosen.length) return
@@ -975,6 +1154,7 @@ onMounted(load)
 onBeforeUnmount(() => {
   if (timer) clearInterval(timer)
   clearTimeout(cnSearchTimer)
+  clearTimeout(secSearchTimer)
 })
 </script>
 

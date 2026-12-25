@@ -30,7 +30,16 @@
               {{ reanalyzing ? 'AI 流式生成中…' : '流式生成分析报告' }}
             </button>
             <button v-if="report.status === 'done'" class="btn" @click="onExportXlsx">导出 Excel(.xlsx)</button>
-            <button v-if="report.status === 'done'" class="btn" @click="onOpenPdf">原 PDF</button>
+            <a
+              v-if="report.status === 'done' && report.financials?.sec_url"
+              :href="report.financials.sec_url"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="btn"
+            >
+              SEC 官网原文 ↗
+            </a>
+            <button v-else-if="report.status === 'done'" class="btn" @click="onOpenPdf">原 PDF</button>
             <router-link v-if="report.stock_code" :to="{ path: '/compare', query: { code: report.stock_code } }" class="btn">
               趋势与同业对比
             </router-link>
@@ -98,7 +107,7 @@
           </div>
           <div class="card" v-if="waterfallOption" style="margin-top:20px">
             <div class="card-title">
-              <span>利润结构瀑布图（营业收入 → 成本 → 期间费用/其他 → 净利润，亿元）</span>
+              <span>利润结构瀑布图（营业收入 → 成本 → 期间费用/其他 → 净利润，{{ yiUnit }}）</span>
               <span class="muted">直观呈现收入到净利润的逐级留存</span>
             </div>
             <EChartBox :option="waterfallOption" height="300px" />
@@ -255,10 +264,10 @@
                   <tr v-for="item in st.items" :key="item.key">
                     <td>{{ item.name }}</td>
                     <td class="num">
-                      <div>{{ fmtAmount(item.current) }}</div>
-                      <div v-if="item.previous != null" class="m-sub-prev">上期 {{ fmtAmount(item.previous) }}</div>
+                      <div>{{ fmtAmount(item.current, reportCurrency) }}</div>
+                      <div v-if="item.previous != null" class="m-sub-prev">上期 {{ fmtAmount(item.previous, reportCurrency) }}</div>
                     </td>
-                    <td class="num m-hide">{{ fmtAmount(item.previous) }}</td>
+                    <td class="num m-hide">{{ fmtAmount(item.previous, reportCurrency) }}</td>
                     <td class="num" :class="yoyClass(item.current, item.previous)">{{ fmtYoY(item.current, item.previous) }}</td>
                     <td>
                       <button
@@ -837,7 +846,7 @@ import {
 } from '../api/client'
 import EChartBox from '../components/EChartBox.vue'
 import PdfCitationDrawer from '../components/PdfCitationDrawer.vue'
-import { fmtAmount, fmtNum, fmtYoY } from '../utils/format'
+import { currencyYiUnit, fmtAmount, fmtNum, fmtYoY } from '../utils/format'
 
 const route = useRoute()
 const report = ref(null)
@@ -885,7 +894,11 @@ const sourceMap = {
   table: '表格解析',
   derived: '公式推导',
   llm: '大模型补全',
+  sec_xbrl: 'SEC XBRL 官方',
 }
+
+const reportCurrency = computed(() => report.value?.financials?.currency || 'CNY')
+const yiUnit = computed(() => currencyYiUnit(reportCurrency.value))
 
 const finItems = computed(() => report.value?.financials?.items || {})
 const sections = computed(() => report.value?.financials?.sections || {})
@@ -974,12 +987,12 @@ const waterfallOption = computed(() => {
         if (!m) return ''
         const pct = revY ? ((Math.abs(m.signed) / revY) * 100).toFixed(1) : '—'
         const signStr = idx === 0 || idx === 2 || idx === 5 ? `${m.signed.toFixed(2)}` : `${m.signed >= 0 ? '+' : ''}${m.signed.toFixed(2)}`
-        return `<strong>${m.name}</strong><br/>金额：${signStr} 亿元（占营收 ${pct}%）<br/>该步后留存：${m.remain.toFixed(2)} 亿元`
+        return `<strong>${m.name}</strong><br/>金额：${signStr} ${yiUnit.value}（占营收 ${pct}%）<br/>该步后留存：${m.remain.toFixed(2)} ${yiUnit.value}`
       },
     },
     grid: { left: 68, right: 24, top: 44, bottom: 32 },
     xAxis: { type: 'category', data: rowsMeta.map((r) => r.name) },
-    yAxis: { type: 'value', name: '亿元', nameGap: 16 },
+    yAxis: { type: 'value', name: yiUnit.value, nameGap: 16 },
     series: [
       {
         name: '辅助',
@@ -1046,21 +1059,21 @@ const dupontTreeOption = computed(() => {
               {
                 name: `销售净利率\n${fmtNum(dp.net_margin, '%')}`,
                 children: [
-                  { name: `净利润：${fmtAmount(f.net_profit?.current)}` },
-                  { name: `营业收入：${fmtAmount(f.revenue?.current ?? f.total_revenue?.current)}` },
+                  { name: `净利润：${fmtAmount(f.net_profit?.current, reportCurrency.value)}` },
+                  { name: `营业收入：${fmtAmount(f.revenue?.current ?? f.total_revenue?.current, reportCurrency.value)}` },
                 ],
               },
               {
                 name: `总资产周转率\n${fmtNum(dp.asset_turnover, '次')}`,
                 children: [
-                  { name: `资产总计：${fmtAmount(f.total_assets?.current)}` },
+                  { name: `资产总计：${fmtAmount(f.total_assets?.current, reportCurrency.value)}` },
                 ],
               },
               {
                 name: `权益乘数\n${fmtNum(dp.equity_multiplier, '倍')}`,
                 children: [
-                  { name: `所有者权益：${fmtAmount(f.total_equity?.current)}` },
-                  { name: `负债合计：${fmtAmount(f.total_liabilities?.current)}` },
+                  { name: `所有者权益：${fmtAmount(f.total_equity?.current, reportCurrency.value)}` },
+                  { name: `负债合计：${fmtAmount(f.total_liabilities?.current, reportCurrency.value)}` },
                 ],
               },
             ],
@@ -1089,17 +1102,17 @@ const kpis = computed(() => {
   return [
     {
       label: '营业收入',
-      value: fmtAmount(f.revenue?.current),
+      value: fmtAmount(f.revenue?.current, reportCurrency.value),
       sub: `同比 ${fmtYoY(f.revenue?.current, f.revenue?.previous)}`,
     },
     {
       label: '归母净利润',
-      value: fmtAmount(f.parent_net_profit?.current ?? f.net_profit?.current),
+      value: fmtAmount(f.parent_net_profit?.current ?? f.net_profit?.current, reportCurrency.value),
       sub: `同比 ${fmtYoY(f.parent_net_profit?.current ?? f.net_profit?.current, f.parent_net_profit?.previous ?? f.net_profit?.previous)}`,
     },
     {
       label: '经营现金流净额',
-      value: fmtAmount(f.operating_cash_flow?.current),
+      value: fmtAmount(f.operating_cash_flow?.current, reportCurrency.value),
       sub: `经营现金流/净利润 ${fmtNum(byKey.cash_to_profit?.value, '倍')}`,
     },
     {

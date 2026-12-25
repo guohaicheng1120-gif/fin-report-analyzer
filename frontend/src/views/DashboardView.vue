@@ -418,6 +418,7 @@ let carouselTimer = null
 const actionMap = {
   upload: '手动上传',
   cninfo_fetch: '巨潮抓取',
+  sec_fetch: 'SEC 英文抓取',
   parse: '财报解析',
   reanalyze: 'AI 报告',
   business_profile: '业务画像',

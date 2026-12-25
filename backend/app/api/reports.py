@@ -242,6 +242,12 @@ def get_report(report_id: int, current_user: User = Depends(get_current_user), d
 @router.get("/{report_id}/pdf", summary="查看或下载原始财报 PDF")
 def get_report_pdf(report_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     report = _get_report(db, report_id, current_user.id)
+    if report.storage_key.startswith("sec/"):
+        sec_url = (report.financials or {}).get("sec_url") or ""
+        raise HTTPException(
+            status_code=400,
+            detail=f"该报告来源于 SEC EDGAR 官方在线年报（HTML/XBRL），请直接访问 SEC 官网原文：{sec_url}" if sec_url else "该报告为 SEC 在线年报，无本地 PDF 文件",
+        )
     try:
         data = get_storage().load(report.storage_key)
     except Exception:
@@ -263,6 +269,26 @@ def get_report_page_preview(
     db: Session = Depends(get_db),
 ):
     report = _get_report(db, report_id, current_user.id)
+    # 美股 SEC 在线 10-K/20-F 报告：直接从已入库的 TextChunk 拼装指定页原文并附带 SEC 官网链接
+    if report.storage_key.startswith("sec/"):
+        rows = (
+            db.query(TextChunk.content)
+            .filter(TextChunk.report_id == report_id, TextChunk.page == page_no)
+            .order_by(TextChunk.id.asc())
+            .all()
+        )
+        page_text = "\n\n".join(r.content for r in rows).strip()
+        return {
+            "page": page_no,
+            "page_count": report.page_count or page_no,
+            "query": q,
+            "keywords": [q] if q else [],
+            "match_count": page_text.lower().count(q.lower()) if (q and page_text) else 0,
+            "text": page_text or "（该页暂无原文片段，可点击右上角打开 SEC 官网原始年报）",
+            "image_data_url": None,
+            "is_text_only": True,
+            "sec_url": (report.financials or {}).get("sec_url") or "",
+        }
     try:
         pdf_bytes = get_storage().load(report.storage_key)
     except Exception:
@@ -333,7 +359,12 @@ def refresh_business_profile(
         raise HTTPException(status_code=409, detail="报告尚未解析完成")
     rows = db.query(TextChunk.page, TextChunk.content).filter(TextChunk.report_id == report_id).order_by(TextChunk.id).all()
     chunks = [(r.page, r.content) for r in rows]
-    meta = {"company_name": report.company_name, "stock_code": report.stock_code, "year": report.year}
+    meta = {
+        "company_name": report.company_name,
+        "stock_code": report.stock_code,
+        "year": report.year,
+        "currency": (report.financials or {}).get("currency", "CNY"),
+    }
     profile = extract_business_profile(meta, chunks)
     report.business_profile = profile
     db.commit()
@@ -355,7 +386,12 @@ def reanalyze_report_stream(
     rows = db.query(TextChunk.page, TextChunk.content).filter(TextChunk.report_id == report_id).order_by(TextChunk.id).all()
     chunks = [(r.page, r.content) for r in rows]
     excerpts = collect_excerpts(chunks, limit_chars=4000)
-    meta = {"company_name": report.company_name, "stock_code": report.stock_code, "year": report.year}
+    meta = {
+        "company_name": report.company_name,
+        "stock_code": report.stock_code,
+        "year": report.year,
+        "currency": (report.financials or {}).get("currency", "CNY"),
+    }
     fin_items = report.financials["items"]
     ind_items = report.indicators["items"]
     risks = report.risks or []
@@ -451,7 +487,12 @@ def chat(
     contexts = retriever.get_retriever(report_id, loader).search(req.question, k=5)
     mode = contexts[0].get("retrieval_mode", "bm25") if contexts else "bm25"
     RAG_QUERIES.labels(mode=mode).inc()
-    meta = {"company_name": report.company_name, "stock_code": report.stock_code, "year": report.year}
+    meta = {
+        "company_name": report.company_name,
+        "stock_code": report.stock_code,
+        "year": report.year,
+        "currency": (report.financials or {}).get("currency", "CNY"),
+    }
     summary = llm.build_data_summary(meta, report.financials["items"], report.indicators["items"], report.risks or [])
     try:
         answer = llm.answer_question(summary, contexts, req.question, [h.model_dump() for h in req.history])
@@ -484,7 +525,12 @@ def chat_stream(
     contexts = retriever.get_retriever(report_id, loader).search(req.question, k=5)
     mode = contexts[0].get("retrieval_mode", "bm25") if contexts else "bm25"
     RAG_QUERIES.labels(mode=mode).inc()
-    meta = {"company_name": report.company_name, "stock_code": report.stock_code, "year": report.year}
+    meta = {
+        "company_name": report.company_name,
+        "stock_code": report.stock_code,
+        "year": report.year,
+        "currency": (report.financials or {}).get("currency", "CNY"),
+    }
     summary = llm.build_data_summary(meta, report.financials["items"], report.indicators["items"], report.risks or [])
     history = [h.model_dump() for h in req.history]
     user_id = current_user.id

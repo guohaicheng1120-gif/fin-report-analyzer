@@ -1,9 +1,21 @@
-export function fmtAmount(v) {
+const CURRENCY_UNITS = {
+  CNY: ['亿元', '万元', '元'],
+  USD: ['亿美元', '万美元', '美元'],
+  HKD: ['亿港元', '万港元', '港元'],
+  EUR: ['亿欧元', '万欧元', '欧元'],
+}
+
+export function currencyYiUnit(currency = 'CNY') {
+  return (CURRENCY_UNITS[(currency || 'CNY').toUpperCase()] || CURRENCY_UNITS.CNY)[0]
+}
+
+export function fmtAmount(v, currency = 'CNY') {
   if (v === null || v === undefined || Number.isNaN(v)) return '—'
+  const [uYi, uWan, uBase] = CURRENCY_UNITS[(currency || 'CNY').toUpperCase()] || CURRENCY_UNITS.CNY
   const abs = Math.abs(v)
-  if (abs >= 1e8) return `${(v / 1e8).toFixed(2)} 亿元`
-  if (abs >= 1e4) return `${(v / 1e4).toFixed(2)} 万元`
-  return `${Number(v).toFixed(2)} 元`
+  if (abs >= 1e8) return `${(v / 1e8).toFixed(2)} ${uYi}`
+  if (abs >= 1e4) return `${(v / 1e4).toFixed(2)} ${uWan}`
+  return `${Number(v).toFixed(2)} ${uBase}`
 }
 
 export function fmtNum(v, unit = '') {

@@ -1,4 +1,5 @@
 """财报处理流水线：读取文件 → 解析 PDF → 提取财务数据 → 计算指标 → 风险识别 → 建立检索分块 → 生成智能分析报告。"""
+import json
 import logging
 import os
 import random
@@ -45,6 +46,12 @@ ANALYSIS_QUERIES = [
     "营业收入 增长 下降 原因",
     "行业 竞争格局 发展趋势",
     "可能面对的风险 风险因素",
+]
+ANALYSIS_QUERIES_EN = [
+    "business overview products services revenue",
+    "results of operations net sales gross margin operating income",
+    "liquidity capital resources cash flows",
+    "risk factors competition macroeconomic",
 ]
 
 
@@ -191,10 +198,19 @@ def _lookup_3y_cagr(db, report: Report, cur_values: Dict[str, dict]) -> dict:
     }
 
 
+def _is_english_chunks(chunks: List[tuple]) -> bool:
+    sample = "".join(c for _, c in chunks[:8])
+    if not sample:
+        return False
+    ascii_letters = sum(1 for ch in sample if "a" <= ch.lower() <= "z")
+    return ascii_letters / max(len(sample), 1) > 0.45
+
+
 def collect_excerpts(chunks: List[tuple], limit_chars: int = 3200) -> List[dict]:
     r = retriever.Retriever(chunks)
     seen, out, total = set(), [], 0
-    for q in ANALYSIS_QUERIES:
+    queries = ANALYSIS_QUERIES_EN if _is_english_chunks(chunks) else ANALYSIS_QUERIES
+    for q in queries:
         # 内部固定关键词检索直接走极速 BM25，避免额外 Embedding 延迟
         for hit in r.search(q, k=3, use_hybrid=False):
             key = (hit["page"], hit["content"][:50])
@@ -220,6 +236,116 @@ def process_report(report_id: int) -> None:
         _set(db, report, status="processing", progress="读取文件", error=None)
 
         data = get_storage().load(report.storage_key)
+
+        # 分支 A：美国证监会 SEC EDGAR 英文年报（XBRL 官方三大报表 + 10-K/20-F 原文）
+        if report.storage_key.startswith("sec/"):
+            from . import sec_edgar
+
+            sec_meta = json.loads(data.decode("utf-8"))
+            _set(db, report, progress="从 SEC EDGAR 提取官方 XBRL 三大报表与 10-K 原文")
+            with ThreadPoolExecutor(max_workers=2) as sec_pool:
+                f_xbrl = sec_pool.submit(
+                    sec_edgar.extract_xbrl_financials,
+                    sec_meta["cik"],
+                    sec_meta.get("report_date") or "",
+                    int(sec_meta.get("year") or report.year or 2025),
+                )
+                f_pages = sec_pool.submit(sec_edgar.fetch_sec_filing_pages, sec_meta.get("sec_url") or "")
+                xbrl = f_xbrl.result()
+                sec_pages = f_pages.result()
+
+            currency = xbrl.get("currency") or "USD"
+            if xbrl.get("entity_name") and not report.full_name:
+                report.full_name = xbrl["entity_name"][:255]
+            extra_cagr = _lookup_3y_cagr(db, report, xbrl["items"])
+            indicators, risks = build_indicators(
+                xbrl["items"], extra_cur=extra_cagr, company_name=report.company_name, full_name=report.full_name
+            )
+            financials_payload = {
+                "unit": currency,
+                "currency": currency,
+                "source_type": "sec_xbrl",
+                "sec_url": sec_meta.get("sec_url") or "",
+                "form": sec_meta.get("form") or "10-K",
+                "sections": {},
+                "checks": xbrl["checks"],
+                "items": xbrl["items"],
+            }
+            chunks = retriever.chunk_pages(sec_pages) if sec_pages else []
+            _replace_text_chunks(db, report.id, chunks)
+            retriever.invalidate(report.id)
+            parse_seconds = round(time.time() - t0, 2)
+            PDF_PARSE_SECONDS.observe(parse_seconds)
+            covered_core = sum(1 for k in CORE_KEYS if xbrl["items"][k]["current"] is not None)
+            EXTRACTION_COVERAGE.observe(covered_core / len(CORE_KEYS))
+            _set(
+                db,
+                report,
+                page_count=len(sec_pages) or None,
+                financials=financials_payload,
+                indicators=indicators,
+                risks=risks,
+                unit=currency,
+                parse_seconds=parse_seconds,
+                progress="AI 并发生成中文分析报告与业务画像",
+            )
+
+            meta = {
+                "company_name": report.company_name,
+                "stock_code": report.stock_code,
+                "year": report.year,
+                "currency": currency,
+            }
+            excerpts = collect_excerpts(chunks, limit_chars=2800)
+
+            def _run_sec_biz():
+                t_llm = time.time()
+                try:
+                    res = extract_business_profile(meta, chunks)
+                    LLM_CALLS.labels(task="business_profile", status="success").inc()
+                    LLM_DURATION.labels(task="business_profile").observe(time.time() - t_llm)
+                    return res
+                except Exception:
+                    LLM_CALLS.labels(task="business_profile", status="error").inc()
+                    logger.exception("提取美股业务画像失败")
+                    return None
+
+            def _run_sec_ana():
+                t_llm = time.time()
+                try:
+                    res = llm.generate_analysis(meta, xbrl["items"], indicators["items"], risks, excerpts)
+                    LLM_CALLS.labels(task="analysis", status="success").inc()
+                    LLM_DURATION.labels(task="analysis").observe(time.time() - t_llm)
+                    return res
+                except Exception as e:
+                    LLM_CALLS.labels(task="analysis", status="error").inc()
+                    logger.exception("生成美股分析报告失败")
+                    return llm.template_analysis(
+                        meta, indicators["items"], risks, note=f"大模型调用失败（{e}），以下为规则引擎生成的报告。"
+                    )
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                biz_profile = pool.submit(_run_sec_biz).result()
+                analysis = pool.submit(_run_sec_ana).result()
+
+            total_sec = round(time.time() - t0, 2)
+            PIPELINE_TOTAL_SECONDS.observe(total_sec)
+            REPORTS_PROCESSED.labels(status="success").inc()
+            _set(db, report, business_profile=biz_profile, analysis=analysis, status="done", progress="完成", total_seconds=total_sec)
+            _sync_queued_logs(db, report.id, "success")
+            record_log(
+                db,
+                report.user_id,
+                "parse",
+                f"{report.company_name or report.filename} (FY{report.year or '—'})",
+                status="success",
+                report_id=report.id,
+                duration_seconds=total_sec,
+                detail=f"SEC XBRL ({currency})，原文 {len(sec_pages)} 页，数据提取 {parse_seconds}s，含AI总计 {total_sec}s",
+            )
+            return
+
+        # 分支 B：本地 / 巨潮 PDF 财报（支持中文 A 股及英文 PDF 年报）
         fd, tmp_path = tempfile.mkstemp(suffix=".pdf")
         with os.fdopen(fd, "wb") as f:
             f.write(data)
@@ -250,6 +376,7 @@ def process_report(report_id: int) -> None:
         )
         financials_payload = {
             "unit": result.unit,
+            "currency": result.currency,
             "sections": result.sections,
             "checks": result.checks,
             "items": result.values,

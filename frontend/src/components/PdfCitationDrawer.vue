@@ -36,7 +36,7 @@
             </button>
           </div>
           <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
-            <div class="pill-group">
+            <div v-if="!preview?.is_text_only" class="pill-group">
               <button type="button" class="pill-btn" :class="{ active: viewMode === 'image' }" @click="viewMode = 'image'">
                 原件扫描图
               </button>
@@ -44,7 +44,16 @@
                 提取文本
               </button>
             </div>
-            <button type="button" class="btn btn-sm" @click="onOpenOriginal">打开原 PDF</button>
+            <a
+              v-if="preview?.sec_url"
+              :href="preview.sec_url"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="btn btn-sm"
+            >
+              SEC 官网原文 ↗
+            </a>
+            <button v-else type="button" class="btn btn-sm" @click="onOpenOriginal">打开原 PDF</button>
           </div>
         </div>
 
@@ -66,7 +75,7 @@
           </div>
           <div v-else-if="err" class="alert alert-error">{{ err }}</div>
           <template v-else-if="preview">
-            <div v-if="viewMode === 'image'" class="pdf-img-wrap">
+            <div v-if="viewMode === 'image' && preview.image_data_url" class="pdf-img-wrap">
               <img :src="preview.image_data_url" :alt="`第 ${currentPage} 页`" class="pdf-page-img" />
             </div>
             <pre v-else class="pdf-text-box">{{ preview.text || '（该页未提取到纯文本，请切换原件扫描图查看）' }}</pre>
@@ -110,6 +119,7 @@ async function loadPage() {
   try {
     const data = await getReportPagePreview(props.reportId, currentPage.value, kwInput.value)
     preview.value = data
+    if (data.is_text_only) viewMode.value = 'text'
     pageCount.value = data.page_count || pageCount.value
     jumpInput.value = data.page
   } catch (e) {
