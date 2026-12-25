@@ -64,6 +64,98 @@ def merge_yearly_values(reports: List[Report]) -> Dict[int, Dict[str, Optional[f
     return merged
 
 
+@router.get("/dashboard", summary="总览仪表盘与全屏大屏聚合数据")
+def company_dashboard(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    reports = (
+        db.query(Report)
+        .filter(Report.user_id == current_user.id, Report.status == "done")
+        .order_by(Report.year, Report.id)
+        .all()
+    )
+    # 按公司保留最新年度的一份已完成报告
+    latest_by_company: Dict[str, Report] = {}
+    for r in reports:
+        key = r.stock_code or r.company_name or str(r.id)
+        prev = latest_by_company.get(key)
+        if prev is None or (r.year or 0) > (prev.year or 0) or ((r.year or 0) == (prev.year or 0) and r.id > prev.id):
+            latest_by_company[key] = r
+
+    company_cards = []
+    roes, net_margins, gross_margins, debt_ratios = [], [], [], []
+    parse_times = [r.parse_seconds for r in reports if r.parse_seconds is not None]
+    total_risks = sum(len(r.risks or []) for r in reports)
+    high_risks = sum(1 for r in reports for x in (r.risks or []) if isinstance(x, dict) and x.get("level") == "high")
+
+    for r in latest_by_company.values():
+        fin = (r.financials or {}).get("items", {})
+        ind_list = (r.indicators or {}).get("items", [])
+        ind_map = {x["key"]: x.get("value") for x in ind_list}
+        roe = ind_map.get("roe")
+        nm = ind_map.get("net_margin")
+        gm = ind_map.get("gross_margin")
+        dr = ind_map.get("debt_ratio")
+        if roe is not None:
+            roes.append(roe)
+        if nm is not None:
+            net_margins.append(nm)
+        if gm is not None:
+            gross_margins.append(gm)
+        if dr is not None:
+            debt_ratios.append(dr)
+        rev = fin.get("revenue", {}).get("current") or fin.get("total_revenue", {}).get("current")
+        np_ = fin.get("net_profit", {}).get("current")
+        ocf = fin.get("operating_cash_flow", {}).get("current")
+        company_cards.append({
+            "report_id": r.id,
+            "stock_code": r.stock_code or "—",
+            "company_name": r.company_name or r.filename,
+            "year": r.year,
+            "is_financial_company": bool((r.indicators or {}).get("is_financial_company")),
+            "revenue_yi": round(rev / 1e8, 2) if rev is not None else None,
+            "net_profit_yi": round(np_ / 1e8, 2) if np_ is not None else None,
+            "ocf_yi": round(ocf / 1e8, 2) if ocf is not None else None,
+            "roe": round(roe, 2) if roe is not None else None,
+            "net_margin": round(nm, 2) if nm is not None else None,
+            "gross_margin": round(gm, 2) if gm is not None else None,
+            "debt_ratio": round(dr, 2) if dr is not None else None,
+            "scores": (r.indicators or {}).get("scores", {}),
+            "dupont": (r.indicators or {}).get("dupont"),
+            "risk_count": len(r.risks or []),
+        })
+
+    def _avg(vals):
+        return round(sum(vals) / len(vals), 2) if vals else None
+
+    roe_ranking = sorted([c for c in company_cards if c["roe"] is not None], key=lambda x: x["roe"], reverse=True)[:10]
+    revenue_ranking = sorted(
+        [c for c in company_cards if c["revenue_yi"] is not None], key=lambda x: x["revenue_yi"], reverse=True
+    )[:10]
+    net_margin_ranking = sorted(
+        [c for c in company_cards if c["net_margin"] is not None], key=lambda x: x["net_margin"], reverse=True
+    )[:10]
+
+    return {
+        "summary": {
+            "company_count": len(company_cards),
+            "report_count": len(reports),
+            "avg_roe": _avg(roes),
+            "avg_net_margin": _avg(net_margins),
+            "avg_gross_margin": _avg(gross_margins),
+            "avg_debt_ratio": _avg(debt_ratios),
+            "avg_parse_seconds": _avg(parse_times),
+            "total_risks": total_risks,
+            "high_risks": high_risks,
+        },
+        "roe_ranking": [{"name": c["company_name"], "code": c["stock_code"], "value": c["roe"]} for c in roe_ranking],
+        "revenue_ranking": [
+            {"name": c["company_name"], "code": c["stock_code"], "revenue_yi": c["revenue_yi"], "net_profit_yi": c["net_profit_yi"]}
+            for c in revenue_ranking
+        ],
+        "net_margin_ranking": [{"name": c["company_name"], "code": c["stock_code"], "value": c["net_margin"]} for c in net_margin_ranking],
+        "companies": sorted(company_cards, key=lambda x: x["revenue_yi"] or 0, reverse=True),
+    }
+
+
 @router.get("/compare", summary="多公司/多报告横向对比")
 def compare_reports(
     report_ids: str = Query(..., description="逗号分隔的报告 ID，例如 1,2,3"),

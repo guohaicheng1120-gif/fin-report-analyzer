@@ -33,6 +33,8 @@ export const getSystemInfo = () => api.get('/system/info')
 export const register = (username, password) => api.post('/auth/register', { username, password })
 export const login = (username, password) => api.post('/auth/login', { username, password })
 export const getMe = () => api.get('/auth/me')
+export const changePassword = (oldPassword, newPassword) =>
+  api.post('/auth/password', { old_password: oldPassword, new_password: newPassword })
 export const uploadAvatar = (file) => {
   const form = new FormData()
   form.append('file', file)
@@ -42,6 +44,7 @@ export const uploadAvatar = (file) => {
 }
 
 export const getReportStats = () => api.get('/reports/stats')
+export const getTaskLogs = (limit = 50) => api.get('/reports/logs', { params: { limit } })
 export const listReports = (params) => api.get('/reports', { params })
 export const getReport = (id) => api.get(`/reports/${id}`)
 export const deleteReport = (id) => api.delete(`/reports/${id}`)
@@ -138,6 +141,7 @@ export async function downloadExport(id, type, fallbackName) {
 }
 
 export const listCompanies = () => api.get('/companies')
+export const getDashboard = () => api.get('/companies/dashboard')
 export const getCompanyTrend = (stockCode) => api.get(`/companies/${stockCode}/trend`)
 export const getCompanyValuation = (stockCode, params) => api.get(`/companies/${stockCode}/valuation`, { params })
 export const getCompanySustainability = (stockCode) => api.get(`/companies/${stockCode}/sustainability`)

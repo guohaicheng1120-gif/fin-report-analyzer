@@ -77,3 +77,21 @@ class TextChunk(Base):
     content: Mapped[str] = mapped_column(LongText)
 
     report: Mapped[Report] = relationship(back_populates="chunks")
+
+
+class TaskLog(Base):
+    """财报抓取、解析、报告生成与批量操作日志（按用户隔离）。"""
+
+    __tablename__ = "task_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    report_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, index=True)
+    action: Mapped[str] = mapped_column(String(32), index=True)  # upload | cninfo_fetch | parse | reanalyze | business_profile | delete
+    target: Mapped[str] = mapped_column(String(255))
+    status: Mapped[str] = mapped_column(String(16), default="success")  # queued | success | failed
+    duration_seconds: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    detail: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, index=True)

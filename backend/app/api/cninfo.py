@@ -12,6 +12,7 @@ from ..database import get_db
 from ..models import Report, User
 from ..schemas import ReportBrief
 from ..services import cninfo
+from ..services.task_log import record_log
 from ..storage import get_storage
 from ..tasks import dispatch
 
@@ -82,6 +83,8 @@ def fetch_reports(
         db.add(report)
         db.commit()
         db.refresh(report)
+        record_log(db, current_user.id, "cninfo_fetch", f"{item.company_name or item.code} ({item.year})",
+                   status="queued", report_id=report.id, detail=f"来自巨潮资讯网 ({round(len(data) / 1024 / 1024, 2)} MB)")
         dispatch("process_report", report.id, background_tasks)
         created.append(report)
     return created

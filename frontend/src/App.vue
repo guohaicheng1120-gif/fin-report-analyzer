@@ -7,7 +7,8 @@
       </router-link>
       <nav v-if="currentUser" class="navbar-links">
         <router-link to="/" class="nav-link" exact-active-class="router-link-active">财报管理</router-link>
-        <router-link to="/compare" class="nav-link">趋势与横向对比</router-link>
+        <router-link to="/dashboard" class="nav-link">数据大屏</router-link>
+        <router-link to="/compare" class="nav-link">趋势与对比</router-link>
       </nav>
       <div v-else style="flex:1"></div>
 
@@ -32,50 +33,79 @@
       </div>
     </header>
 
-    <!-- 个人中心弹窗：显示 ID、用户信息与上传头像 -->
+    <!-- 个人中心弹窗：基本资料/头像 + 修改密码 -->
     <div v-if="showProfile && currentUser" class="modal-mask" @click.self="showProfile = false">
       <div class="card modal-card">
         <div class="card-title">
-          <span>个人资料</span>
+          <span>个人中心</span>
           <button class="btn btn-sm" @click="showProfile = false">关闭</button>
         </div>
 
-        <div v-if="avatarError" class="alert alert-error">{{ avatarError }}</div>
-        <div v-if="avatarSuccess" class="alert alert-info">{{ avatarSuccess }}</div>
+        <div class="tabs" style="margin-bottom:14px">
+          <button class="tab-btn" :class="{ active: profileTab === 'info' }" @click="profileTab = 'info'">资料与头像</button>
+          <button class="tab-btn" :class="{ active: profileTab === 'password' }" @click="profileTab = 'password'">修改密码</button>
+        </div>
 
-        <div class="profile-head">
-          <div class="avatar-wrap" @click="avatarInput && avatarInput.click()" title="点击上传或更换头像">
-            <img v-if="currentUser.avatar_url" :src="currentUser.avatar_url" alt="用户头像" class="avatar-lg" />
-            <div v-else class="avatar-lg avatar-fallback" style="font-size:30px">{{ avatarInitial }}</div>
-            <div class="avatar-edit-hint">{{ avatarUploading ? '上传中…' : '更换头像' }}</div>
+        <template v-if="profileTab === 'info'">
+          <div v-if="avatarError" class="alert alert-error">{{ avatarError }}</div>
+          <div v-if="avatarSuccess" class="alert alert-info">{{ avatarSuccess }}</div>
+
+          <div class="profile-head">
+            <div class="avatar-wrap" @click="avatarInput && avatarInput.click()" title="点击上传或更换头像">
+              <img v-if="currentUser.avatar_url" :src="currentUser.avatar_url" alt="用户头像" class="avatar-lg" />
+              <div v-else class="avatar-lg avatar-fallback" style="font-size:30px">{{ avatarInitial }}</div>
+              <div class="avatar-edit-hint">{{ avatarUploading ? '上传中…' : '更换头像' }}</div>
+            </div>
+            <input ref="avatarInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden @change="onAvatarSelect" />
+
+            <div style="flex:1">
+              <div style="font-size:18px;font-weight:700">{{ currentUser.username }}</div>
+              <div class="muted" style="margin-top:4px">
+                用户 ID：<code class="uid-code">#{{ currentUser.id }}</code>
+              </div>
+              <div class="muted" style="margin-top:2px">
+                注册时间：{{ fmtTime(currentUser.created_at) }}
+              </div>
+              <button
+                class="btn btn-primary btn-sm"
+                style="margin-top:10px"
+                :disabled="avatarUploading"
+                @click="avatarInput && avatarInput.click()"
+              >
+                {{ avatarUploading ? '正在上传…' : '上传 / 更换头像' }}
+              </button>
+              <div class="muted" style="font-size:11px;margin-top:4px">支持 PNG / JPG / WEBP / GIF，不超过 2MB</div>
+            </div>
           </div>
-          <input ref="avatarInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden @change="onAvatarSelect" />
 
-          <div style="flex:1">
-            <div style="font-size:18px;font-weight:700">{{ currentUser.username }}</div>
-            <div class="muted" style="margin-top:4px">
-              用户 ID：<code class="uid-code">#{{ currentUser.id }}</code>
+          <div v-if="sysInfo" class="sys-meta-box">
+            <div>模型：<strong>{{ sysInfo.llm_configured ? sysInfo.llm_model : '规则模式' }}</strong></div>
+            <div>队列：<strong>{{ sysInfo.task_mode }}</strong></div>
+            <div>存储：<strong>{{ sysInfo.storage_backend.toUpperCase() }}</strong></div>
+          </div>
+        </template>
+
+        <template v-else>
+          <div v-if="pwdError" class="alert alert-error">{{ pwdError }}</div>
+          <div v-if="pwdSuccess" class="alert alert-info">{{ pwdSuccess }}</div>
+          <form @submit.prevent="onChangePassword">
+            <div class="pwd-field">
+              <label>当前密码</label>
+              <input v-model="pwdForm.old" type="password" required autocomplete="current-password" />
             </div>
-            <div class="muted" style="margin-top:2px">
-              注册时间：{{ fmtTime(currentUser.created_at) }}
+            <div class="pwd-field">
+              <label>新密码（至少 6 位）</label>
+              <input v-model="pwdForm.next" type="password" required minlength="6" autocomplete="new-password" />
             </div>
-            <button
-              class="btn btn-primary btn-sm"
-              style="margin-top:10px"
-              :disabled="avatarUploading"
-              @click="avatarInput && avatarInput.click()"
-            >
-              {{ avatarUploading ? '正在上传…' : '上传 / 更换头像' }}
+            <div class="pwd-field">
+              <label>确认新密码</label>
+              <input v-model="pwdForm.confirm" type="password" required minlength="6" autocomplete="new-password" />
+            </div>
+            <button type="submit" class="btn btn-primary" style="width:100%" :disabled="pwdSaving">
+              {{ pwdSaving ? '提交中…' : '确认修改密码' }}
             </button>
-            <div class="muted" style="font-size:11px;margin-top:4px">支持 PNG / JPG / WEBP / GIF，不超过 2MB</div>
-          </div>
-        </div>
-
-        <div v-if="sysInfo" class="sys-meta-box">
-          <div>模型：<strong>{{ sysInfo.llm_configured ? sysInfo.llm_model : '规则模式' }}</strong></div>
-          <div>队列：<strong>{{ sysInfo.task_mode }}</strong></div>
-          <div>存储：<strong>{{ sysInfo.storage_backend.toUpperCase() }}</strong></div>
-        </div>
+          </form>
+        </template>
       </div>
     </div>
 
@@ -88,24 +118,56 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { getMe, getSystemInfo, uploadAvatar } from './api/client'
+import { changePassword, getMe, getSystemInfo, uploadAvatar } from './api/client'
 import { authToken, clearAuth, currentUser, updateUser } from './utils/auth'
 import { fmtTime } from './utils/format'
 
 const router = useRouter()
 const sysInfo = ref(null)
 const showProfile = ref(false)
+const profileTab = ref('info')
 const avatarInput = ref(null)
 const avatarUploading = ref(false)
 const avatarError = ref('')
 const avatarSuccess = ref('')
+const pwdForm = ref({ old: '', next: '', confirm: '' })
+const pwdSaving = ref(false)
+const pwdError = ref('')
+const pwdSuccess = ref('')
 
 const avatarInitial = computed(() => (currentUser.value?.username || 'U').slice(0, 1).toUpperCase())
 
 function openProfile() {
+  profileTab.value = 'info'
   avatarError.value = ''
   avatarSuccess.value = ''
+  pwdError.value = ''
+  pwdSuccess.value = ''
+  pwdForm.value = { old: '', next: '', confirm: '' }
   showProfile.value = true
+}
+
+async function onChangePassword() {
+  pwdError.value = ''
+  pwdSuccess.value = ''
+  if (pwdForm.value.next.length < 6) {
+    pwdError.value = '新密码至少需要 6 位'
+    return
+  }
+  if (pwdForm.value.next !== pwdForm.value.confirm) {
+    pwdError.value = '两次输入的新密码不一致'
+    return
+  }
+  pwdSaving.value = true
+  try {
+    await changePassword(pwdForm.value.old, pwdForm.value.next)
+    pwdSuccess.value = '密码修改成功，下次登录请使用新密码！'
+    pwdForm.value = { old: '', next: '', confirm: '' }
+  } catch (err) {
+    pwdError.value = err.message
+  } finally {
+    pwdSaving.value = false
+  }
 }
 
 async function onAvatarSelect(e) {
@@ -266,6 +328,22 @@ onMounted(async () => {
   flex-wrap: wrap;
   font-size: 12px;
   color: var(--muted);
+}
+.pwd-field {
+  margin-bottom: 12px;
+}
+.pwd-field label {
+  display: block;
+  font-size: 13px;
+  font-weight: 500;
+  margin-bottom: 5px;
+}
+.pwd-field input {
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 14px;
 }
 @media (max-width: 960px) {
   .desktop-only {

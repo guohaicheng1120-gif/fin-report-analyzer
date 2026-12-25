@@ -15,8 +15,9 @@ from ..auth import get_current_user
 from ..config import settings
 from ..database import get_db
 from ..llm import retriever, service as llm
-from ..models import Report, TextChunk, User
-from ..schemas import BatchIdsRequest, ChatRequest, ChatResponse, ReportBrief, ReportDetail
+from ..models import Report, TaskLog, TextChunk, User
+from ..schemas import BatchIdsRequest, ChatRequest, ChatResponse, ReportBrief, ReportDetail, TaskLogItem
+from ..services.task_log import record_log
 from ..storage import get_storage
 from ..tasks import dispatch
 
@@ -60,8 +61,22 @@ async def upload_report(
     db.add(report)
     db.commit()
     db.refresh(report)
+    record_log(db, current_user.id, "upload", report.filename, status="queued", report_id=report.id,
+               detail=f"文件大小 {round(len(data) / 1024 / 1024, 2)} MB")
     dispatch("process_report", report.id, background_tasks)
     return report
+
+
+@router.get("/logs", response_model=List[TaskLogItem], summary="当前用户操作与解析任务日志")
+def list_task_logs(limit: int = 50, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    limit = min(max(limit, 1), 200)
+    return (
+        db.query(TaskLog)
+        .filter(TaskLog.user_id == current_user.id)
+        .order_by(TaskLog.id.desc())
+        .limit(limit)
+        .all()
+    )
 
 
 @router.get("/stats", summary="当前用户财报统计概览")
@@ -122,6 +137,9 @@ def batch_delete_reports(
         retriever.invalidate(report.id)
         deleted += 1
     db.commit()
+    if deleted:
+        record_log(db, current_user.id, "delete", f"批量删除 {deleted} 份财报", status="success",
+                   detail=f"涉及报告 ID: {req.ids[:10]}")
     return {"ok": True, "deleted": deleted}
 
 

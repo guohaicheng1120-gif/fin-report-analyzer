@@ -177,6 +177,29 @@ INDICATORS: List[Indicator] = [
 
 INDICATOR_BY_KEY = {i.key: i for i in INDICATORS}
 
+# 银行 / 保险 / 证券等金融企业不适用的非金融类财务指标
+FINANCIAL_KEYWORDS = ("银行", "证券", "保险", "信托", "期货", "人寿", "财险", "金融控股")
+FINANCIAL_NA_KEYS = {
+    "current_ratio",
+    "quick_ratio",
+    "cash_ratio",
+    "gross_margin",
+    "inventory_turnover",
+    "receivable_turnover",
+    "current_asset_turnover",
+    "cash_flow_ratio",
+}
+
+
+def detect_financial_company(company_name: Optional[str], full_name: Optional[str], cur: Values) -> bool:
+    """判断是否为银行/保险/证券等金融企业（无流动资产/流动负债划分及存货）。"""
+    text = f"{company_name or ''} {full_name or ''}"
+    if any(k in text for k in FINANCIAL_KEYWORDS):
+        return True
+    if cur.get("total_assets") is not None and cur.get("current_assets") is None and cur.get("current_liabilities") is None:
+        return True
+    return False
+
 
 def _safe(func, c, p):
     try:
@@ -191,12 +214,13 @@ def compute_indicators(cur: Values, prev: Optional[Values] = None) -> Dict[str, 
     return {ind.key: _safe(ind.func, cur, prev) for ind in INDICATORS}
 
 
-def build_indicator_table(cur: Values, prev: Values) -> List[dict]:
-    """生成本期与上期的指标对比表（上期中依赖更早数据的指标按可得数据计算）。"""
+def build_indicator_table(cur: Values, prev: Values, is_financial: bool = False) -> List[dict]:
+    """生成本期与上期的指标对比表；若为金融企业，对不适用的非金融指标标注“金融业不适用”。"""
     now = compute_indicators(cur, prev)
     before = compute_indicators(prev, {})
     rows = []
     for ind in INDICATORS:
+        na = is_financial and (ind.key in FINANCIAL_NA_KEYS)
         rows.append({
             "key": ind.key,
             "name": ind.name,
@@ -204,8 +228,10 @@ def build_indicator_table(cur: Values, prev: Values) -> List[dict]:
             "category_name": CATEGORIES[ind.category],
             "unit": ind.unit,
             "formula": ind.formula,
-            "value": now[ind.key],
-            "previous": None if ind.category == "growth" else before[ind.key],
+            "value": None if na else now[ind.key],
+            "previous": None if (na or ind.category == "growth") else before[ind.key],
+            "applicable": not na,
+            "na_reason": "金融业不适用" if na else None,
         })
     return rows
 

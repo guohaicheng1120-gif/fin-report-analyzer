@@ -83,6 +83,24 @@ class UserInfo(BaseModel):
     created_at: datetime
 
 
+class ChangePasswordRequest(BaseModel):
+    old_password: str = Field(..., min_length=1, max_length=64)
+    new_password: str = Field(..., min_length=6, max_length=64)
+
+
+class TaskLogItem(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    report_id: Optional[int] = None
+    action: str
+    target: str
+    status: str
+    duration_seconds: Optional[float] = None
+    detail: Optional[str] = None
+    created_at: datetime
+
+
 class BatchIdsRequest(BaseModel):
     ids: List[int] = Field(..., min_length=1, max_length=100)
 

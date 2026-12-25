@@ -1,10 +1,12 @@
 from app.analysis.indicators import (
     CATEGORIES,
     INDICATORS,
+    build_indicator_table,
     compute_cagr,
     compute_dupont,
     compute_indicators,
     compute_scores,
+    detect_financial_company,
 )
 from app.analysis.risk import detect_risks
 
@@ -75,3 +77,14 @@ def test_risks():
     assert "净利润大幅下滑" in titles
     assert "盈利质量偏低" in titles
     assert "应收账款增速显著快于收入" in titles
+
+
+def test_financial_company_na_indicators():
+    bank_cur = {"total_assets": 10000.0, "total_liabilities": 9000.0, "total_equity": 1000.0, "revenue": 300.0, "net_profit": 100.0}
+    assert detect_financial_company("招商银行", "招商银行股份有限公司", bank_cur) is True
+    assert detect_financial_company("贵州茅台", "贵州茅台酒股份有限公司", CUR) is False
+    rows = {r["key"]: r for r in build_indicator_table(bank_cur, {}, is_financial=True)}
+    assert rows["current_ratio"]["applicable"] is False
+    assert rows["current_ratio"]["na_reason"] == "金融业不适用"
+    assert rows["inventory_turnover"]["applicable"] is False
+    assert rows["roe"]["applicable"] is True

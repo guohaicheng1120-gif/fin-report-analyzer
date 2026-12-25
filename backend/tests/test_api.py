@@ -62,6 +62,14 @@ def test_auth_register_login_and_me():
         img = client.get(avatar_url)
         assert img.status_code == 200 and img.headers["content-type"] == "image/png"
 
+        # 修改密码验证
+        bad_pwd = client.post("/api/auth/password", headers=hdr, json={"old_password": "wrong", "new_password": "newpassword123"})
+        assert bad_pwd.status_code == 400
+        ok_pwd = client.post("/api/auth/password", headers=hdr, json={"old_password": "password123", "new_password": "newpassword123"})
+        assert ok_pwd.status_code == 200
+        assert client.post("/api/auth/login", json={"username": auth["username"], "password": "password123"}).status_code == 401
+        assert client.post("/api/auth/login", json={"username": auth["username"], "password": "newpassword123"}).status_code == 200
+
 
 def test_reject_non_pdf():
     with TestClient(app) as client:
@@ -162,6 +170,15 @@ def test_e2e_real_reports_and_user_isolation():
         assert vj["quote"]["market_cap_yi"] == 18750.0
         assert vj["metrics"]["pe_ttm"] is not None
         assert vj["metrics"]["dividend_yield"] == round(50 / 1500 * 100, 2)
+
+        # 仪表盘聚合与任务日志接口（含用户隔离）
+        dash = client.get("/api/companies/dashboard", headers=alice)
+        assert dash.status_code == 200
+        assert dash.json()["summary"]["company_count"] >= 1
+        assert len(dash.json()["roe_ranking"]) >= 1
+        logs_alice = client.get("/api/reports/logs", headers=alice).json()
+        assert len(logs_alice) >= 2
+        assert client.get("/api/reports/logs", headers=bob).json() == []
 
         # 批量删除隔离测试：Bob 尝试批量删 Alice 的报告应删除 0 条，Alice 批量删全部成功
         bob_del = client.post("/api/reports/batch-delete", headers=bob, json={"ids": ids})

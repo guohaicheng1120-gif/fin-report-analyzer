@@ -278,6 +278,10 @@
             </div>
           </div>
 
+          <div v-if="isFinancialCompany" class="alert alert-info">
+            检测到本公司为<strong>银行/保险/证券等金融类企业</strong>（不划分流动资产与存货），系统已自动对不适用的非金融指标标注「金融业不适用」。
+          </div>
+
           <div class="card">
             <div class="card-title">核心盈利与偿债指标对比（本期 vs 上期）</div>
             <EChartBox :option="indicatorBarOption" height="300px" />
@@ -313,8 +317,14 @@
                   <tr v-for="row in filteredIndicators" :key="row.key">
                     <td><span class="badge badge-low">{{ row.category_name }}</span></td>
                     <td><strong>{{ row.name }}</strong></td>
-                    <td class="num">{{ fmtNum(row.value, row.unit) }}</td>
-                    <td class="num">{{ fmtNum(row.previous, row.unit) }}</td>
+                    <td class="num">
+                      <span v-if="row.applicable === false" class="badge badge-medium">{{ row.na_reason || '不适用' }}</span>
+                      <span v-else>{{ fmtNum(row.value, row.unit) }}</span>
+                    </td>
+                    <td class="num">
+                      <span v-if="row.applicable === false" class="muted">—</span>
+                      <span v-else>{{ fmtNum(row.previous, row.unit) }}</span>
+                    </td>
                     <td class="muted">{{ row.formula }}</td>
                   </tr>
                 </tbody>
@@ -713,6 +723,7 @@ const finItems = computed(() => report.value?.financials?.items || {})
 const sections = computed(() => report.value?.financials?.sections || {})
 const checks = computed(() => report.value?.financials?.checks || [])
 const indicatorRows = computed(() => report.value?.indicators?.items || [])
+const isFinancialCompany = computed(() => Boolean(report.value?.indicators?.is_financial_company))
 const dupont = computed(() => report.value?.indicators?.dupont || null)
 const filteredIndicators = computed(() =>
   categoryFilter.value === 'all'

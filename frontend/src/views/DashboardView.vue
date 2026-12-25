@@ -1,0 +1,597 @@
+<template>
+  <div>
+    <div v-if="error" class="alert alert-error">{{ error }}</div>
+
+    <!-- 普通仪表盘模式 -->
+    <div v-if="!screenMode">
+      <div class="card">
+        <div class="card-title" style="flex-wrap:wrap;margin-bottom:0">
+          <div>
+            <span style="font-size:18px">总览仪表盘与任务监控</span>
+            <span class="muted" style="margin-left:10px;font-weight:400">汇总当前账号已解析上市公司的核心指标排行与异步任务日志</span>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="btn btn-sm" @click="load">刷新数据</button>
+            <button class="btn btn-primary btn-sm" @click="enterFullscreen">🖥️ 进入全屏数据大屏</button>
+          </div>
+        </div>
+      </div>
+
+      <div v-if="loading && !dash" class="card muted">加载中…</div>
+
+      <template v-else-if="dash">
+        <!-- 4 项总览指标 -->
+        <div class="grid-4" style="margin-bottom:20px">
+          <div class="kpi-card kpi-accent-blue">
+            <div class="kpi-label">覆盖上市公司 / 已完成财报</div>
+            <div class="kpi-value">{{ dash.summary.company_count }} <span class="muted" style="font-size:14px">家 / {{ dash.summary.report_count }} 份</span></div>
+            <div class="kpi-sub">平均解析耗时 {{ dash.summary.avg_parse_seconds != null ? `${dash.summary.avg_parse_seconds}s` : '—' }}</div>
+          </div>
+          <div class="kpi-card kpi-accent-teal">
+            <div class="kpi-label">样本平均 ROE</div>
+            <div class="kpi-value">{{ fmtNum(dash.summary.avg_roe, '%') }}</div>
+            <div class="kpi-sub">各公司最新报告期算术均值</div>
+          </div>
+          <div class="kpi-card kpi-accent-indigo">
+            <div class="kpi-label">平均销售净利率 / 毛利率</div>
+            <div class="kpi-value">{{ fmtNum(dash.summary.avg_net_margin, '%') }}</div>
+            <div class="kpi-sub">平均毛利率 {{ fmtNum(dash.summary.avg_gross_margin, '%') }}</div>
+          </div>
+          <div class="kpi-card kpi-accent-amber">
+            <div class="kpi-label">平均资产负债率 / 风险信号</div>
+            <div class="kpi-value">{{ fmtNum(dash.summary.avg_debt_ratio, '%') }}</div>
+            <div class="kpi-sub">高风险 {{ dash.summary.high_risks }} 条 · 共 {{ dash.summary.total_risks }} 条</div>
+          </div>
+        </div>
+
+        <div v-if="!dash.companies.length" class="card muted" style="text-align:center;padding:32px 0">
+          暂无已解析完成的公司数据，请先在「财报管理」页面从巨潮资讯网抓取或上传财报。
+        </div>
+
+        <template v-else>
+          <!-- 排行榜图表 -->
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-title">净资产收益率 (ROE) 排行榜</div>
+              <EChartBox :option="roeBarOption" height="300px" />
+            </div>
+            <div class="card">
+              <div class="card-title">营业收入与净利润规模排行（亿元）</div>
+              <EChartBox :option="revBarOption" height="300px" />
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-title">各公司最新一期核心财务摘要</div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>公司</th>
+                    <th>代码</th>
+                    <th>最新年度</th>
+                    <th class="num">营业收入</th>
+                    <th class="num">净利润</th>
+                    <th class="num">ROE</th>
+                    <th class="num">净利率</th>
+                    <th class="num">资产负债率</th>
+                    <th class="num">风险数</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="c in dash.companies" :key="c.report_id">
+                    <td>
+                      <strong>{{ c.company_name }}</strong>
+                      <span v-if="c.is_financial_company" class="badge badge-medium" style="margin-left:6px">金融业</span>
+                    </td>
+                    <td><code>{{ c.stock_code }}</code></td>
+                    <td>{{ c.year || '—' }}</td>
+                    <td class="num">{{ fmtNum(c.revenue_yi, ' 亿') }}</td>
+                    <td class="num">{{ fmtNum(c.net_profit_yi, ' 亿') }}</td>
+                    <td class="num">{{ fmtNum(c.roe, '%') }}</td>
+                    <td class="num">{{ fmtNum(c.net_margin, '%') }}</td>
+                    <td class="num">{{ fmtNum(c.debt_ratio, '%') }}</td>
+                    <td class="num">{{ c.risk_count }}</td>
+                    <td>
+                      <router-link :to="`/reports/${c.report_id}`" class="btn btn-primary btn-sm">详情</router-link>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </template>
+
+        <!-- 任务与解析日志 -->
+        <div class="card">
+          <div class="card-title">
+            <span>财报抓取与解析任务日志（最近 {{ logs.length }} 条）</span>
+            <button class="btn btn-sm" @click="load">刷新日志</button>
+          </div>
+          <div v-if="!logs.length" class="muted" style="text-align:center;padding:24px 0">
+            暂无任务执行日志（后续上传、巨潮抓取、解析、批量删除等操作会自动记录于此）。
+          </div>
+          <div v-else class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>时间</th>
+                  <th>任务类型</th>
+                  <th>对象</th>
+                  <th>状态</th>
+                  <th class="num">耗时</th>
+                  <th>详情说明</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="l in logs" :key="l.id">
+                  <td class="muted" style="white-space:nowrap">{{ fmtTime(l.created_at) }}</td>
+                  <td><span class="badge badge-low">{{ actionMap[l.action] || l.action }}</span></td>
+                  <td>
+                    <router-link v-if="l.report_id && l.action !== 'delete'" :to="`/reports/${l.report_id}`">{{ l.target }}</router-link>
+                    <span v-else>{{ l.target }}</span>
+                  </td>
+                  <td>
+                    <span class="badge" :class="l.status === 'success' ? 'badge-done' : l.status === 'failed' ? 'badge-failed' : 'badge-pending'">
+                      {{ logStatusMap[l.status] || l.status }}
+                    </span>
+                  </td>
+                  <td class="num">{{ l.duration_seconds != null ? `${l.duration_seconds}s` : '—' }}</td>
+                  <td class="muted">{{ l.detail || '—' }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </template>
+    </div>
+
+    <!-- 全屏深色科技感数据大屏模式 -->
+    <div v-else class="screen-root">
+      <div class="screen-header">
+        <div class="screen-title">📊 智能财报分析系统 · 实时数据大屏</div>
+        <div class="screen-controls">
+          <span class="screen-clock">{{ clockText }}</span>
+          <button class="screen-btn" @click="autoPlay = !autoPlay">{{ autoPlay ? '⏸ 暂停轮播' : '▶ 自动轮播' }}</button>
+          <button class="screen-btn" @click="exitFullscreen">✕ 退出全屏</button>
+        </div>
+      </div>
+
+      <div class="screen-kpis" v-if="dash">
+        <div class="screen-kpi">
+          <div class="sk-label">分析公司数</div>
+          <div class="sk-val">{{ dash.summary.company_count }} <small>家</small></div>
+        </div>
+        <div class="screen-kpi">
+          <div class="sk-label">已解析财报</div>
+          <div class="sk-val">{{ dash.summary.report_count }} <small>份</small></div>
+        </div>
+        <div class="screen-kpi">
+          <div class="sk-label">平均 ROE</div>
+          <div class="sk-val">{{ fmtNum(dash.summary.avg_roe, '%') }}</div>
+        </div>
+        <div class="screen-kpi">
+          <div class="sk-label">平均销售净利率</div>
+          <div class="sk-val">{{ fmtNum(dash.summary.avg_net_margin, '%') }}</div>
+        </div>
+        <div class="screen-kpi">
+          <div class="sk-label">平均解析耗时</div>
+          <div class="sk-val">{{ dash.summary.avg_parse_seconds != null ? `${dash.summary.avg_parse_seconds}s` : '—' }}</div>
+        </div>
+      </div>
+
+      <div class="screen-grid" v-if="dash && dash.companies.length">
+        <!-- 左列：ROE 与营收排行 -->
+        <div class="screen-panel">
+          <div class="sp-title">净资产收益率 (ROE) TOP 排行</div>
+          <EChartBox :option="darkRoeOption" height="260px" />
+          <div class="sp-title" style="margin-top:14px">营业收入与净利润排行（亿元）</div>
+          <EChartBox :option="darkRevOption" height="260px" />
+        </div>
+
+        <!-- 中列：轮播焦点公司五维雷达 + 杜邦拆解 -->
+        <div class="screen-panel">
+          <div class="sp-title" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <span>焦点公司轮播：{{ activeCompany.company_name }}（{{ activeCompany.stock_code }} · {{ activeCompany.year }}）</span>
+            <div style="display:flex;gap:6px">
+              <button class="screen-btn" @click="stepCompany(-1)">‹</button>
+              <button class="screen-btn" @click="stepCompany(1)">›</button>
+            </div>
+          </div>
+
+          <EChartBox :option="darkRadarOption" height="280px" />
+
+          <div v-if="activeCompany.dupont" class="dark-dupont">
+            <div class="sp-title" style="margin-bottom:10px">杜邦分析拆解（ROE = 净利率 × 总资产周转率 × 权益乘数）</div>
+            <div class="dd-row">
+              <div class="dd-box dd-hl">
+                <div class="sk-label">ROE</div>
+                <div class="dd-val">{{ fmtNum(activeCompany.dupont.current.roe, '%') }}</div>
+              </div>
+              <div class="dd-op">=</div>
+              <div class="dd-box">
+                <div class="sk-label">销售净利率</div>
+                <div class="dd-val">{{ fmtNum(activeCompany.dupont.current.net_margin, '%') }}</div>
+              </div>
+              <div class="dd-op">×</div>
+              <div class="dd-box">
+                <div class="sk-label">资产周转率</div>
+                <div class="dd-val">{{ fmtNum(activeCompany.dupont.current.asset_turnover, ' 次') }}</div>
+              </div>
+              <div class="dd-op">×</div>
+              <div class="dd-box">
+                <div class="sk-label">权益乘数</div>
+                <div class="dd-val">{{ fmtNum(activeCompany.dupont.current.equity_multiplier, ' 倍') }}</div>
+              </div>
+            </div>
+            <div class="dd-summary">{{ activeCompany.dupont.driver_summary }}</div>
+          </div>
+        </div>
+
+        <!-- 右列：最近任务流水 -->
+        <div class="screen-panel">
+          <div class="sp-title">实时解析与采集日志</div>
+          <div class="screen-logs">
+            <div v-for="l in logs.slice(0, 12)" :key="l.id" class="sl-item">
+              <div style="display:flex;justify-content:space-between;gap:8px">
+                <strong>{{ actionMap[l.action] || l.action }} · {{ l.target }}</strong>
+                <span :style="{ color: l.status === 'success' ? '#34d399' : l.status === 'failed' ? '#f87171' : '#60a5fa' }">
+                  {{ logStatusMap[l.status] || l.status }}
+                </span>
+              </div>
+              <div class="sl-sub">{{ fmtTime(l.created_at) }} <span v-if="l.duration_seconds != null">· {{ l.duration_seconds }}s</span></div>
+            </div>
+            <div v-if="!logs.length" class="sl-sub">暂无任务记录</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup>
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { getDashboard, getTaskLogs } from '../api/client'
+import EChartBox from '../components/EChartBox.vue'
+import { fmtNum, fmtTime } from '../utils/format'
+
+const dash = ref(null)
+const logs = ref([])
+const loading = ref(false)
+const error = ref('')
+const screenMode = ref(false)
+const activeIdx = ref(0)
+const autoPlay = ref(true)
+const clockText = ref('')
+
+let clockTimer = null
+let carouselTimer = null
+
+const actionMap = {
+  upload: '手动上传',
+  cninfo_fetch: '巨潮抓取',
+  parse: '财报解析',
+  reanalyze: 'AI 报告',
+  business_profile: '业务画像',
+  delete: '删除财报',
+}
+const logStatusMap = { queued: '排队中', success: '成功', failed: '失败' }
+
+const activeCompany = computed(() => {
+  const list = dash.value?.companies || []
+  return list[activeIdx.value % Math.max(1, list.length)] || {}
+})
+
+function stepCompany(delta) {
+  const n = dash.value?.companies?.length || 1
+  activeIdx.value = (activeIdx.value + delta + n) % n
+}
+
+const roeBarOption = computed(() => {
+  const items = dash.value?.roe_ranking || []
+  return {
+    tooltip: { trigger: 'axis' },
+    grid: { left: 84, right: 24, top: 16, bottom: 24 },
+    xAxis: { type: 'value', axisLabel: { formatter: '{value}%' } },
+    yAxis: { type: 'category', inverse: true, data: items.map((i) => i.name) },
+    series: [{ name: 'ROE', type: 'bar', data: items.map((i) => i.value), itemStyle: { color: '#2563eb', borderRadius: [0, 4, 4, 0] } }],
+  }
+})
+
+const revBarOption = computed(() => {
+  const items = dash.value?.revenue_ranking || []
+  return {
+    tooltip: { trigger: 'axis' },
+    legend: { data: ['营业收入', '净利润'] },
+    grid: { left: 56, right: 16, top: 32, bottom: 44 },
+    xAxis: { type: 'category', data: items.map((i) => i.name), axisLabel: { rotate: items.length > 5 ? 20 : 0 } },
+    yAxis: { type: 'value', name: '亿元' },
+    series: [
+      { name: '营业收入', type: 'bar', data: items.map((i) => i.revenue_yi), itemStyle: { color: '#3b82f6' } },
+      { name: '净利润', type: 'bar', data: items.map((i) => i.net_profit_yi), itemStyle: { color: '#10b981' } },
+    ],
+  }
+})
+
+// 深色大屏主题图表
+const darkRoeOption = computed(() => {
+  const items = (dash.value?.roe_ranking || []).slice(0, 7)
+  return {
+    backgroundColor: 'transparent',
+    tooltip: { trigger: 'axis' },
+    grid: { left: 80, right: 20, top: 10, bottom: 22 },
+    xAxis: { type: 'value', axisLabel: { color: '#94a3b8', formatter: '{value}%' }, splitLine: { lineStyle: { color: '#1e293b' } } },
+    yAxis: { type: 'category', inverse: true, data: items.map((i) => i.name), axisLabel: { color: '#e2e8f0' } },
+    series: [{ name: 'ROE', type: 'bar', data: items.map((i) => i.value), itemStyle: { color: '#38bdf8', borderRadius: [0, 4, 4, 0] } }],
+  }
+})
+
+const darkRevOption = computed(() => {
+  const items = (dash.value?.revenue_ranking || []).slice(0, 7)
+  return {
+    backgroundColor: 'transparent',
+    tooltip: { trigger: 'axis' },
+    legend: { data: ['营收', '净利润'], textStyle: { color: '#cbd5e1' } },
+    grid: { left: 54, right: 14, top: 30, bottom: 38 },
+    xAxis: { type: 'category', data: items.map((i) => i.name), axisLabel: { color: '#e2e8f0', rotate: 18 } },
+    yAxis: { type: 'value', axisLabel: { color: '#94a3b8' }, splitLine: { lineStyle: { color: '#1e293b' } } },
+    series: [
+      { name: '营收', type: 'bar', data: items.map((i) => i.revenue_yi), itemStyle: { color: '#60a5fa' } },
+      { name: '净利润', type: 'bar', data: items.map((i) => i.net_profit_yi), itemStyle: { color: '#34d399' } },
+    ],
+  }
+})
+
+const darkRadarOption = computed(() => {
+  const s = activeCompany.value?.scores || {}
+  return {
+    backgroundColor: 'transparent',
+    tooltip: {},
+    radar: {
+      axisName: { color: '#cbd5e1' },
+      splitLine: { lineStyle: { color: '#334155' } },
+      splitArea: { areaStyle: { color: ['rgba(30,41,59,0.4)', 'rgba(15,23,42,0.4)'] } },
+      indicator: [
+        { name: '偿债能力', max: 100 },
+        { name: '盈利能力', max: 100 },
+        { name: '营运能力', max: 100 },
+        { name: '成长能力', max: 100 },
+        { name: '现金流质量', max: 100 },
+      ],
+    },
+    series: [
+      {
+        type: 'radar',
+        data: [
+          {
+            name: activeCompany.value?.company_name || '',
+            value: [s.solvency ?? 0, s.profitability ?? 0, s.operation ?? 0, s.growth ?? 0, s.cashflow ?? 0],
+            areaStyle: { color: 'rgba(56, 189, 248, 0.28)' },
+            lineStyle: { color: '#38bdf8', width: 2 },
+            itemStyle: { color: '#38bdf8' },
+          },
+        ],
+      },
+    ],
+  }
+})
+
+function updateClock() {
+  clockText.value = new Date().toLocaleString('zh-CN', { hour12: false })
+}
+
+function enterFullscreen() {
+  screenMode.value = true
+  updateClock()
+  if (document.documentElement.requestFullscreen) {
+    document.documentElement.requestFullscreen().catch(() => {})
+  }
+}
+
+function exitFullscreen() {
+  screenMode.value = false
+  if (document.fullscreenElement && document.exitFullscreen) {
+    document.exitFullscreen().catch(() => {})
+  }
+}
+
+function onFullscreenChange() {
+  if (!document.fullscreenElement && screenMode.value) {
+    screenMode.value = false
+  }
+}
+
+async function load() {
+  loading.value = true
+  error.value = ''
+  try {
+    const [d, l] = await Promise.all([getDashboard(), getTaskLogs(50)])
+    dash.value = d
+    logs.value = l
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    loading.value = false
+  }
+}
+
+onMounted(() => {
+  load()
+  updateClock()
+  clockTimer = setInterval(updateClock, 1000)
+  carouselTimer = setInterval(() => {
+    if (screenMode.value && autoPlay.value && (dash.value?.companies?.length || 0) > 1) {
+      stepCompany(1)
+    }
+  }, 8000)
+  document.addEventListener('fullscreenchange', onFullscreenChange)
+})
+
+onBeforeUnmount(() => {
+  clearInterval(clockTimer)
+  clearInterval(carouselTimer)
+  document.removeEventListener('fullscreenchange', onFullscreenChange)
+})
+</script>
+
+<style scoped>
+.screen-root {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: radial-gradient(circle at top, #172554 0%, #0b1120 60%);
+  color: #e2e8f0;
+  padding: 16px 22px;
+  overflow-y: auto;
+}
+.screen-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+}
+.screen-title {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  color: #f8fafc;
+}
+.screen-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.screen-clock {
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  color: #93c5fd;
+}
+.screen-btn {
+  padding: 5px 12px;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(30, 41, 59, 0.7);
+  color: #e2e8f0;
+  font-size: 12px;
+  cursor: pointer;
+}
+.screen-btn:hover {
+  border-color: #38bdf8;
+  color: #fff;
+}
+.screen-kpis {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+  margin: 14px 0;
+}
+.screen-kpi {
+  background: rgba(15, 23, 42, 0.75);
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  border-radius: 10px;
+  padding: 12px 14px;
+}
+.sk-label {
+  font-size: 12px;
+  color: #94a3b8;
+}
+.sk-val {
+  font-size: 24px;
+  font-weight: 700;
+  color: #38bdf8;
+  margin-top: 2px;
+}
+.sk-val small {
+  font-size: 13px;
+  color: #94a3b8;
+}
+.screen-grid {
+  display: grid;
+  grid-template-columns: 1.1fr 1.2fr 0.85fr;
+  gap: 14px;
+}
+.screen-panel {
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  border-radius: 12px;
+  padding: 14px;
+}
+.sp-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #93c5fd;
+  margin-bottom: 8px;
+}
+.dark-dupont {
+  margin-top: 10px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(148, 163, 184, 0.18);
+}
+.dd-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.dd-box {
+  flex: 1;
+  min-width: 90px;
+  background: rgba(30, 41, 59, 0.75);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  border-radius: 8px;
+  padding: 8px 10px;
+  text-align: center;
+}
+.dd-hl {
+  border-color: rgba(56, 189, 248, 0.6);
+  background: rgba(14, 116, 144, 0.25);
+}
+.dd-val {
+  font-size: 16px;
+  font-weight: 700;
+  color: #f8fafc;
+  margin-top: 2px;
+}
+.dd-op {
+  color: #94a3b8;
+  font-weight: 700;
+}
+.dd-summary {
+  margin-top: 10px;
+  font-size: 12px;
+  color: #cbd5e1;
+  line-height: 1.5;
+}
+.screen-logs {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 540px;
+  overflow-y: auto;
+}
+.sl-item {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(30, 41, 59, 0.55);
+  border-left: 3px solid #38bdf8;
+  font-size: 12px;
+}
+.sl-sub {
+  color: #94a3b8;
+  font-size: 11px;
+  margin-top: 3px;
+}
+@media (max-width: 1024px) {
+  .screen-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .screen-grid {
+    grid-template-columns: 1fr;
+  }
+}
+</style>

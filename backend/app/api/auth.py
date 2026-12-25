@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from ..auth import create_token, get_current_user, hash_password, verify_password
 from ..database import get_db
 from ..models import User
-from ..schemas import AuthRequest, AuthResponse, UserInfo
+from ..schemas import AuthRequest, AuthResponse, ChangePasswordRequest, UserInfo
 from ..storage import get_storage
 
 router = APIRouter(prefix="/api/auth", tags=["用户认证"])
@@ -72,6 +72,21 @@ def login(req: AuthRequest, db: Session = Depends(get_db)):
 @router.get("/me", response_model=UserInfo, summary="获取当前登录用户")
 def me(current_user: User = Depends(get_current_user)):
     return _to_user_info(current_user)
+
+
+@router.post("/password", summary="修改当前用户密码")
+def change_password(
+    req: ChangePasswordRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if not verify_password(req.old_password, current_user.password_hash):
+        raise HTTPException(status_code=400, detail="原密码不正确")
+    if req.old_password == req.new_password:
+        raise HTTPException(status_code=400, detail="新密码不能与原密码相同")
+    current_user.password_hash = hash_password(req.new_password)
+    db.commit()
+    return {"ok": True}
 
 
 @router.post("/avatar", response_model=UserInfo, summary="上传或更换用户头像")

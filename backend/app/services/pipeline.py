@@ -6,7 +6,14 @@ import time
 from typing import Dict, List, Optional
 
 from ..analysis.business_profile import extract_business_profile
-from ..analysis.indicators import build_indicator_table, compute_cagr, compute_dupont, compute_indicators, compute_scores
+from ..analysis.indicators import (
+    build_indicator_table,
+    compute_cagr,
+    compute_dupont,
+    compute_indicators,
+    compute_scores,
+    detect_financial_company,
+)
 from ..analysis.risk import detect_risks
 from ..database import SessionLocal
 from ..llm import retriever, service as llm
@@ -15,6 +22,7 @@ from ..parser.financial_extractor import apply_llm_values, extract_financials
 from ..parser.items import CORE_KEYS
 from ..parser.pdf_reader import parse_document
 from ..storage import get_storage
+from .task_log import record_log
 
 logger = logging.getLogger(__name__)
 
@@ -38,15 +46,26 @@ def split_periods(financials: Dict[str, dict]):
     return cur, prev
 
 
-def build_indicators(financials: Dict[str, dict], extra_cur: Optional[dict] = None):
-    """返回 (指标数据 {"items", "scores", "dupont"}, 风险列表)。"""
+def build_indicators(
+    financials: Dict[str, dict],
+    extra_cur: Optional[dict] = None,
+    company_name: Optional[str] = None,
+    full_name: Optional[str] = None,
+):
+    """返回 (指标数据 {"items", "scores", "dupont", "is_financial_company"}, 风险列表)。"""
     cur, prev = split_periods(financials)
     if extra_cur:
         cur.update(extra_cur)
-    rows = build_indicator_table(cur, prev)
+    is_fin = detect_financial_company(company_name, full_name, cur)
+    rows = build_indicator_table(cur, prev, is_financial=is_fin)
     values = compute_indicators(cur, prev)
     dupont = compute_dupont(cur, prev)
-    return {"items": rows, "scores": compute_scores(values), "dupont": dupont}, detect_risks(cur, prev, values)
+    return {
+        "items": rows,
+        "scores": compute_scores(values),
+        "dupont": dupont,
+        "is_financial_company": is_fin,
+    }, detect_risks(cur, prev, values)
 
 
 def _lookup_3y_cagr(db, report: Report, cur_values: Dict[str, dict]) -> dict:
@@ -135,7 +154,9 @@ def process_report(report_id: int) -> None:
 
         _set(db, report, progress="计算财务指标与风险识别")
         extra_cagr = _lookup_3y_cagr(db, report, result.values)
-        indicators, risks = build_indicators(result.values, extra_cur=extra_cagr)
+        indicators, risks = build_indicators(
+            result.values, extra_cur=extra_cagr, company_name=report.company_name, full_name=report.full_name
+        )
         financials_payload = {
             "unit": result.unit,
             "sections": result.sections,
@@ -165,13 +186,34 @@ def process_report(report_id: int) -> None:
             logger.exception("生成分析报告失败")
             analysis = llm.template_analysis(meta, indicators["items"], risks, note=f"大模型调用失败（{e}），以下为规则引擎生成的报告。")
 
-        _set(db, report, analysis=analysis, status="done", progress="完成", total_seconds=round(time.time() - t0, 2))
+        total_sec = round(time.time() - t0, 2)
+        _set(db, report, analysis=analysis, status="done", progress="完成", total_seconds=total_sec)
+        target_label = f"{report.company_name or report.filename} ({report.year or '—'})"
+        record_log(
+            db,
+            report.user_id,
+            "parse",
+            target_label,
+            status="success",
+            report_id=report.id,
+            duration_seconds=total_sec,
+            detail=f"共 {report.page_count or 0} 页，解析耗时 {parse_seconds}s，风险 {len(risks)} 条",
+        )
     except Exception as e:
         logger.exception("处理报告 %s 失败", report_id)
         db.rollback()
         report = db.get(Report, report_id)
         if report is not None:
             _set(db, report, status="failed", progress="处理失败", error=str(e)[:2000])
+            record_log(
+                db,
+                report.user_id,
+                "parse",
+                report.filename,
+                status="failed",
+                report_id=report.id,
+                detail=str(e)[:300],
+            )
     finally:
         db.close()
         if tmp_path and os.path.exists(tmp_path):
@@ -184,6 +226,7 @@ def regenerate_analysis(report_id: int) -> None:
         report = db.get(Report, report_id)
         if report is None or not report.financials:
             return
+        t0 = time.time()
         _set(db, report, status="processing", progress="重新生成智能分析报告")
         chunks = [(c.page, c.content) for c in report.chunks]
         meta = {"company_name": report.company_name, "stock_code": report.stock_code, "year": report.year}
@@ -194,5 +237,15 @@ def regenerate_analysis(report_id: int) -> None:
             analysis = llm.template_analysis(meta, report.indicators["items"], report.risks or [],
                                              note=f"大模型调用失败（{e}），以下为规则引擎生成的报告。")
         _set(db, report, analysis=analysis, status="done", progress="完成")
+        record_log(
+            db,
+            report.user_id,
+            "reanalyze",
+            f"{report.company_name or report.filename} ({report.year or '—'})",
+            status="success",
+            report_id=report.id,
+            duration_seconds=time.time() - t0,
+            detail="已重新生成智能分析报告",
+        )
     finally:
         db.close()
