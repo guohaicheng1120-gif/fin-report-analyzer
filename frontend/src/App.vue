@@ -14,8 +14,8 @@
             <path d="M17 15v-6" />
           </svg>
         </span>
-        <span class="brand-full">FinSight <span class="brand-sub">智能财报</span></span>
-        <span class="brand-short">FinSight</span>
+        <span class="brand-full">HaiSight <span class="brand-sub">海城智能财报</span></span>
+        <span class="brand-short">HaiSight</span>
       </router-link>
 
       <nav v-if="currentUser" class="navbar-links">

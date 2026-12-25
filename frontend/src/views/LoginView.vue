@@ -15,13 +15,13 @@
               <path d="M17 15v-6" />
             </svg>
           </div>
-          <span class="brand-name">FinSight</span>
+          <span class="brand-name">HaiSight</span>
           <span class="brand-sep">·</span>
-          <span class="brand-cn">智能财报分析</span>
+          <span class="brand-cn">海城智能财报</span>
         </div>
 
         <div class="showcase-hero">
-          <p class="hero-kicker">BILINGUAL FINANCIAL INTELLIGENCE</p>
+          <p class="hero-kicker">HAICHENG FINANCIAL INTELLIGENCE</p>
           <h1 class="hero-title">
             洞察财报本质，<br />
             让价值清晰可见。
@@ -99,7 +99,7 @@
               <path d="M17 15v-6" />
             </svg>
           </div>
-          <span>FinSight · 智能财报</span>
+          <span>HaiSight · 海城智能财报</span>
         </div>
 
         <Transition name="soft-fade" mode="out-in">

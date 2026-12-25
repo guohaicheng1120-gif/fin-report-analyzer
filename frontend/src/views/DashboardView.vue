@@ -273,7 +273,7 @@
     <!-- 全屏深色科技感数据大屏模式 -->
     <div v-else key="dash-screen" class="screen-root">
       <div class="screen-header">
-        <div class="screen-title">FinSight · 智能财报实时数据大屏</div>
+        <div class="screen-title">HaiSight · 海城智能财报实时数据大屏</div>
         <div class="screen-controls">
           <span class="screen-clock">{{ clockText }}</span>
           <button class="screen-btn" @click="autoPlay = !autoPlay">{{ autoPlay ? '⏸ 暂停轮播' : '▶ 自动轮播' }}</button>
