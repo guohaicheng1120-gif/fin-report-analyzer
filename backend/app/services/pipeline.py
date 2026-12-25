@@ -249,6 +249,7 @@ def process_report(report_id: int) -> None:
                     sec_meta["cik"],
                     sec_meta.get("report_date") or "",
                     int(sec_meta.get("year") or report.year or 2025),
+                    sec_meta.get("sec_url") or "",
                 )
                 f_pages = sec_pool.submit(sec_edgar.fetch_sec_filing_pages, sec_meta.get("sec_url") or "")
                 xbrl = f_xbrl.result()

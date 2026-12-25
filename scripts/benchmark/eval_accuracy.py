@@ -139,7 +139,7 @@ def main():
                         print(f"[跳过] {code} {name}: 未查到年报")
                         continue
                     ann = anns[0]
-                    pdf_bytes = download_pdf(ann["pdf_url"])
+                    pdf_bytes = download_pdf(ann["adjunct_url"])
                     p = Path(tmp) / f"{code}_{name}_{ann.get('year') or 'latest'}.pdf"
                     p.write_bytes(pdf_bytes)
                     print(f"[在线评测] {code} {name} ({industry}) ...")

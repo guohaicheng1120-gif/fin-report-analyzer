@@ -189,3 +189,29 @@ def test_sec_us_fuzzy_and_english_pdf_lines():
     assert found["operating_cost"] == (210352.0, 214137.0)
     assert found["operating_profit"] == (123216.0, 114301.0)
     assert found["net_profit"] == (93736.0, 96995.0)
+
+
+def test_sec_currency_detection_and_english_bank_detection():
+    from app.services.cninfo import _YEAR_RE
+    from app.services.sec_edgar import _detect_primary_currency
+
+    # 英文银行自动识别为金融企业（如 JPMorgan Chase）
+    assert detect_financial_company("JPMORGAN CHASE & CO", "JPMorgan Chase & Co.", {"total_assets": 4e12}) is True
+    assert detect_financial_company("NVIDIA CORP", "NVIDIA Corporation", CUR) is False
+
+    # 巨潮年报标题正则同时兼容“2025年年度报告”与“2025年度报告”
+    assert _YEAR_RE.search("招商银行股份有限公司2025年度报告").group(1) == "2025"
+    assert _YEAR_RE.search("贵州茅台2025年年度报告").group(1) == "2025"
+
+    # 主币种识别：中概股/台积电同时含多期 CNY/TWD 年报与单期 USD 便利折算时，优先选主币种
+    mock_facts = {
+        "us-gaap": {
+            "Assets": {
+                "units": {
+                    "CNY": [{"form": "20-F"}, {"form": "20-F"}, {"form": "20-F"}],
+                    "USD": [{"form": "20-F"}],
+                }
+            }
+        }
+    }
+    assert _detect_primary_currency(mock_facts) == "CNY"

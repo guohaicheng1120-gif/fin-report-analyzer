@@ -22,11 +22,11 @@ SECTION_RULES = {
             "consolidatedbalancesheets", "consolidatedbalancesheet", "consolidatedstatementsoffinancialposition",
         ],
         "end": [
-            "母公司资产负债表", "资产负债表（母公司）", "合并利润表", "合并及公司利润表", "合并及母公司利润表",
+            "母公司资产负债表", "公司资产负债表", "资产负债表（母公司）", "合并利润表", "合并及公司利润表", "合并及母公司利润表",
             "consolidatedstatementsofoperations", "consolidatedstatementsofincome", "consolidatedstatementsofcashflows",
             "consolidatedstatementsofshareholdersequity", "consolidatedstatementsofstockholdersequity",
         ],
-        "anchors": ["货币资金", "流动资产", "totalassets", "currentassets"],
+        "anchors": ["货币资金", "流动资产", "现金及存放中央银行款项", "资产总计", "资产合计", "totalassets", "currentassets"],
     },
     "income": {
         "start": [
@@ -34,7 +34,7 @@ SECTION_RULES = {
             "consolidatedstatementsofoperations", "consolidatedstatementsofincome", "consolidatedincomestatements",
         ],
         "end": [
-            "母公司利润表", "利润表（母公司）", "母公司损益表", "合并现金流量表", "合并及公司现金流量表", "合并及母公司现金流量表",
+            "母公司利润表", "公司利润表", "利润表（母公司）", "母公司损益表", "公司损益表", "合并现金流量表", "合并及公司现金流量表", "合并及母公司现金流量表",
             "consolidatedstatementsofcomprehensiveincome", "consolidatedbalancesheets", "consolidatedstatementsofcashflows",
         ],
         "anchors": ["营业收入", "营业成本", "营业利润", "netincome", "netsales", "totalrevenue", "operatingincome"],
@@ -45,7 +45,7 @@ SECTION_RULES = {
             "consolidatedstatementsofcashflows", "consolidatedcashflowstatements",
         ],
         "end": [
-            "母公司现金流量表", "现金流量表（母公司）",
+            "母公司现金流量表", "公司现金流量表", "现金流量表（母公司）",
             "合并所有者权益变动表", "合并股东权益变动表", "所有者权益变动表", "股东权益变动表",
             "notes to consolidated", "notestoconsolidatedfinancialstatements",
         ],
@@ -82,7 +82,8 @@ def _compact(text: str) -> str:
     return re.sub(r"\s+", "", text or "")
 
 
-_HEADING_PREFIX_RE = re.compile(r"^(?:[\d一二三四五六七八九十]+[、\.．]|（[\d一二三四五六七八九十]+）)+")
+_HEADING_PREFIX_RE = re.compile(r"^(?:[\d一二三四五六七八九十]+[、\.．]|（[\d一二三四五六七八九十]+）|20\d{2}年度?)+")
+_SPACED_PAREN_NUM_RE = re.compile(r"([\(（])\s*([-－]?\d[\d,，\.]*)\s*([\)）])")
 
 
 def _is_heading(line: str, keywords: Sequence[str]) -> bool:
@@ -134,6 +135,7 @@ def _cut_section_text(texts: List[str], statement: str) -> List[str]:
 # ---------------------------------------------------------------------------
 def split_line(line: str) -> Tuple[List[str], List[Optional[float]]]:
     """把一行拆为（科目名 token 列表，金额列表）。金额中的“—”记为 None。"""
+    line = _SPACED_PAREN_NUM_RE.sub(r"\1\2\3", line)
     tokens = line.split()
     if tokens and is_amount_token(tokens[0]):
         # 纯数字行：科目名在上一行（长科目名被换行）
@@ -156,9 +158,10 @@ def split_line(line: str) -> Tuple[List[str], List[Optional[float]]]:
     return label, amounts
 
 
-def match_label(label_tokens: Sequence[str], statement: str) -> Optional[str]:
+def match_label(label_tokens: Sequence[str], statement: str, min_tokens: int = 1) -> Optional[str]:
     alias_map = ALIAS_MAP[statement]
-    for k in range(len(label_tokens), 0, -1):
+    lower_bound = max(1, min_tokens)
+    for k in range(len(label_tokens), lower_bound - 1, -1):
         name = normalize_name("".join(label_tokens[:k]))
         if not name:
             continue
@@ -186,23 +189,27 @@ def extract_from_lines(lines: List[str], statement: str) -> Dict[str, Tuple[Opti
             # 纯文字行：可能是被换行截断的长科目名，保留最近两行备用
             pending = (pending + [line])[-2:]
             continue
-        # 候选科目名：当前行 → 上一行 + 当前行 → 上两行 + 当前行 → 当前行 + 下一行
-        candidates: List[List[str]] = []
-        if label:
-            candidates.append(label)
-        for k in range(1, len(pending) + 1):
-            candidates.append(pending[-k:] + label)
+        # 候选科目名（优先匹配更完整的换行拼接名，且拼接时不允许丢弃当前行 label 防止被上行小标题误匹配）
+        candidates: List[Tuple[List[str], int]] = []
+        if pending:
+            for k in range(len(pending), 0, -1):
+                p_part = pending[-k:]
+                min_tok = (len(p_part) + 1) if label else 1
+                candidates.append((p_part + label, min_tok))
         if idx + 1 < len(lines):
             nxt = lines[idx + 1].strip()
             if nxt and not split_line(nxt)[1]:
-                if label:
-                    candidates.append(label + [nxt])
                 if pending:
-                    candidates.append(pending[-1:] + label + [nxt])
+                    candidates.append((pending[-1:] + label + [nxt], len(pending[-1:]) + len(label) + 1))
+                if label:
+                    candidates.append((label + [nxt], len(label) + 1))
+        if label:
+            candidates.append((label, 1))
         key = None
-        for cand in candidates:
-            key = match_label(cand, statement)
-            if key:
+        for cand, min_tok in candidates:
+            m = match_label(cand, statement, min_tokens=min_tok)
+            if m and m not in results:
+                key = m
                 break
         pending = []
         if key and key not in results:
@@ -341,6 +348,14 @@ def postprocess(result: ExtractResult) -> None:
                 add(get("current_liabilities", "previous"), get("non_current_liabilities", "previous")),
             )
 
+    if get("total_assets") is None and get("total_liabilities") is not None and get("total_equity") is not None:
+        _set_derived(
+            v,
+            "total_assets",
+            add(get("total_liabilities"), get("total_equity")),
+            add(get("total_liabilities", "previous"), get("total_equity", "previous")),
+        )
+
     # 所有者权益合计 = 资产总计 - 负债合计
     def sub(a, b):
         return a - b if a is not None and b is not None else None
@@ -353,8 +368,39 @@ def postprocess(result: ExtractResult) -> None:
             sub(get("total_assets", "previous"), get("total_liabilities", "previous")),
         )
 
+    # 统一正负号口径（兼容普华永道/毕马威/IFRS 括号列示负数成本、费用、资本开支与所得税）
+    normalize_signs(v)
+
     # 合理性校验：会计恒等式
     result.checks = run_checks(v)
+
+
+_POSITIVE_OUTFLOW_KEYS = ("operating_cost", "selling_expense", "admin_expense", "rd_expense", "capex")
+
+
+def normalize_signs(v: Dict[str, dict]) -> None:
+    """将括号列示负数的成本/费用/资本开支及所得税费用统一规范为系统标准正号口径。"""
+    for key in _POSITIVE_OUTFLOW_KEYS:
+        if key not in v:
+            continue
+        for period in ("current", "previous"):
+            val = v[key].get(period)
+            if val is not None and val < 0:
+                v[key][period] = abs(val)
+
+    # 所得税费用符号校正：依据恒等式 净利润 = 利润总额 - 所得税费用 严格判定（不误伤真实所得税贷项）
+    if all(k in v for k in ("total_profit", "net_profit", "income_tax")):
+        for period in ("current", "previous"):
+            tp = v["total_profit"].get(period)
+            np = v["net_profit"].get(period)
+            tax = v["income_tax"].get(period)
+            if tp is None or np is None or tax is None or tax == 0:
+                continue
+            base = max(abs(tp), abs(np), 1.0)
+            err_std = abs((tp - tax) - np)
+            err_flip = abs((tp + tax) - np)
+            if err_flip / base <= 0.015 and err_std / base > 0.02 and err_flip < err_std * 0.25:
+                v["income_tax"][period] = -tax
 
 
 def run_checks(v: Dict[str, dict]) -> List[dict]:

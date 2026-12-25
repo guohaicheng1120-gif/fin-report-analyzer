@@ -1,6 +1,28 @@
-﻿file,stock_code,company_name,industry,year,page_count,unit,parse_seconds,core_found,core_total,coverage_pct,checks_passed,all_checks_ok,altman_z,missing_keys
-300750_2025.pdf,300750,宁德时代,本地样本,2025,232,千元,3.93,18,18,100.0,3/3,True,3.57,无
-600050_2024.pdf,600050,中国联通,本地样本,2024,216,元,5.5,18,18,100.0,3/3,True,1.48,无
-600519_2024.pdf,600519,贵州茅台,本地样本,2024,143,元,3.8,18,18,100.0,3/3,True,12.89,无
-600519_2025.pdf,600519,贵州茅台,本地样本,2025,143,元,2.2,18,18,100.0,3/3,True,13.76,无
-600887_2025.pdf,600887,伊利股份,本地样本,2025,259,元,2.98,18,18,100.0,3/3,True,0.92,无
+﻿market,code,company,industry,year,currency_or_unit,core_extracted,core_total,coverage_pct,checks_passed,checks_total,missing
+A-share,600519,贵州茅台,食品饮料/白酒,2025,元,18,18,100.0,3,3,
+A-share,300750,宁德时代,电力设备/新能源,2025,千元,18,18,100.0,3,3,
+A-share,600050,中国联通,通信运营商,2025,元,18,18,100.0,3,3,
+A-share,002594,比亚迪,新能源汽车,2025,元,18,18,100.0,3,3,
+A-share,600887,伊利股份,乳品消费,2025,元,18,18,100.0,3,3,
+A-share,000333,美的集团,家用电器,2025,千元,18,18,100.0,3,3,
+A-share,600276,恒瑞医药,生物医药,2025,元,18,18,100.0,3,3,
+A-share,002415,海康威视,电子安防,2025,元,18,18,100.0,3,3,
+A-share,600036,招商银行,金融/银行,2024,百万元,13,13,100.0,2,2,
+US-SEC,AAPL,Apple Inc.,消费电子,2026,USD,18,18,100.0,3,3,
+US-SEC,MSFT,Microsoft Corp.,软件与云计算,2026,USD,18,18,100.0,3,3,
+US-SEC,NVDA,NVIDIA Corp.,半导体/AI,2026,USD,18,18,100.0,3,3,
+US-SEC,TSLA,Tesla Inc.,新能源汽车,2025,USD,18,18,100.0,3,3,
+US-SEC,AMZN,Amazon.com Inc.,电商与云服务,2025,USD,18,18,100.0,3,3,
+US-SEC,WMT,Walmart Inc.,零售消费,2026,USD,18,18,100.0,3,3,
+US-SEC,KO,The Coca-Cola Co.,食品饮料,2025,USD,18,18,100.0,3,3,
+US-SEC,CAT,Caterpillar Inc.,工业机械,2025,USD,18,18,100.0,2,3,
+US-SEC,TSM,Taiwan Semiconductor,半导体代工(20-F),2025,TWD,18,18,100.0,3,3,
+US-SEC,ASML,ASML Holding N.V.,半导体设备(20-F),2025,EUR,18,18,100.0,2,3,
+US-SEC,NVO,Novo Nordisk A/S,生物医药(20-F),2025,DKK,18,18,100.0,3,3,
+US-SEC,JD,JD.com Inc.,中概电商(20-F),2025,CNY,18,18,100.0,3,3,
+US-SEC,GOOGL,Alphabet Inc.,互联网与AI,2025,USD,17,18,94.4,3,3,inventory
+US-SEC,META,Meta Platforms Inc.,社交与AI,2025,USD,17,18,94.4,3,3,inventory
+US-SEC,BABA,Alibaba Group,中概电商(20-F),2026,CNY,17,18,94.4,2,3,inventory
+US-SEC,JNJ,Johnson & Johnson,医疗健康,2025,USD,17,18,94.4,3,3,operating_profit
+US-SEC,JPM,JPMorgan Chase & Co.,商业银行,2025,USD,12,13,92.3,2,2,operating_profit
+US-SEC,PDD,PDD Holdings Inc.,中概电商(20-F),2025,CNY,16,18,88.9,3,3,accounts_receivable;inventory

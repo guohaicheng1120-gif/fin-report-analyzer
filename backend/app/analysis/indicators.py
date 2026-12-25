@@ -177,8 +177,11 @@ INDICATORS: List[Indicator] = [
 
 INDICATOR_BY_KEY = {i.key: i for i in INDICATORS}
 
-# 银行 / 保险 / 证券等金融企业不适用的非金融类财务指标
-FINANCIAL_KEYWORDS = ("银行", "证券", "保险", "信托", "期货", "人寿", "财险", "金融控股")
+# 银行 / 保险 / 证券等金融企业不适用的非金融类财务指标（支持中英文）
+FINANCIAL_KEYWORDS = (
+    "银行", "证券", "保险", "信托", "期货", "人寿", "财险", "金融控股",
+    "bank", "bancorp", "jpmorgan", "goldman", "morgan stanley", "citigroup", "wells fargo", "insurance", "financial",
+)
 FINANCIAL_NA_KEYS = {
     "current_ratio",
     "quick_ratio",
@@ -193,7 +196,7 @@ FINANCIAL_NA_KEYS = {
 
 def detect_financial_company(company_name: Optional[str], full_name: Optional[str], cur: Values) -> bool:
     """判断是否为银行/保险/证券等金融企业（无流动资产/流动负债划分及存货）。"""
-    text = f"{company_name or ''} {full_name or ''}"
+    text = f"{company_name or ''} {full_name or ''}".lower()
     if any(k in text for k in FINANCIAL_KEYWORDS):
         return True
     if cur.get("total_assets") is not None and cur.get("current_assets") is None and cur.get("current_liabilities") is None:

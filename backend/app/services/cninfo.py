@@ -26,7 +26,7 @@ _HEADERS = {
 }
 
 _EXCLUDE_WORDS = ("摘要", "英文", "取消", "更正公告", "补充公告", "修订说明", "问询函")
-_YEAR_RE = re.compile(r"(20\d{2})\s*年\s*年度报告")
+_YEAR_RE = re.compile(r"(20\d{2})\s*年?\s*年度报告")
 _SUFFIX_RE = re.compile(r"(股份有限公司|有限责任公司|有限公司|集团有限公司|集团|股份|公司|年度报告|年报|季报|财报|股票|a股)+$", re.I)
 
 # 高频 A 股俗称 / 习惯简称 -> 股票代码
@@ -408,18 +408,26 @@ def list_annual_reports(code: str, org_id: str, limit: int = 6) -> List[dict]:
     return results
 
 
-def download_pdf(adjunct_url: str, max_bytes: int = 60 * 1024 * 1024) -> bytes:
+def download_pdf(adjunct_url: str, max_bytes: int = 100 * 1024 * 1024) -> bytes:
     """从巨潮静态文件服务器下载年报 PDF 字节流。"""
     clean = adjunct_url.lstrip("/")
     if not clean.startswith("finalpage/") or ".." in clean:
         raise ValueError("非法的巨潮公告 PDF 路径")
     url = "http://static.cninfo.com.cn/" + clean
     with _client(60.0) as client:
-        resp = client.get(url)
-        resp.raise_for_status()
-        data = resp.content
-    if len(data) > max_bytes:
-        raise ValueError("年报文件超过大小限制")
+        with client.stream("GET", url) as resp:
+            resp.raise_for_status()
+            clen = resp.headers.get("content-length")
+            if clen and clen.isdigit() and int(clen) > max_bytes:
+                raise ValueError(f"年报文件超过大小限制（{round(int(clen) / 1024 / 1024, 1)} MB > {max_bytes // 1024 // 1024} MB）")
+            chunks = []
+            total = 0
+            for b in resp.iter_bytes(chunk_size=131072):
+                total += len(b)
+                if total > max_bytes:
+                    raise ValueError("年报文件超过大小限制")
+                chunks.append(b)
+            data = b"".join(chunks)
     if not data.startswith(b"%PDF"):
         raise ValueError("下载内容不是有效的 PDF 文件")
     return data

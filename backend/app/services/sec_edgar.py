@@ -14,11 +14,13 @@ import time
 from datetime import datetime
 from html.parser import HTMLParser
 from typing import Dict, List, Optional, Tuple
+import xml.etree.ElementTree as ET
 
 import httpx
 
-from ..parser.financial_extractor import run_checks
-from ..parser.items import ITEMS
+from ..parser.financial_extractor import match_label, normalize_signs, run_checks
+from ..parser.items import CORE_KEYS, ITEMS
+from ..parser.utils import parse_number
 
 logger = logging.getLogger(__name__)
 
@@ -112,6 +114,7 @@ _XBRL_TAG_MAP: Dict[str, List[str]] = {
     "accounts_receivable": [
         "AccountsReceivableNetCurrent",
         "ReceivablesNetCurrent",
+        "CurrentTradeReceivables",
         "TradeAndOtherCurrentReceivables",
         "AccountsAndOtherReceivablesNetCurrent",
     ],
@@ -153,8 +156,8 @@ _XBRL_TAG_MAP: Dict[str, List[str]] = {
         "Revenue",
     ],
     "operating_cost": [
-        "CostOfGoodsAndServicesSold",
         "CostOfRevenue",
+        "CostOfGoodsAndServicesSold",
         "CostOfGoodsAndServiceExcludingDepreciationDepletionAndAmortization",
         "CostOfSales",
     ],
@@ -175,6 +178,7 @@ _XBRL_TAG_MAP: Dict[str, List[str]] = {
         "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",
         "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments",
         "ProfitLossBeforeTax",
+        "AccountingProfit",
     ],
     "income_tax": ["IncomeTaxExpenseBenefit", "IncomeTaxExpenseContinuingOperations"],
     "net_profit": ["ProfitLoss", "NetIncomeLoss"],
@@ -447,8 +451,209 @@ def _pick_xbrl_value(
     return None, preferred_currency
 
 
-def extract_xbrl_financials(cik: str, report_date: str, fiscal_year: int) -> dict:
-    """提取指定美股财年的完整三大报表（含本期/上期数值、币种、会计恒等式校验）。"""
+def _detect_primary_currency(facts_root: dict) -> str:
+    """按年报（10-K/20-F）历史记录条数最多的原则识别主报告币种（避免误选中概股/台积电的 USD 便利折算列）。"""
+    counts: Dict[str, int] = {}
+    probe_tags = ("Assets", "RevenueFromContractWithCustomerExcludingAssessedTax", "Revenues", "Revenue")
+    for ns_name in ("us-gaap", "ifrs-full"):
+        ns = facts_root.get(ns_name) or {}
+        for tag in probe_tags:
+            node = ns.get(tag)
+            if not node:
+                continue
+            for u, entries in (node.get("units") or {}).items():
+                if not (u.isalpha() and len(u) == 3):
+                    continue
+                annual_cnt = sum(1 for e in entries if e.get("form") in ("10-K", "20-F", "10-K/A", "20-F/A"))
+                if annual_cnt > 0:
+                    counts[u] = counts.get(u, 0) + annual_cnt
+    if not counts:
+        return "USD"
+    return max(counts.items(), key=lambda kv: (kv[1], kv[0] == "USD"))[0]
+
+
+class _SecTableParser(HTMLParser):
+    """解析 SEC FilingSummary R*.htm 报表表格为二维文本行。"""
+
+    def __init__(self):
+        super().__init__()
+        self.rows: List[List[str]] = []
+        self._cur: List[str] = []
+        self._cell: List[str] = []
+        self._in_cell = False
+
+    def handle_starttag(self, tag, attrs):
+        t = tag.lower()
+        if t == "tr":
+            self._cur = []
+        elif t in ("td", "th"):
+            self._cell = []
+            self._in_cell = True
+
+    def handle_endtag(self, tag):
+        t = tag.lower()
+        if t in ("td", "th") and self._in_cell:
+            self._in_cell = False
+            txt = re.sub(r"\s+", " ", html.unescape("".join(self._cell))).strip()
+            self._cur.append(txt)
+        elif t == "tr" and any(c for c in self._cur):
+            self.rows.append(self._cur)
+
+    def handle_data(self, data):
+        if self._in_cell:
+            self._cell.append(data)
+
+
+def _extract_from_filing_summary(sec_url: str, fiscal_year: int) -> Optional[dict]:
+    """Tier-2 兜底：当 SEC companyfacts 尚未索引最新 20-F/IFRS 年报时，直接解析 FilingSummary.xml 指向的三张 R*.htm 标准表。"""
+    if not sec_url or "/" not in sec_url:
+        return None
+    base_dir = sec_url.rsplit("/", 1)[0] + "/"
+    try:
+        with _client(15.0) as client:
+            sm = client.get(base_dir + "FilingSummary.xml")
+            if sm.status_code != 200:
+                return None
+            root = ET.fromstring(sm.text)
+            stmt_files: Dict[str, str] = {}
+            for rep in root.findall(".//Report"):
+                sname = (rep.findtext("ShortName") or "").lower()
+                hfile = (rep.findtext("HtmlFileName") or "").strip()
+                if not hfile or not hfile.endswith(".htm"):
+                    continue
+                if "parenthetical" in sname or "details" in sname or "policies" in sname:
+                    continue
+                if "balance" not in stmt_files and any(k in sname for k in ("balance sheet", "financial position")):
+                    stmt_files["balance"] = hfile
+                elif "income" not in stmt_files and any(
+                    k in sname for k in ("statements of operations", "statements of income", "profit or loss", "income statements")
+                ):
+                    stmt_files["income"] = hfile
+                elif "cashflow" not in stmt_files and "cash flow" in sname:
+                    stmt_files["cashflow"] = hfile
+
+            if not stmt_files:
+                return None
+
+            values: Dict[str, dict] = {
+                item.key: {
+                    "name": item.name,
+                    "statement": item.statement,
+                    "current": None,
+                    "previous": None,
+                    "source": None,
+                    "page": None,
+                }
+                for item in ITEMS
+            }
+            detected_currency = "USD"
+
+            for st_key, hfile in stmt_files.items():
+                r_html = client.get(base_dir + hfile)
+                if r_html.status_code != 200:
+                    continue
+                tp = _SecTableParser()
+                tp.feed(r_html.text)
+                if len(tp.rows) < 4:
+                    continue
+
+                header_blob = " ".join(" ".join(r) for r in tp.rows[:3])
+                # 1. 单位识别
+                mult = 1.0
+                if re.search(r"in\s+billions", header_blob, re.I):
+                    mult = 1e9
+                elif re.search(r"in\s+millions", header_blob, re.I):
+                    mult = 1e6
+                elif re.search(r"in\s+thousands", header_blob, re.I):
+                    mult = 1e3
+
+                # 2. 列头定位：优先选择同一主币种（非便利 USD 重复列）的当年与上年列
+                col_headers = tp.rows[1] if len(tp.rows) > 1 else []
+                # 检测每个数据列（从第 1 列开始，因为第 0 列是科目名）对应的年份与币种
+                col_meta = []
+                for ci, htxt in enumerate(col_headers):
+                    m_y = re.search(r"(20\d{2})", htxt)
+                    m_c = re.search(r"\b(TWD|CNY|RMB|HKD|EUR|JPY|GBP|USD)\b", htxt)
+                    col_meta.append((ci, int(m_y.group(1)) if m_y else None, m_c.group(1) if m_c else None))
+
+                # 找出出现最多的非空币种作为主币种（如 TSMC 表头有 3 列 TWD、1 列 USD -> 选 TWD）
+                cur_votes: Dict[str, int] = {}
+                for _, _, cc in col_meta:
+                    if cc:
+                        norm_c = "CNY" if cc == "RMB" else cc
+                        cur_votes[norm_c] = cur_votes.get(norm_c, 0) + 1
+                if cur_votes:
+                    detected_currency = max(cur_votes.items(), key=lambda kv: kv[1])[0]
+
+                # 确定本期列和上期列在数据行中的索引（数据行第 0 列是标签，col_headers 通常不含标签列，需要按行宽对齐）
+                chosen_cur_col, chosen_prev_col = 0, 1
+                matching_cols = [
+                    (ci, yr) for ci, yr, cc in col_meta
+                    if yr is not None and (not cur_votes or (cc and ("CNY" if cc == "RMB" else cc) == detected_currency))
+                ]
+                if matching_cols:
+                    matching_cols.sort(key=lambda x: x[1], reverse=True)
+                    chosen_cur_col = matching_cols[0][0]
+                    if len(matching_cols) >= 2:
+                        chosen_prev_col = matching_cols[1][0]
+
+                # 3. 逐行匹配科目并取对应列数值
+                for row in tp.rows[2:]:
+                    if len(row) < 2:
+                        continue
+                    label_txt = row[0]
+                    if not label_txt:
+                        continue
+                    key = match_label(label_txt.split(), st_key)
+                    if not key or values[key]["current"] is not None:
+                        continue
+                    data_cells = row[1:]
+                    c_val = parse_number(data_cells[chosen_cur_col]) if chosen_cur_col < len(data_cells) else None
+                    p_val = parse_number(data_cells[chosen_prev_col]) if chosen_prev_col < len(data_cells) else None
+                    if c_val is not None:
+                        values[key]["current"] = round(c_val * mult, 2)
+                        values[key]["previous"] = round(p_val * mult, 2) if p_val is not None else None
+                        values[key]["source"] = "sec_html_table"
+
+            # 常见推导补全
+            for period in ("current", "previous"):
+                ta = values["total_assets"][period]
+                tl = values["total_liabilities"][period]
+                te = values["total_equity"][period]
+                if ta is None and tl is not None and te is not None:
+                    values["total_assets"][period] = round(tl + te, 2)
+                    values["total_assets"]["source"] = values["total_assets"]["source"] or "derived"
+                    ta = values["total_assets"][period]
+                if tl is None and ta is not None and te is not None:
+                    values["total_liabilities"][period] = round(ta - te, 2)
+                    values["total_liabilities"]["source"] = values["total_liabilities"]["source"] or "derived"
+                if values["parent_equity"][period] is None and te is not None:
+                    values["parent_equity"][period] = te
+                    values["parent_equity"]["source"] = values["parent_equity"]["source"] or "derived"
+                if values["parent_net_profit"][period] is None and values["net_profit"][period] is not None:
+                    values["parent_net_profit"][period] = values["net_profit"][period]
+                    values["parent_net_profit"]["source"] = values["parent_net_profit"]["source"] or "derived"
+                if values["total_revenue"][period] is None and values["revenue"][period] is not None:
+                    values["total_revenue"][period] = values["revenue"][period]
+                    values["total_revenue"]["source"] = values["total_revenue"]["source"] or "derived"
+
+            normalize_signs(values)
+            return {
+                "entity_name": "",
+                "currency": detected_currency,
+                "unit": detected_currency,
+                "sections": {},
+                "checks": run_checks(values),
+                "items": values,
+                "source_type": "sec_html_table",
+            }
+    except Exception as e:
+        logger.warning("SEC FilingSummary.xml 兜底解析失败：%s", e)
+        return None
+
+
+def extract_xbrl_financials(cik: str, report_date: str, fiscal_year: int, sec_url: str = "") -> dict:
+    """提取指定美股财年的完整三大报表（Tier-1 官方 XBRL + Tier-2 FilingSummary 表格自动兜底）。"""
     cik10 = str(cik).strip().zfill(10)
     raw = _get_company_facts(cik10)
     facts_root = raw.get("facts") or {}
@@ -456,11 +661,7 @@ def extract_xbrl_financials(cik: str, report_date: str, fiscal_year: int) -> dic
     cur_dt = _parse_date(report_date) or datetime(fiscal_year, 12, 31)
     prev_dt = datetime(cur_dt.year - 1, cur_dt.month, min(cur_dt.day, 28))
 
-    # 先通过 Assets / Revenues 确定主报告币种
-    _, currency = _pick_xbrl_value(facts_root, _XBRL_TAG_MAP["total_assets"], cur_dt, is_instant=True)
-    if not currency:
-        _, currency = _pick_xbrl_value(facts_root, _XBRL_TAG_MAP["revenue"], cur_dt, is_instant=False)
-    currency = currency or "USD"
+    currency = _detect_primary_currency(facts_root)
 
     values: Dict[str, dict] = {}
     for item in ITEMS:
@@ -498,7 +699,17 @@ def extract_xbrl_financials(cik: str, report_date: str, fiscal_year: int) -> dic
             values["total_revenue"][period] = values["revenue"][period]
             values["total_revenue"]["source"] = values["total_revenue"]["source"] or "derived"
 
+    normalize_signs(values)
     checks = run_checks(values)
+    core_found = sum(1 for k in CORE_KEYS if values[k]["current"] is not None)
+    if core_found < 8 and sec_url:
+        fb = _extract_from_filing_summary(sec_url, fiscal_year)
+        if fb:
+            fb_found = sum(1 for k in CORE_KEYS if fb["items"][k]["current"] is not None)
+            if fb_found > core_found:
+                fb["entity_name"] = raw.get("entityName") or ""
+                return fb
+
     return {
         "entity_name": raw.get("entityName") or "",
         "currency": currency,
@@ -543,7 +754,7 @@ class _HtmlTextExtractor(HTMLParser):
         return "\n".join(cleaned)
 
 
-def fetch_sec_filing_pages(sec_url: str, max_bytes: int = 8 * 1024 * 1024, max_pages: int = 90) -> List[str]:
+def fetch_sec_filing_pages(sec_url: str, max_bytes: int = 8 * 1024 * 1024, max_pages: int = 110) -> List[str]:
     """下载 SEC 10-K / 20-F 原文 HTML，清洗为可读英文段落并按每页约 2200 字符切分为虚拟页。"""
     if not sec_url or not sec_url.startswith("https://www.sec.gov/Archives/edgar/"):
         return []

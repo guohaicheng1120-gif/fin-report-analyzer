@@ -102,3 +102,74 @@ def test_income_items():
     assert r["operating_cost"][0] == 13876567914.18
     assert r["net_profit"][0] == 89334728232.62
     assert r["parent_net_profit"][0] == 86228146421.62
+
+
+def test_pwc_heading_spaced_parens_and_wrapped_parent_net_profit():
+    from app.parser.financial_extractor import SECTION_RULES, _is_heading, normalize_signs, run_checks
+
+    # 美的集团 PwC 格式：年份前缀标题 + 括号内空格负数 + 换行拆分的归母净利润 + 括号负成本/税费
+    assert _is_heading("2025 年度合并及公司利润表", SECTION_RULES["income"]["start"])
+    assert _is_heading("公司资产负债表", SECTION_RULES["balance"]["end"])
+
+    lbl, amts = split_line("投资活动使用的现金流量净额 (197,463,109 ) (125,663,832 )")
+    assert amts == [-197463109.0, -125663832.0]
+    cf = extract_from_lines([
+        "投资活动使用的现金流量净额 (197,463,109 ) (125,663,832 )",
+        "筹资活动(使用)/产生的现金流量净额 (22,742,008) (31,514,441)",
+    ], "cashflow")
+    assert cf["investing_cash_flow"] == (-197463109.0, -125663832.0)
+    assert cf["financing_cash_flow"] == (-22742008.0, -31514441.0)
+
+    # 换行拆分“归属于母公司股东的\n净利润”不被已提取的“净利润”截断，且空行小标题“营业收入”不误吞下行“利息收入”
+    inc_midea = extract_from_lines([
+        "一、营业总收入 456,451,731 407,149,600",
+        "减：营业成本 四(49) (335,989,528) (299,584,935)",
+        "三、利润总额 53,085,343 46,689,746",
+        "减：所得税(费用)/贷项 四(62) (8,565,147) (7,932,532)",
+        "四、净利润 44,520,196 38,757,214",
+        "(二)按所有权归属分类",
+        "归属于母公司股东的",
+        "净利润 43,945,411 38,537,237",
+    ], "income")
+    assert inc_midea["parent_net_profit"] == (43945411.0, 38537237.0)
+    assert inc_midea["income_tax"] == (-8565147.0, -7932532.0)
+
+    # 招商银行格式：小标题“营业收入”后紧跟“利息收入”，不得把利息收入误认为营业收入合计
+    inc_bank = extract_from_lines([
+        "营业收入",
+        "利息收入 42 374,271 375,610",
+        "营业收入合计 337,488 339,123",
+        "利润总额 178,652 176,618",
+        "减：所得税费用 52 (29,093) (28,612)",
+        "净利润 149,559 148,006",
+        "本行股东的净利润 148,391 146,602",
+    ], "income")
+    assert inc_bank["revenue"] == (337488.0, 339123.0)
+    assert inc_bank["parent_net_profit"] == (148391.0, 146602.0)
+
+    # normalize_signs 自动将 PwC 负成本/负税费还原为标准正号，且不误伤真实所得税贷项
+    v = {
+        "total_assets": {"current": 1000.0},
+        "total_liabilities": {"current": 600.0},
+        "total_equity": {"current": 400.0},
+        "current_assets": {"current": 500.0},
+        "operating_cost": {"current": -335.0, "previous": -300.0},
+        "total_profit": {"current": 530.0, "previous": 466.0},
+        "income_tax": {"current": -85.0, "previous": -79.0},
+        "net_profit": {"current": 445.0, "previous": 387.0},
+        "capex": {"current": -34.0, "previous": -30.0},
+    }
+    normalize_signs(v)
+    assert v["operating_cost"]["current"] == 335.0
+    assert v["income_tax"]["current"] == 85.0
+    assert v["capex"]["current"] == 34.0
+    assert all(c["passed"] is True for c in run_checks(v))
+
+    # 真实所得税贷项（标准口径：profit=100, tax=-10, net=110）保持负号不被反转
+    v_credit = {
+        "total_profit": {"current": 100.0, "previous": None},
+        "income_tax": {"current": -10.0, "previous": None},
+        "net_profit": {"current": 110.0, "previous": None},
+    }
+    normalize_signs(v_credit)
+    assert v_credit["income_tax"]["current"] == -10.0

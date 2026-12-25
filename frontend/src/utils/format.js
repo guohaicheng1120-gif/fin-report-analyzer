@@ -3,6 +3,10 @@ const CURRENCY_UNITS = {
   USD: ['亿美元', '万美元', '美元'],
   HKD: ['亿港元', '万港元', '港元'],
   EUR: ['亿欧元', '万欧元', '欧元'],
+  TWD: ['亿新台币', '万新台币', '新台币'],
+  JPY: ['亿日元', '万日元', '日元'],
+  GBP: ['亿英镑', '万英镑', '英镑'],
+  DKK: ['亿丹麦克朗', '万丹麦克朗', '丹麦克朗'],
 }
 
 export function currencyYiUnit(currency = 'CNY') {
