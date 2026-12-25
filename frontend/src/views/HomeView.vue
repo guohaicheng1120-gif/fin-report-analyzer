@@ -6,7 +6,7 @@
     <!-- 顶部统计概览 -->
     <div class="grid-4" style="margin-bottom:20px" v-if="stats">
       <div class="kpi-card kpi-accent-blue">
-        <div class="kpi-label">已上传 / 已完成财报</div>
+        <div class="kpi-label">已完成 / 已上传财报</div>
         <div class="kpi-value">{{ stats.done_reports }} <span class="muted" style="font-size:14px">/ {{ stats.total_reports }}</span></div>
         <div class="kpi-sub">仅当前账号可见，数据严格隔离</div>
       </div>
