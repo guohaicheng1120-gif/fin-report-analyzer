@@ -76,6 +76,24 @@ export const getChatHistory = (id) => api.get(`/reports/${id}/chat/history`)
 export const clearChatHistory = (id) => api.delete(`/reports/${id}/chat/history`)
 export const getReportPagePreview = (id, pageNo, q = '') =>
   api.get(`/reports/${id}/page/${pageNo}`, { params: q ? { q } : {} })
+export const searchReportText = (id, q, limit = 20) =>
+  api.get(`/reports/${id}/search`, { params: { q, limit } })
+
+export async function downloadCompareXlsx(ids) {
+  const resp = await fetch(`/api/companies/compare/export/xlsx?report_ids=${encodeURIComponent(ids.join(','))}`, {
+    headers: authToken.value ? { Authorization: `Bearer ${authToken.value}` } : {},
+  })
+  if (!resp.ok) throw new Error('导出横向对比表失败')
+  const blob = await resp.blob()
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `财报横向对比_${ids.length}份.xlsx`
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  URL.revokeObjectURL(url)
+}
 
 async function _readSseStream(resp, handlers) {
   if (resp.status === 401) {

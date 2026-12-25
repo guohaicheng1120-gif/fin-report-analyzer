@@ -354,3 +354,101 @@ def build_report_xlsx(report: Report) -> bytes:
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
+
+
+def build_compare_xlsx(reports: List[Report]) -> bytes:
+    """生成多公司/多年度横向对比 Excel 工作簿（含核心财务与比率对比 + 五维评分对比）。"""
+    wb = Workbook()
+
+    # Sheet 1: 核心财务数据与指标横向对比
+    ws1 = wb.active
+    ws1.title = "核心指标横向对比"
+    ws1["A1"] = f"上市公司财报横向对比分析表（共 {len(reports)} 份）"
+    ws1["A1"].font = _TITLE_FONT
+    ws1.merge_cells(start_row=1, start_column=1, end_row=1, end_column=len(reports) + 1)
+    ws1.row_dimensions[1].height = 28
+
+    headers = ["指标 / 科目"] + [
+        f"{r.company_name or r.filename} ({r.year or '—'}) [{((r.financials or {}).get('currency') or 'CNY').upper()}]"
+        for r in reports
+    ]
+    ws1.append([])
+    ws1.append(headers)
+    _style_header(ws1, 3, len(headers))
+    ws1.freeze_panes = "B4"
+
+    fin_rows = [
+        ("营业收入（亿原币）", "revenue"),
+        ("净利润（亿原币）", "net_profit"),
+        ("归母净利润（亿原币）", "parent_net_profit"),
+        ("经营现金流净额（亿原币）", "operating_cash_flow"),
+        ("资产总计（亿原币）", "total_assets"),
+        ("所有者权益合计（亿原币）", "total_equity"),
+    ]
+    for label, key in fin_rows:
+        row_vals = [label]
+        for r in reports:
+            v = ((r.financials or {}).get("items") or {}).get(key, {}).get("current")
+            row_vals.append(round(v / 1e8, 2) if v is not None else None)
+        ws1.append(row_vals)
+        for c in range(1, len(headers) + 1):
+            cell = ws1.cell(ws1.max_row, c)
+            cell.font = _BOLD_FONT if c == 1 else _BODY_FONT
+            cell.border = _BORDER
+            if c > 1 and isinstance(cell.value, (int, float)):
+                cell.number_format = "#,##0.00"
+
+    ind_rows = [
+        ("毛利率 (%)", "gross_margin"),
+        ("销售净利率 (%)", "net_margin"),
+        ("净资产收益率 ROE (%)", "roe"),
+        ("总资产收益率 ROA (%)", "roa"),
+        ("资产负债率 (%)", "debt_ratio"),
+        ("流动比率 (倍)", "current_ratio"),
+        ("营业收入同比增速 (%)", "revenue_growth"),
+        ("净利润同比增速 (%)", "net_profit_growth"),
+        ("经营现金流/净利润 (倍)", "cash_to_profit"),
+    ]
+    ind_maps = [{x["key"]: x.get("value") for x in (r.indicators or {}).get("items", [])} for r in reports]
+    for label, key in ind_rows:
+        row_vals = [label] + [m.get(key) for m in ind_maps]
+        ws1.append(row_vals)
+        for c in range(1, len(headers) + 1):
+            cell = ws1.cell(ws1.max_row, c)
+            cell.font = _BOLD_FONT if c == 1 else _BODY_FONT
+            cell.border = _BORDER
+            if c > 1 and isinstance(cell.value, (int, float)):
+                cell.number_format = "0.00"
+
+    ws1.append(["风险信号数 (条)"] + [len(r.risks or []) for r in reports])
+    for c in range(1, len(headers) + 1):
+        cell = ws1.cell(ws1.max_row, c)
+        cell.font = _BOLD_FONT if c == 1 else _BODY_FONT
+        cell.border = _BORDER
+    _autofit(ws1, max_width=32)
+
+    # Sheet 2: 五维综合能力评分对比
+    ws2 = wb.create_sheet("五维能力评分")
+    ws2.append(headers)
+    _style_header(ws2, 1, len(headers))
+    ws2.freeze_panes = "B2"
+    for key, label in [
+        ("profitability", "盈利能力 (0-100)"),
+        ("growth", "成长能力 (0-100)"),
+        ("solvency", "偿债能力 (0-100)"),
+        ("operation", "营运能力 (0-100)"),
+        ("cashflow", "现金流质量 (0-100)"),
+    ]:
+        row_vals = [label] + [((r.indicators or {}).get("scores") or {}).get(key) for r in reports]
+        ws2.append(row_vals)
+        for c in range(1, len(headers) + 1):
+            cell = ws2.cell(ws2.max_row, c)
+            cell.font = _BOLD_FONT if c == 1 else _BODY_FONT
+            cell.border = _BORDER
+            if c > 1 and isinstance(cell.value, (int, float)):
+                cell.number_format = "0.0"
+    _autofit(ws2, max_width=32)
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()

@@ -34,8 +34,9 @@ flowchart TB
     end
 
     subgraph External["外部数据源与 AI 模型"]
-        CNInfo["巨潮资讯网（A 股年报自动检索与下载）"]
-        EastMoney["东方财富数据中心（PE/PB/PS 5 年分位与申万二级行业）"]
+        CNInfo["巨潮资讯网（A 股 6,000+ 全量模糊检索与年报下载）"]
+        SEC["美国证监会 SEC EDGAR（10-K/20-F XBRL + FilingSummary）"]
+        EastMoney["东方财富 / 腾讯金融（A 股与美股行情、5 年分位与同业估值）"]
         LLM["大语言模型 API（通义千问 qwen-plus / text-embedding-v3）"]
     end
 

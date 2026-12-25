@@ -302,6 +302,67 @@ def get_report_page_preview(
         raise HTTPException(status_code=500, detail=f"PDF 页面渲染失败：{e}")
 
 
+@router.get("/{report_id}/search", summary="财报全文关键词极速检索（返回匹配页码与高亮上下文摘录）")
+def search_report_text(
+    report_id: int,
+    q: str = Query(..., min_length=1, max_length=100, description="检索关键词"),
+    limit: int = Query(20, ge=1, le=50),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _get_report(db, report_id, current_user.id)
+    kw = q.strip()
+    if not kw:
+        return {"query": "", "total": 0, "mode": "exact", "hits": []}
+    rows = (
+        db.query(TextChunk.page, TextChunk.content)
+        .filter(TextChunk.report_id == report_id)
+        .order_by(TextChunk.page.asc(), TextChunk.id.asc())
+        .all()
+    )
+    kw_low = kw.lower()
+    exact_hits = []
+    seen_pages = set()
+    for page, content in rows:
+        txt = content or ""
+        pos = txt.lower().find(kw_low)
+        if pos == -1:
+            continue
+        if page in seen_pages:
+            continue
+        seen_pages.add(page)
+        start = max(0, pos - 60)
+        end = min(len(txt), pos + len(kw) + 120)
+        snippet = ("…" if start > 0 else "") + txt[start:end].replace("\n", " ") + ("…" if end < len(txt) else "")
+        exact_hits.append({
+            "page": page,
+            "snippet": snippet,
+            "count": txt.lower().count(kw_low),
+        })
+        if len(exact_hits) >= limit:
+            break
+    if exact_hits:
+        return {"query": kw, "total": len(exact_hits), "mode": "exact", "hits": exact_hits}
+
+    # 无精确子串命中时，自动降级为双语 BM25 语义同义词检索（支持中文搜英文年报）
+    chunks = [(p, c) for p, c in rows]
+    bm_hits = retriever.get_retriever(report_id, lambda: chunks).search(kw, k=min(limit, 10), use_hybrid=False)
+    return {
+        "query": kw,
+        "total": len(bm_hits),
+        "mode": "bilingual_bm25",
+        "hits": [
+            {
+                "page": h["page"],
+                "snippet": h["content"][:180].replace("\n", " ") + ("…" if len(h["content"]) > 180 else ""),
+                "count": 1,
+                "score": h.get("score"),
+            }
+            for h in bm_hits
+        ],
+    }
+
+
 @router.delete("/{report_id}", summary="删除财报")
 def delete_report(report_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     report = _get_report(db, report_id, current_user.id)

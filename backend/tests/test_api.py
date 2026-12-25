@@ -190,6 +190,18 @@ def test_e2e_real_reports_and_user_isolation():
         assert peer.status_code == 200 and len(peer.json()["items"]) == 2
         assert client.get(f"/api/companies/compare?report_ids={ids[0]},{ids[1]}", headers=bob).status_code == 404
 
+        # 新增：财报全文关键词极速检索 + 用户隔离验证
+        srch = client.get(f"/api/reports/{ids[-1]}/search?q=贵州茅台", headers=alice)
+        assert srch.status_code == 200
+        sj = srch.json()
+        assert sj["total"] >= 1 and sj["hits"][0]["page"] >= 1
+        assert client.get(f"/api/reports/{ids[-1]}/search?q=贵州茅台", headers=bob).status_code == 404
+
+        # 新增：多公司横向对比 Excel 导出 + 用户隔离验证
+        cmp_xlsx = client.get(f"/api/companies/compare/export/xlsx?report_ids={ids[0]},{ids[1]}", headers=alice)
+        assert cmp_xlsx.status_code == 200 and cmp_xlsx.content[:2] == b"PK"
+        assert client.get(f"/api/companies/compare/export/xlsx?report_ids={ids[0]},{ids[1]}", headers=bob).status_code == 404
+
         # 新增：多财报联合 RAG 问答（流式）
         cmp_chat = client.post(
             "/api/companies/compare/chat/stream",

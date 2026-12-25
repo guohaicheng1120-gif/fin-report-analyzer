@@ -122,7 +122,10 @@
         </div>
 
         <div class="card">
-          <div class="card-title">核心财务指标横向对比表</div>
+          <div class="card-title" style="flex-wrap:wrap">
+            <span>核心财务指标横向对比表</span>
+            <button class="btn btn-sm" @click="onExportCompareXlsx">📊 导出对比表 (.xlsx)</button>
+          </div>
           <div class="table-wrap">
             <table>
               <thead>
@@ -214,7 +217,7 @@
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { marked } from 'marked'
-import { compareReports, getCompanyTrend, listCompanies, listReports, streamCompareChat } from '../api/client'
+import { compareReports, downloadCompareXlsx, getCompanyTrend, listCompanies, listReports, streamCompareChat } from '../api/client'
 import EChartBox from '../components/EChartBox.vue'
 import PdfCitationDrawer from '../components/PdfCitationDrawer.vue'
 import { currencyYiUnit, fmtAmount, fmtNum } from '../utils/format'
@@ -426,6 +429,16 @@ async function runPeerCompare() {
     error.value = e.message
   } finally {
     peerLoading.value = false
+  }
+}
+
+async function onExportCompareXlsx() {
+  if (pickedIds.value.length < 2) return
+  error.value = ''
+  try {
+    await downloadCompareXlsx(pickedIds.value)
+  } catch (e) {
+    error.value = e.message
   }
 }
 

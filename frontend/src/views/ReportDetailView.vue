@@ -24,8 +24,24 @@
               <span v-if="report.parse_seconds != null"> · PDF 解析 {{ report.parse_seconds }}s</span>
               <span v-if="report.total_seconds != null"> · 含 AI 总耗时 {{ report.total_seconds }}s</span>
             </div>
+            <!-- 同公司历年财报一键切换条 -->
+            <div v-if="siblingReports.length > 1" class="year-switch-bar no-print">
+              <span class="muted" style="font-size:12px">切换年度：</span>
+              <router-link
+                v-for="sr in siblingReports"
+                :key="sr.id"
+                :to="`/reports/${sr.id}`"
+                class="year-switch-pill"
+                :class="{ active: String(sr.id) === String(report.id) }"
+              >
+                {{ sr.year || '—' }}年
+              </router-link>
+            </div>
           </div>
           <div class="detail-actions mobile-scroll-row no-print">
+            <button v-if="report.status === 'done'" class="btn" @click="toggleFullSearch">
+              🔍 {{ showFullSearch ? '收起全文检索' : '全文搜原文' }}
+            </button>
             <button class="btn btn-primary" :disabled="report.status !== 'done' || reanalyzing" @click="onStartStreamReanalyze">
               {{ reanalyzing ? 'AI 流式生成中…' : '流式生成分析报告' }}
             </button>
@@ -45,6 +61,40 @@
             </router-link>
             <button v-if="report.status === 'done'" class="btn" @click="onExportMd">导出报告(.md)</button>
             <button v-if="report.status === 'done'" class="btn m-hide" @click="onPrint">打印 / PDF</button>
+          </div>
+        </div>
+        <!-- 财报全文关键词检索折叠面板 -->
+        <div v-if="showFullSearch && report.status === 'done'" class="full-search-panel no-print">
+          <form @submit.prevent="runFullSearch" style="display:flex;gap:8px;flex-wrap:wrap">
+            <input
+              v-model.trim="fullSearchQuery"
+              type="text"
+              class="search-input"
+              style="flex:1;min-width:220px"
+              placeholder="全文检索任意关键词（支持中文搜英文 10-K，如：分红、研发、关联交易、litigation）…"
+            />
+            <button type="submit" class="btn btn-primary btn-sm" :disabled="fullSearching || !fullSearchQuery">
+              {{ fullSearching ? '检索中…' : '搜索全书' }}
+            </button>
+          </form>
+          <div v-if="fullSearchRes" style="margin-top:10px">
+            <div class="muted" style="font-size:12px;margin-bottom:6px">
+              共命中 <strong>{{ fullSearchRes.total }}</strong> 页
+              <span v-if="fullSearchRes.mode === 'bilingual_bm25'" class="badge badge-low" style="margin-left:6px">双语语义扩展检索</span>
+              （点击任意页码直接滑出原件并荧光高亮定位）
+            </div>
+            <div v-if="!fullSearchRes.hits.length" class="muted" style="font-size:13px">未在全文中找到与“{{ fullSearchRes.query }}”匹配的内容。</div>
+            <div v-else class="full-search-list">
+              <div
+                v-for="h in fullSearchRes.hits"
+                :key="h.page"
+                class="full-search-item"
+                @click="openPage(h.page, fullSearchRes.query)"
+              >
+                <span class="cite-link-btn" style="flex-shrink:0">📄 第 {{ h.page }} 页</span>
+                <span class="full-search-snippet">{{ h.snippet }}</span>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -993,7 +1043,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { marked } from 'marked'
 import {
@@ -1003,8 +1053,10 @@ import {
   getCompanySustainability,
   getCompanyValuation,
   getReport,
+  listReports,
   openReportPdf,
   refreshBusinessProfile,
+  searchReportText,
   streamChatWithReport,
   streamReanalyzeReport,
 } from '../api/client'
@@ -1029,6 +1081,30 @@ const dcfParams = ref({ wacc: 9.0, growth_5y: null, terminal_growth: 2.5 })
 
 const sustainability = ref(null)
 const susLoading = ref(false)
+const siblingReports = ref([])
+
+// 财报全文检索状态
+const showFullSearch = ref(false)
+const fullSearchQuery = ref('')
+const fullSearching = ref(false)
+const fullSearchRes = ref(null)
+
+function toggleFullSearch() {
+  showFullSearch.value = !showFullSearch.value
+}
+
+async function runFullSearch() {
+  const q = fullSearchQuery.value.trim()
+  if (!q || !report.value) return
+  fullSearching.value = true
+  try {
+    fullSearchRes.value = await searchReportText(route.params.id, q, 20)
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    fullSearching.value = false
+  }
+}
 
 const bizLoading = ref(false)
 const businessProfile = computed(() => report.value?.business_profile || null)
@@ -1697,16 +1773,39 @@ async function load() {
       clearInterval(timer)
       timer = null
     }
-    // 报告已完成且有股票代码时，静默预加载盈利可持续性与估值摘要，支撑首页决策红绿灯卡片
+    // 报告已完成且有股票代码时，静默预加载盈利可持续性、估值摘要与同公司历年列表
     if (report.value.status === 'done' && report.value.stock_code && preloadedCode !== report.value.stock_code) {
       preloadedCode = report.value.stock_code
       getCompanySustainability(report.value.stock_code).then((d) => { sustainability.value = d }).catch(() => {})
       getCompanyValuation(report.value.stock_code).then((d) => { valuation.value = d }).catch(() => {})
+      listReports({ stock_code: report.value.stock_code, status: 'done' })
+        .then((rows) => {
+          siblingReports.value = (rows || []).sort((a, b) => (b.year || 0) - (a.year || 0) || b.id - a.id)
+        })
+        .catch(() => {})
     }
   } catch (e) {
     error.value = e.message
   }
 }
+
+watch(
+  () => route.params.id,
+  (newId, oldId) => {
+    if (newId && newId !== oldId) {
+      if (timer) {
+        clearInterval(timer)
+        timer = null
+      }
+      report.value = null
+      error.value = ''
+      fullSearchRes.value = null
+      messages.value = []
+      historyLoaded.value = false
+      load()
+    }
+  }
+)
 
 onMounted(load)
 onBeforeUnmount(() => {
@@ -1836,6 +1935,62 @@ onBeforeUnmount(() => {
   border: 1px solid var(--border);
   border-radius: 6px;
   font-size: 13px;
+}
+.year-switch-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+.year-switch-pill {
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: #f8fafc;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+}
+.year-switch-pill:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+.year-switch-pill.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+}
+.full-search-panel {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--border);
+}
+.full-search-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+.full-search-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: #f8fafc;
+  cursor: pointer;
+}
+.full-search-item:hover {
+  background: #eff6ff;
+  border-color: #93c5fd;
+}
+.full-search-snippet {
+  font-size: 12.5px;
+  color: var(--text);
+  line-height: 1.5;
 }
 @media (max-width: 900px) {
   .decision-strip,

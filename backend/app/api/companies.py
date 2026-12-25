@@ -1,9 +1,10 @@
 """多年度趋势分析：汇总同一公司（股票代码）的多份年报，逐年计算财务指标。"""
 import json
+import urllib.parse
 from typing import Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from sqlalchemy.orm import Session
 
 from ..analysis.indicators import INDICATORS, compute_cagr, compute_indicators
@@ -16,6 +17,7 @@ from ..metrics import RAG_QUERIES
 from ..models import Report, TextChunk, User
 from ..parser.items import ITEM_BY_KEY
 from ..schemas import CompanyBrief, CompareChatRequest
+from ..services.excel_export import build_compare_xlsx
 
 router = APIRouter(prefix="/api/companies", tags=["公司趋势"])
 
@@ -209,6 +211,37 @@ def compare_reports(
             "risk_count": len(r.risks or []),
         })
     return {"items": series}
+
+
+@router.get("/compare/export/xlsx", summary="导出多公司横向对比 Excel 工作簿 (.xlsx)")
+def export_compare_xlsx(
+    report_ids: str = Query(..., description="逗号分隔的报告 ID，例如 1,2,3"),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    try:
+        ids = [int(x.strip()) for x in report_ids.split(",") if x.strip()]
+    except ValueError:
+        raise HTTPException(status_code=400, detail="report_ids 必须为逗号分隔的数字")
+    if len(ids) < 2 or len(ids) > 5:
+        raise HTTPException(status_code=400, detail="请选择 2~5 份已完成的财报进行导出")
+    reports = (
+        db.query(Report)
+        .filter(Report.user_id == current_user.id, Report.id.in_(ids), Report.status == "done")
+        .all()
+    )
+    by_id = {r.id: r for r in reports}
+    ordered = [by_id[i] for i in ids if i in by_id]
+    if len(ordered) < 2:
+        raise HTTPException(status_code=404, detail="未找到足够的已完成财报")
+    data = build_compare_xlsx(ordered)
+    fname = f"财报横向对比_{len(ordered)}家.xlsx"
+    quoted = urllib.parse.quote(fname)
+    return Response(
+        content=data,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quoted}"},
+    )
 
 
 @router.post("/compare/chat/stream", summary="多财报 / 跨年度联合 RAG 智能问答（SSE 流式输出）")
