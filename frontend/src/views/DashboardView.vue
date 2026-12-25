@@ -123,12 +123,13 @@
                   <tr v-for="c in filteredCompanies" :key="c.report_id">
                     <td>
                       <strong>{{ c.company_name }}</strong>
+                      <span v-if="c.currency && c.currency !== 'CNY'" class="badge badge-low" style="margin-left:6px">{{ c.currency }}</span>
                       <span v-if="c.is_financial_company" class="badge badge-medium" style="margin-left:6px">金融业</span>
                     </td>
                     <td><code>{{ c.stock_code }}</code></td>
                     <td>{{ c.year || '—' }}</td>
-                    <td class="num">{{ fmtNum(c.revenue_yi, ' 亿') }}</td>
-                    <td class="num">{{ fmtNum(c.net_profit_yi, ' 亿') }}</td>
+                    <td class="num">{{ fmtNum(c.revenue_yi, ` ${currencyYiUnit(c.currency)}`) }}</td>
+                    <td class="num">{{ fmtNum(c.net_profit_yi, ` ${currencyYiUnit(c.currency)}`) }}</td>
                     <td class="num">{{ fmtNum(c.roe, '%') }}</td>
                     <td class="num">{{ fmtNum(c.net_margin, '%') }}</td>
                     <td class="num">{{ fmtNum(c.debt_ratio, '%') }}</td>
@@ -152,8 +153,8 @@
                   <router-link :to="`/reports/${c.report_id}`" class="btn btn-primary btn-sm">详情</router-link>
                 </div>
                 <div class="m-dash-metrics">
-                  <div><span class="muted">营收</span><strong>{{ fmtNum(c.revenue_yi, '亿') }}</strong></div>
-                  <div><span class="muted">净利</span><strong>{{ fmtNum(c.net_profit_yi, '亿') }}</strong></div>
+                  <div><span class="muted">营收</span><strong>{{ fmtNum(c.revenue_yi, currencyYiUnit(c.currency)) }}</strong></div>
+                  <div><span class="muted">净利</span><strong>{{ fmtNum(c.net_profit_yi, currencyYiUnit(c.currency)) }}</strong></div>
                   <div><span class="muted">ROE</span><strong>{{ fmtNum(c.roe, '%') }}</strong></div>
                   <div><span class="muted">负债率</span><strong>{{ fmtNum(c.debt_ratio, '%') }}</strong></div>
                 </div>
@@ -379,7 +380,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { getDashboard, getSystemHealthDetail, getTaskLogs } from '../api/client'
 import EChartBox from '../components/EChartBox.vue'
-import { fmtNum, fmtTime } from '../utils/format'
+import { currencyYiUnit, fmtNum, fmtTime } from '../utils/format'
 
 const router = useRouter()
 const dash = ref(null)

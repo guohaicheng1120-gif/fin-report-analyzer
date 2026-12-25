@@ -218,8 +218,9 @@ def verify_analysis_citations(
     financials: Optional[Dict[str, dict]],
     indicators: Optional[List[dict]],
     page_count: Optional[int],
+    currency: str = "CNY",
 ) -> dict:
-    """确定性防幻觉核验器：校验报告中的页码引用合法性与核心金额/指标数值一致性。"""
+    """确定性防幻觉核验器：校验报告中的页码引用合法性与核心金额/指标数值一致性（支持多币种）。"""
     text = (markdown or "").strip()
     if not text:
         return {
@@ -240,18 +241,20 @@ def verify_analysis_citations(
     invalid_pages = [p for p in unique_pages if p < 1 or (page_count and p > page_count)]
     valid_pages = [p for p in unique_pages if p not in invalid_pages]
 
-    # 2. 校验核心财务金额（亿元）与百分比指标是否在报告中与真实解析值一致
+    # 2. 校验核心财务金额（兼容亿元/亿美元/亿港元/亿欧元/亿新台币/亿日元/亿英镑/亿丹麦克朗）与百分比指标
     fin_items = financials or {}
     ind_map = {x.get("key"): x.get("value") for x in (indicators or []) if isinstance(x, dict)}
+    u_yi = _CUR_UNIT.get((currency or "CNY").upper(), ("亿元", "万元", "元"))[0]
+    yi_pat = r"([-+]?\d[\d,]*(?:\.\d+)?)\s*(?:亿元|亿美元|亿港元|亿欧元|亿新台币|亿日元|亿英镑|亿丹麦克朗|亿)"
 
     checks_spec = [
-        ("营业收入", (fin_items.get("revenue") or {}).get("current") or (fin_items.get("total_revenue") or {}).get("current"), "yi", r"营业收入[^。；;\n]{0,24}?([-+]?\d+(?:\.\d+)?)\s*亿元"),
-        ("净利润", (fin_items.get("net_profit") or {}).get("current"), "yi", r"(?<!归母)净利润[^。；;\n]{0,24}?([-+]?\d+(?:\.\d+)?)\s*亿元"),
-        ("归母净利润", (fin_items.get("parent_net_profit") or {}).get("current"), "yi", r"归母净利润[^。；;\n]{0,24}?([-+]?\d+(?:\.\d+)?)\s*亿元"),
-        ("经营现金流", (fin_items.get("operating_cash_flow") or {}).get("current"), "yi", r"经营(?:活动)?现金流(?:量净额)?[^。；;\n]{0,24}?([-+]?\d+(?:\.\d+)?)\s*亿元"),
-        ("ROE", ind_map.get("roe"), "pct", r"(?:ROE|净资产收益率)[^。；;\n]{0,20}?([-+]?\d+(?:\.\d+)?)\s*%"),
-        ("毛利率", ind_map.get("gross_margin"), "pct", r"毛利率[^。；;\n]{0,20}?([-+]?\d+(?:\.\d+)?)\s*%"),
-        ("资产负债率", ind_map.get("debt_ratio"), "pct", r"资产负债率[^。；;\n]{0,20}?([-+]?\d+(?:\.\d+)?)\s*%"),
+        ("营业收入", (fin_items.get("revenue") or {}).get("current") or (fin_items.get("total_revenue") or {}).get("current"), "yi", rf"营业收入[^。；;\n]{{0,26}}?{yi_pat}"),
+        ("净利润", (fin_items.get("net_profit") or {}).get("current"), "yi", rf"(?<!归母)净利润[^。；;\n]{{0,26}}?{yi_pat}"),
+        ("归母净利润", (fin_items.get("parent_net_profit") or {}).get("current"), "yi", rf"归母净利润[^。；;\n]{{0,26}}?{yi_pat}"),
+        ("经营现金流", (fin_items.get("operating_cash_flow") or {}).get("current"), "yi", rf"经营(?:活动)?现金流(?:量净额)?[^。；;\n]{{0,26}}?{yi_pat}"),
+        ("ROE", ind_map.get("roe"), "pct", r"(?:ROE|净资产收益率)[^。；;\n]{0,22}?([-+]?\d+(?:\.\d+)?)\s*%"),
+        ("毛利率", ind_map.get("gross_margin"), "pct", r"毛利率[^。；;\n]{0,22}?([-+]?\d+(?:\.\d+)?)\s*%"),
+        ("资产负债率", ind_map.get("debt_ratio"), "pct", r"资产负债率[^。；;\n]{0,22}?([-+]?\d+(?:\.\d+)?)\s*%"),
     ]
 
     details = []
@@ -263,9 +266,9 @@ def verify_analysis_citations(
         m = re.search(pattern, text)
         if not m:
             continue
-        cited_val = float(m.group(1))
+        cited_val = float(m.group(1).replace(",", ""))
         expected = round(truth / 1e8, 2) if kind == "yi" else round(float(truth), 2)
-        unit = "亿元" if kind == "yi" else "%"
+        unit = u_yi if kind == "yi" else "%"
         tol = max(abs(expected) * 0.05, 0.5 if kind == "yi" else 0.8)
         ok = abs(cited_val - expected) <= tol
         checked_metrics += 1

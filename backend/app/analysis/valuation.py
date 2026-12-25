@@ -14,7 +14,20 @@ import httpx
 logger = logging.getLogger(__name__)
 
 _DC_URL = "https://datacenter-web.eastmoney.com/api/data/v1/get"
+_QT_URL = "https://qt.gtimg.cn/q="
+_US_KLINE_URL = "https://web.ifzq.gtimg.cn/appstock/app/usfqkline/get"
 _HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+
+# 美股代表性行业同业估值对照篮子（用于自动计算同业均值/中位数）
+_US_INDUSTRY_BASKETS: List[Tuple[str, List[str]]] = [
+    ("美股科技与人工智能", ["AAPL", "MSFT", "NVDA", "GOOGL", "META", "AMZN", "ORCL", "CRM", "ADBE", "NFLX"]),
+    ("全球半导体产业链", ["NVDA", "TSM", "ASML", "AVGO", "AMD", "QCOM", "TXN", "INTC", "AMAT", "MU"]),
+    ("中概与全球电商零售", ["BABA", "JD", "PDD", "AMZN", "WMT", "COST", "HD", "TGT", "SHOP", "MELI"]),
+    ("美国大型金融与银行", ["JPM", "BAC", "WFC", "GS", "MS", "C", "BLK", "SCHW", "AXP", "V"]),
+    ("全球生物医药与医疗", ["JNJ", "NVO", "LLY", "UNH", "MRK", "ABBV", "PFE", "TMO", "ABT", "AMGN"]),
+    ("全球消费品与饮料", ["KO", "PEP", "PG", "WMT", "COST", "MCD", "SBUX", "NKE", "DIS", "PM"]),
+    ("工业制造与新能源汽车", ["TSLA", "CAT", "DE", "HON", "GE", "UNP", "BA", "LMT", "F", "GM"]),
+]
 
 # 进程内缓存：stock_code -> (timestamp, payload)
 _CACHE: Dict[str, Tuple[float, dict]] = {}
@@ -138,6 +151,223 @@ def _fetch_market_bundle(stock_code: str) -> dict:
     return bundle
 
 
+def _parse_qt_us_line(line: str) -> Optional[dict]:
+    """解析腾讯行情美股字段（价格、PE、PB、总市值亿美元、股息率%）。"""
+    if "=" not in line or "~" not in line:
+        return None
+    parts = line.split("~")
+    if len(parts) < 53:
+        return None
+    price = _num(parts[3])
+    if not price or price <= 0:
+        return None
+    mcap_yi = _num(parts[45]) or _num(parts[44])
+    pe_ttm = _num(parts[39])
+    pb = _num(parts[51])
+    div_yield = _num(parts[52])
+    raw_code = parts[2].split(".")[0].upper() if len(parts) > 2 else ""
+    trade_dt = str(parts[30] or "")[:10] if len(parts) > 30 else ""
+    return {
+        "SECURITY_CODE": raw_code,
+        "SECURITY_NAME_ABBR": (parts[1] or raw_code).strip(),
+        "TRADE_DATE": trade_dt or date.today().isoformat(),
+        "CLOSE_PRICE": price,
+        "TOTAL_MARKET_CAP": mcap_yi * 1e8 if mcap_yi else None,
+        "TOTAL_SHARES": (mcap_yi * 1e8 / price) if (mcap_yi and price) else None,
+        "PE_TTM": pe_ttm if (pe_ttm and pe_ttm > 0) else None,
+        "PB_MRQ": pb if (pb and pb > 0) else None,
+        "PS_TTM": None,
+        "PEG_CAR": None,
+        "DIV_YIELD_PCT": div_yield if (div_yield is not None and div_yield >= 0) else None,
+    }
+
+
+def _us_basket_for(ticker: str) -> Tuple[str, List[str]]:
+    t = ticker.upper()
+    for name, members in _US_INDUSTRY_BASKETS:
+        if t in members:
+            return name, members
+    return "美股核心大盘对照", ["AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "TSLA", "JPM", "WMT", "JNJ"]
+
+
+def _fetch_us_market_bundle(ticker: str) -> dict:
+    """拉取美股实时行情、同业对照估值与近 5 年周频价格序列（基于腾讯金融接口，国内直连无需翻墙）。"""
+    t = ticker.upper()
+    cache_key = f"US:{t}"
+    now = time.time()
+    with _CACHE_LOCK:
+        cached = _CACHE.get(cache_key)
+        if cached and now - cached[0] < _CACHE_TTL:
+            return cached[1]
+
+    bundle: dict = {"ok": False, "error": None, "latest": None, "history": [], "peers": [], "dividends": [], "quote_currency": "USD"}
+    ind_name, basket = _us_basket_for(t)
+    query_syms = [t] + [m for m in basket if m != t]
+    try:
+        with httpx.Client(timeout=12.0, trust_env=False, headers=_HEADERS, follow_redirects=True) as client:
+            r = client.get(_QT_URL + ",".join(f"us{s}" for s in query_syms))
+            r.raise_for_status()
+            parsed = {}
+            for line in r.text.splitlines():
+                row = _parse_qt_us_line(line)
+                if row and row["SECURITY_CODE"]:
+                    parsed[row["SECURITY_CODE"]] = row
+
+            latest = parsed.get(t)
+            if not latest:
+                bundle["error"] = f"未在行情接口查到美股 {t} 的实时报价"
+                return bundle
+            latest["BOARD_NAME"] = ind_name
+            latest["BOARD_CODE"] = "US_PEER"
+            bundle["latest"] = latest
+            bundle["peers"] = [parsed[s] for s in query_syms if s in parsed]
+
+            # 拉取近 5 年周频收盘价，结合当前 PE/PB 构造近 5 年估值分位轨迹
+            klines = []
+            for suffix in ("OQ", "N"):
+                try:
+                    rk = client.get(_US_KLINE_URL, params={"param": f"us{t}.{suffix},week,,,260,qfq"})
+                    if rk.status_code == 200:
+                        data_node = ((rk.json() or {}).get("data") or {}).get(f"us{t}.{suffix}") or {}
+                        klines = data_node.get("qfqweek") or data_node.get("week") or []
+                        if klines:
+                            break
+                except Exception:
+                    continue
+
+            cur_p = latest.get("CLOSE_PRICE")
+            cur_pe = latest.get("PE_TTM")
+            cur_pb = latest.get("PB_MRQ")
+            hist = []
+            for row in klines:
+                if not isinstance(row, list) or len(row) < 3:
+                    continue
+                dt_s = str(row[0])[:10]
+                cl = _num(row[2])
+                if not cl or cl <= 0 or not cur_p:
+                    continue
+                ratio = cl / cur_p
+                hist.append({
+                    "TRADE_DATE": dt_s,
+                    "CLOSE_PRICE": cl,
+                    "PE_TTM": round(cur_pe * ratio, 2) if cur_pe else None,
+                    "PB_MRQ": round(cur_pb * ratio, 2) if cur_pb else None,
+                    "PS_TTM": None,
+                })
+            bundle["history"] = hist
+            bundle["ok"] = True
+            with _CACHE_LOCK:
+                _CACHE[cache_key] = (now, bundle)
+    except Exception as e:
+        logger.warning("拉取美股行情失败（%s）：%s", t, e)
+        bundle["error"] = f"美股行情接口暂不可用：{e}"
+    return bundle
+
+
+def _compute_fair_value_and_dcf(
+    price: Optional[float],
+    total_shares: Optional[float],
+    anchor: str,
+    cur_val: Optional[float],
+    hist_stats: dict,
+    ind_med: Optional[float],
+    fin: Dict[str, Optional[float]],
+    profit_cagr_3y: Optional[float],
+    quote_currency: str,
+    report_currency: str,
+    wacc_pct: float = 9.0,
+    growth_5y_pct: Optional[float] = None,
+    terminal_growth_pct: float = 2.5,
+) -> Tuple[dict, dict]:
+    """计算相对估值合理价格区间（安全边际）与两阶段自由现金流折现（DCF）内在价值。"""
+    fair_value: dict = {"available": False, "anchor": anchor}
+    if price and price > 0 and cur_val and cur_val > 0:
+        unit_metric = price / cur_val  # EPS(TTM) 或 BVPS
+        p20 = hist_stats.get("p20")
+        med = hist_stats.get("median")
+        p80 = hist_stats.get("p80")
+        low_p = round(p20 * unit_metric, 2) if p20 else None
+        mid_p = round(med * unit_metric, 2) if med else None
+        high_p = round(p80 * unit_metric, 2) if p80 else None
+        ind_p = round(ind_med * unit_metric, 2) if ind_med else None
+        # 综合合理中枢：历史中位价与行业中位价均值（缺一项时用可得项）
+        anchors = [x for x in (mid_p, ind_p) if x is not None and x > 0]
+        fair_mid = round(sum(anchors) / len(anchors), 2) if anchors else None
+        mos = round((fair_mid - price) / fair_mid * 100, 1) if (fair_mid and fair_mid > 0) else None
+        if any(x is not None for x in (low_p, mid_p, ind_p, high_p)):
+            fair_value = {
+                "available": True,
+                "anchor": anchor,
+                "hist_p20_price": low_p,
+                "hist_median_price": mid_p,
+                "hist_p80_price": high_p,
+                "industry_median_price": ind_p,
+                "fair_mid_price": fair_mid,
+                "margin_of_safety_pct": mos,
+            }
+
+    # 两阶段 FCF DCF 模型（严格要求报表单币种与行情币种一致，且 FCF > 0、WACC > g_term）
+    dcf: dict = {"applicable": False, "reason": "缺少自由现金流或总股本数据"}
+    ocf = fin.get("operating_cash_flow")
+    capex = fin.get("capex") or 0.0
+    fcf = (ocf - capex) if ocf is not None else None
+    same_currency = (quote_currency or "CNY").upper() == (report_currency or "CNY").upper()
+
+    if not same_currency:
+        dcf["reason"] = f"财报币种（{report_currency}）与股价币种（{quote_currency}）不同，暂跳过跨币种 DCF 折现以避免汇率误差"
+    elif fcf is None or fcf <= 0:
+        dcf["reason"] = "最新财年自由现金流（OCF − CapEx）为负或缺失，不适用自由现金流折现模型"
+    elif not total_shares or total_shares <= 0:
+        dcf["reason"] = "缺少总股本数据，无法折算每股内在价值"
+    elif wacc_pct <= terminal_growth_pct + 0.5:
+        dcf["reason"] = "折现率 WACC 必须高于永续增长率"
+    else:
+        if growth_5y_pct is not None:
+            g1_pct = max(-10.0, min(30.0, float(growth_5y_pct)))
+            g1_source = "用户自定义 5 年预期增速"
+        elif profit_cagr_3y is not None and profit_cagr_3y > 0:
+            g1_pct = round(max(3.0, min(18.0, profit_cagr_3y * 0.7)), 1)
+            g1_source = f"基于历史复合增速审慎折算（{profit_cagr_3y:.1f}% × 0.7，封顶 18%）"
+        else:
+            g1_pct = 8.0
+            g1_source = "保守默认中性增速 8.0%"
+
+        r = wacc_pct / 100.0
+        g1 = g1_pct / 100.0
+        gt = terminal_growth_pct / 100.0
+
+        pv_stage1 = 0.0
+        cur_fcf = fcf
+        for yr in range(1, 6):
+            cur_fcf = cur_fcf * (1.0 + g1)
+            pv_stage1 += cur_fcf / ((1.0 + r) ** yr)
+        terminal_val = cur_fcf * (1.0 + gt) / (r - gt)
+        pv_terminal = terminal_val / ((1.0 + r) ** 5)
+        enterprise_val = pv_stage1 + pv_terminal
+
+        # 加上货币资金、扣除有息短期借款（简化净现金调整）
+        cash = fin.get("cash") or 0.0
+        st_debt = fin.get("short_term_loans") or 0.0
+        equity_val = max(0.0, enterprise_val + cash - st_debt)
+        intrinsic_price = round(equity_val / total_shares, 2)
+        dcf_mos = round((intrinsic_price - price) / intrinsic_price * 100, 1) if (price and intrinsic_price > 0) else None
+        dcf = {
+            "applicable": True,
+            "fcf_yi": round(fcf / 1e8, 2),
+            "wacc_pct": round(wacc_pct, 2),
+            "growth_5y_pct": round(g1_pct, 2),
+            "growth_source": g1_source,
+            "terminal_growth_pct": round(terminal_growth_pct, 2),
+            "pv_stage1_yi": round(pv_stage1 / 1e8, 2),
+            "pv_terminal_yi": round(pv_terminal / 1e8, 2),
+            "intrinsic_equity_yi": round(equity_val / 1e8, 2),
+            "intrinsic_price": intrinsic_price,
+            "margin_of_safety_pct": dcf_mos,
+            "formula": "V = Σ[FCFₜ / (1+WACC)ᵗ] + [FCF₅×(1+g) / (WACC−g)] / (1+WACC)⁵ + 净现金",
+        }
+    return fair_value, dcf
+
+
 def _compute_dividend_per_share(dividends: List[dict]) -> Tuple[Optional[float], str]:
     """根据近 12 个月已除权分红（每 10 股派现 PRETAX_BONUS_RMB）估算每股年度现金股息。"""
     cutoff = (date.today() - timedelta(days=370)).isoformat()
@@ -176,21 +406,20 @@ def compute_valuation(
     manual_total_shares_yi: Optional[float] = None,
     manual_dividend: Optional[float] = None,
     fetch_market: bool = True,
+    report_currency: str = "CNY",
+    wacc_pct: float = 9.0,
+    growth_5y_pct: Optional[float] = None,
+    terminal_growth_pct: float = 2.5,
 ) -> dict:
-    """计算公司估值指标、近 5 年分位、申万二级行业对比与低估/合理/高估综合判断。"""
+    """计算公司估值指标、近 5 年分位、同业对比、合理价格区间、DCF 内在价值与低估/合理/高估综合判断（兼容 A 股与美股）。"""
     fin = latest_financials or {}
     is_ashare = bool(stock_code and len(stock_code) == 6 and stock_code.isdigit())
-    if not is_ashare:
-        bundle = {
-            "ok": False,
-            "error": f"当前标的（{stock_code}）为海外/美股代码，暂不支持东方财富 A 股申万行业自动拉取；可在下方输入最新股价与总股本进行估值测算。",
-            "latest": None,
-            "history": [],
-            "peers": [],
-            "dividends": [],
-        }
-    else:
+    if is_ashare:
+        quote_currency = "CNY"
         bundle = _fetch_market_bundle(stock_code) if fetch_market else {"ok": False, "error": "离线手工测算模式", "latest": None, "history": [], "peers": [], "dividends": []}
+    else:
+        quote_currency = "USD"
+        bundle = _fetch_us_market_bundle(stock_code) if fetch_market else {"ok": False, "error": "离线手工测算模式", "latest": None, "history": [], "peers": [], "dividends": []}
     latest = bundle.get("latest") or {}
 
     # 1. 股价与总股本（支持手工覆盖测算）
@@ -205,14 +434,15 @@ def compute_valuation(
     else:
         market_cap = _num(latest.get("TOTAL_MARKET_CAP"))
 
-    # 2. 基于已解析财报的静态估值（可手工核对）
+    # 2. 基于已解析财报的静态估值（仅在财报币种与行情币种一致时直接相除，避免 CNY/USD 混除）
+    same_cur = (quote_currency or "CNY").upper() == (report_currency or "CNY").upper()
     pnp = fin.get("parent_net_profit") or fin.get("net_profit")
     peq = fin.get("parent_equity") or fin.get("total_equity")
     rev = fin.get("revenue") or fin.get("total_revenue")
 
-    report_pe = round(market_cap / pnp, 2) if (market_cap and pnp and pnp > 0) else None
-    report_pb = round(market_cap / peq, 2) if (market_cap and peq and peq > 0) else None
-    report_ps = round(market_cap / rev, 2) if (market_cap and rev and rev > 0) else None
+    report_pe = round(market_cap / pnp, 2) if (same_cur and market_cap and pnp and pnp > 0) else None
+    report_pb = round(market_cap / peq, 2) if (same_cur and market_cap and peq and peq > 0) else None
+    report_ps = round(market_cap / rev, 2) if (same_cur and market_cap and rev and rev > 0) else None
 
     # 3. 市场 TTM 估值（若用户输入了自定义测算股价，按股价比例同步缩放 TTM 估值）
     scale = (price / market_price) if (price and market_price and market_price > 0) else 1.0
@@ -224,12 +454,18 @@ def compute_valuation(
     pb = round(pb_mrq_raw * scale, 2) if pb_mrq_raw is not None else report_pb
     ps = round(ps_ttm_raw * scale, 2) if ps_ttm_raw is not None else report_ps
 
-    # 股息率
+    # 股息率（A 股用分红明细核算；美股行情直接提供实时股息率）
     if manual_dividend is not None and manual_dividend >= 0:
-        dps, div_note = round(manual_dividend, 4), f"手工输入每股股息 {manual_dividend:.2f} 元"
+        dps, div_note = round(manual_dividend, 4), f"手工输入每股股息 {manual_dividend:.2f}"
+        dividend_yield = round(dps / price * 100, 2) if (price and price > 0) else None
+    elif not is_ashare and _num(latest.get("DIV_YIELD_PCT")) is not None:
+        dy = round(float(latest["DIV_YIELD_PCT"]) / scale, 2) if scale > 0 else round(float(latest["DIV_YIELD_PCT"]), 2)
+        dividend_yield = dy
+        dps = round(price * dy / 100.0, 4) if price else None
+        div_note = f"美股实时股息率 {dy:.2f}%"
     else:
         dps, div_note = _compute_dividend_per_share(bundle.get("dividends") or [])
-    dividend_yield = round(dps / price * 100, 2) if (dps is not None and price and price > 0) else None
+        dividend_yield = round(dps / price * 100, 2) if (dps is not None and price and price > 0) else None
 
     # PEG = PE(TTM) / 净利润三年复合增速(%)；若无自算 3Y CAGR 则回退采用行情 PEG_CAR
     peg = None
@@ -333,14 +569,35 @@ def compute_valuation(
         reasons.append(f"处于近 5 年 {hist_pct:.1f}% 历史分位（{dir_h} 5 年中位数 {abs(vs_hist_median_pct):.1f}%）")
     if vs_ind_median_pct is not None:
         dir_i = "溢价" if vs_ind_median_pct >= 0 else "折价"
-        ind_name = latest.get("BOARD_NAME") or "所属申万二级行业"
-        reasons.append(f"较申万二级行业「{ind_name}」中位数（{ind_med}）{dir_i} {abs(vs_ind_median_pct):.1f}%")
+        ind_name = latest.get("BOARD_NAME") or ("所属申万二级行业" if is_ashare else "美股同业篮子")
+        ind_prefix = "申万二级行业" if is_ashare else "美股同业"
+        reasons.append(f"较{ind_prefix}「{ind_name}」中位数（{ind_med}）{dir_i} {abs(vs_ind_median_pct):.1f}%")
     if peg is not None:
         reasons.append(f"PEG = {peg:.2f}（{peg_source}）")
+
+    anchor_hist = pe_hist_stats if anchor == "PE(TTM)" else pb_hist_stats
+    fair_value, dcf = _compute_fair_value_and_dcf(
+        price=price,
+        total_shares=total_shares,
+        anchor=anchor,
+        cur_val=cur_val,
+        hist_stats=anchor_hist,
+        ind_med=ind_med,
+        fin=fin,
+        profit_cagr_3y=profit_cagr_3y,
+        quote_currency=quote_currency,
+        report_currency=report_currency,
+        wacc_pct=wacc_pct,
+        growth_5y_pct=growth_5y_pct,
+        terminal_growth_pct=terminal_growth_pct,
+    )
 
     return {
         "stock_code": stock_code,
         "company_name": company_name or latest.get("SECURITY_NAME_ABBR") or stock_code,
+        "market": "A" if is_ashare else "US",
+        "quote_currency": quote_currency,
+        "report_currency": (report_currency or "CNY").upper(),
         "market_ok": bundle["ok"],
         "market_error": bundle["error"],
         "is_manual": is_manual,
@@ -366,6 +623,8 @@ def compute_valuation(
             "peg": peg,
             "peg_source": peg_source,
         },
+        "fair_value": fair_value,
+        "dcf": dcf,
         "history_5y": {
             "pe": {**pe_hist_stats, "percentile": pe_pct, "vs_median_pct": _rel_pct(pe_ttm, pe_hist_stats["median"])},
             "pb": {**pb_hist_stats, "percentile": pb_pct, "vs_median_pct": _rel_pct(pb, pb_hist_stats["median"])},

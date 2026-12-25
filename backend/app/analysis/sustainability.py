@@ -15,18 +15,34 @@ def _growth(cur: Optional[float], prev: Optional[float]) -> Optional[float]:
     return round((cur - prev) / abs(prev) * 100, 2)
 
 
+_CUR_YI = {
+    "CNY": "亿元",
+    "USD": "亿美元",
+    "HKD": "亿港元",
+    "EUR": "亿欧元",
+    "TWD": "亿新台币",
+    "JPY": "亿日元",
+    "GBP": "亿英镑",
+    "DKK": "亿丹麦克朗",
+}
+
+
 def evaluate_sustainability(
     stock_code: str,
     company_name: Optional[str],
     merged_by_year: Dict[int, Dict[str, Optional[float]]],
     citations: Optional[Dict[int, dict]] = None,
+    currency: str = "CNY",
+    is_financial: bool = False,
 ) -> dict:
-    """对最近 3~5 年财务数据评估盈利可持续性。
+    """对最近 3~5 年财务数据评估盈利可持续性（支持多币种与金融业特性适配）。
 
     merged_by_year: {year: {item_key: float_in_yuan}}
     citations: {year: {"report_id": int, "source_desc": str}}
     """
     citations = citations or {}
+    currency_norm = (currency or "CNY").upper()
+    u_yi = _CUR_YI.get(currency_norm, "亿元")
     years = sorted(merged_by_year)
     recent_years = years[-5:]  # 最多取最近 5 年
 
@@ -57,6 +73,7 @@ def evaluate_sustainability(
             "gross_margin": ind.get("gross_margin"),
             "net_margin": ind.get("net_margin"),
             "roe": ind.get("roe"),
+            "report_id": citations.get(y, {}).get("report_id"),
             "citation": citations.get(y, {}).get("source_desc", f"{y}年财报数据"),
         })
 
@@ -84,7 +101,7 @@ def evaluate_sustainability(
     pos_profit_cnt = sum(1 for x in profits if x > 0)
     if profits and pos_profit_cnt == len(profits):
         s1, st1 = 25, "pass"
-        d1 = f"近 {len(profits)} 年净利润持续为正（最新 {profits[-1] / 1e8:.2f} 亿元），无亏损年度。"
+        d1 = f"近 {len(profits)} 年净利润持续为正（最新 {profits[-1] / 1e8:.2f} {u_yi}），无亏损年度。"
     elif pos_profit_cnt >= max(1, len(profits) - 1):
         s1, st1 = 12, "warn"
         d1 = f"近 {len(profits)} 年中有 {pos_profit_cnt} 年盈利，存在阶段性业绩波动。"
@@ -111,7 +128,7 @@ def evaluate_sustainability(
     score += s2
     checks.append({"dimension": "营收与利润匹配度", "score": s2, "max_score": 25, "status": st2, "detail": d2})
 
-    # 维度 3：利润与经营现金流匹配度（30 分，核心防“纸面富贵”）
+    # 维度 3：利润与经营现金流匹配度（30 分，核心防“纸面富贵”；银行存贷款波动特殊豁免）
     cum_np = sum(w["net_profit"] for w in window if w["net_profit"] is not None)
     cum_ocf = sum(w["operating_cash_flow"] for w in window if w["operating_cash_flow"] is not None)
     cum_ratio = round(cum_ocf / cum_np, 2) if (cum_np and cum_np > 0 and any(w["operating_cash_flow"] is not None for w in window)) else None
@@ -119,6 +136,9 @@ def evaluate_sustainability(
     if cum_ratio is not None and cum_ratio >= 0.9 and ocf_pos_cnt == len(window):
         s3, st3 = 30, "pass"
         d3 = f"近 {len(window)} 年累计经营现金流 / 累计净利润 = {cum_ratio:.2f} 倍，且每年经营现金流均为正，利润含金量高。"
+    elif is_financial and profits and pos_profit_cnt == len(profits):
+        s3, st3 = 22, "pass"
+        d3 = f"金融类企业经营现金流受存贷款及同业资金净变动影响较大（累计净现比 {cum_ratio if cum_ratio is not None else '—'}），结合持续盈利能力判定为稳健。"
     elif cum_ratio is not None and cum_ratio >= 0.6:
         s3, st3 = 18, "warn"
         d3 = f"近 {len(window)} 年累计净现比为 {cum_ratio:.2f} 倍，现金回款尚可但与利润匹配度一般。"
@@ -133,12 +153,16 @@ def evaluate_sustainability(
     roes = [w["roe"] for w in window if w["roe"] is not None]
     gm_std = round(pstdev(gms), 2) if len(gms) >= 2 else 0.0
     avg_roe = round(sum(roes) / len(roes), 2) if roes else None
-    if avg_roe is not None and avg_roe >= 12 and gm_std <= 3.0:
+    if avg_roe is not None and avg_roe >= 12 and (is_financial or gm_std <= 3.0):
         s4, st4 = 20, "pass"
-        d4 = f"近 {len(window)} 年平均 ROE 为 {avg_roe:.2f}%，毛利率标准差仅 {gm_std:.2f}%，盈利护城河稳固。"
-    elif avg_roe is not None and avg_roe >= 6 and gm_std <= 6.0:
+        d4 = (
+            f"近 {len(window)} 年平均 ROE 为 {avg_roe:.2f}%（金融业不适用毛利率），盈利护城河稳固。"
+            if is_financial
+            else f"近 {len(window)} 年平均 ROE 为 {avg_roe:.2f}%，毛利率标准差仅 {gm_std:.2f}%，盈利护城河稳固。"
+        )
+    elif avg_roe is not None and avg_roe >= 6 and (is_financial or gm_std <= 6.0):
         s4, st4 = 12, "warn"
-        d4 = f"近 {len(window)} 年平均 ROE 为 {avg_roe:.2f}%，毛利率波动标准差 {gm_std:.2f}%，盈利稳定性中等。"
+        d4 = f"近 {len(window)} 年平均 ROE 为 {avg_roe:.2f}%，盈利稳定性中等。"
     else:
         s4, st4 = 4, "fail"
         d4 = f"平均 ROE（{avg_roe if avg_roe is not None else '—'}%）偏低或毛利率波动较大（标准差 {gm_std:.2f}%），周期性较强。"
@@ -155,6 +179,8 @@ def evaluate_sustainability(
     return {
         "stock_code": stock_code,
         "company_name": company_name,
+        "currency": currency_norm,
+        "is_financial": is_financial,
         "years": recent_years,
         "enough_years": enough_years,
         "cagr_span_years": span,
@@ -168,7 +194,7 @@ def evaluate_sustainability(
         "summary": (
             f"基于 {recent_years[0]}–{recent_years[-1]} 年共 {len(recent_years)} 个年度财报数据评估，"
             f"{company_name or stock_code} 盈利可持续性综合得分 {score}/100，判定为「{verdict}」。"
-            + ("" if enough_years else "（提示：当前样本不足 3 个完整年度，建议通过“巨潮资讯自动获取”补齐近 3～5 年年报以提高结论置信度。）")
+            + ("" if enough_years else "（提示：当前样本不足 3 个完整年度，建议通过“在线一键获取”补齐近 3～5 年年报以提高结论置信度。）")
         ) if recent_years else "暂无足够年度数据。",
         "checks": checks,
         "series": series,

@@ -78,7 +78,7 @@
             <div v-if="viewMode === 'image' && preview.image_data_url" class="pdf-img-wrap">
               <img :src="preview.image_data_url" :alt="`第 ${currentPage} 页`" class="pdf-page-img" />
             </div>
-            <pre v-else class="pdf-text-box">{{ preview.text || '（该页未提取到纯文本，请切换原件扫描图查看）' }}</pre>
+            <pre v-else class="pdf-text-box" v-html="highlightedTextHtml"></pre>
           </template>
         </div>
       </aside>
@@ -87,7 +87,7 @@
 </template>
 
 <script setup>
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { getReportPagePreview, openReportPdf } from '../api/client'
 
 const props = defineProps({
@@ -107,6 +107,28 @@ const viewMode = ref('image')
 const loading = ref(false)
 const err = ref('')
 const preview = ref(null)
+
+const highlightedTextHtml = computed(() => {
+  const raw = preview.value?.text || '（该页未提取到纯文本，请切换原件扫描图查看）'
+  const escaped = raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+  const kw = (kwInput.value || '').trim()
+  if (!kw || kw.length < 2) return escaped
+  const terms = kw
+    .split(/[\s,，、/]+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2)
+    .slice(0, 6)
+  if (!terms.length) return escaped
+  const pat = terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')
+  try {
+    return escaped.replace(new RegExp(`(${pat})`, 'gi'), '<mark class="text-hl">$1</mark>')
+  } catch {
+    return escaped
+  }
+})
 
 function close() {
   emit('close')
@@ -198,6 +220,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 .pdf-drawer-title {
   font-size: 15px;
   font-weight: 700;
+}
+:deep(.text-hl) {
+  background: #fde047;
+  color: #111827;
+  padding: 0 2px;
+  border-radius: 3px;
 }
 .hl-badge {
   display: inline-block;

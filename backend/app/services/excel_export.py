@@ -6,7 +6,19 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
+from ..llm import service as llm
 from ..models import Report
+
+_CUR_YI_MAP = {
+    "CNY": "亿元",
+    "USD": "亿美元",
+    "HKD": "亿港元",
+    "EUR": "亿欧元",
+    "TWD": "亿新台币",
+    "JPY": "亿日元",
+    "GBP": "亿英镑",
+    "DKK": "亿丹麦克朗",
+}
 
 _HEADER_FILL = PatternFill("solid", fgColor="1E3A8A")
 _SUBHEADER_FILL = PatternFill("solid", fgColor="EFF6FF")
@@ -56,8 +68,10 @@ def _to_yi(v: Any):
 
 
 def build_report_xlsx(report: Report) -> bytes:
-    """生成包含 4 个专业 Sheet 的 .xlsx 财务分析工作簿。"""
+    """生成包含 5 个专业 Sheet 的 .xlsx 财务分析工作簿（兼容多币种与 AI 研报核验）。"""
     wb = Workbook()
+    currency = ((report.financials or {}).get("currency") or "CNY").upper()
+    yi_unit = _CUR_YI_MAP.get(currency, "亿元")
 
     # ------------------------------------------------------------------
     # Sheet 1: 概览与风险
@@ -177,7 +191,7 @@ def build_report_xlsx(report: Report) -> bytes:
     # Sheet 2: 三大财务报表
     # ------------------------------------------------------------------
     ws2 = wb.create_sheet("三大财务报表")
-    ws2.append(["报表类型", "会计科目", "本期金额(亿元)", "上期金额(亿元)", "同比变动(%)", "来源页码", "提取方式"])
+    ws2.append(["报表类型", "会计科目", f"本期金额({yi_unit})", f"上期金额({yi_unit})", "同比变动(%)", "来源页码", "提取方式"])
     _style_header(ws2, 1, 7)
     ws2.freeze_panes = "A2"
     st_names = {"balance": "资产负债表", "income": "利润表", "cashflow": "现金流量表"}
@@ -284,16 +298,58 @@ def build_report_xlsx(report: Report) -> bytes:
     ws4.append(["关联方名称", "关联关系", "交易内容与金额", "引用页码"])
     _style_header(ws4, r_rp + 1, 4)
     for rp in bp.get("related_parties") or []:
+        rel = rp.get("relationship") or rp.get("relation") or ""
+        tx = rp.get("transaction_type") or rp.get("transaction") or ""
+        amt = rp.get("amount") or ""
         ws4.append([
             rp.get("name", ""),
-            rp.get("relation", ""),
-            f"{rp.get('transaction', '')} {rp.get('amount', '')}".strip(),
+            rel,
+            f"{tx} {amt}".strip(),
             f"第{rp['page']}页" if rp.get("page") else "—",
         ])
         for c in range(1, 5):
             ws4.cell(ws4.max_row, c).border = _BORDER
             ws4.cell(ws4.max_row, c).font = _BODY_FONT
     _autofit(ws4, max_width=50)
+
+    # ------------------------------------------------------------------
+    # Sheet 5: AI 智能研报与防幻觉核验
+    # ------------------------------------------------------------------
+    ws5 = wb.create_sheet("AI研报与核验")
+    ws5.cell(1, 1, "AI 智能分析报告与引用一致性核验").font = _TITLE_FONT
+    ws5.merge_cells("A1:D1")
+    ws5.row_dimensions[1].height = 26
+
+    ver = llm.verify_analysis_citations(
+        report.analysis,
+        (report.financials or {}).get("items"),
+        (report.indicators or {}).get("items"),
+        report.page_count,
+        currency=currency,
+    )
+    ws5.cell(3, 1, "核验状态").font = _BOLD_FONT
+    ws5.cell(3, 2, ver.get("status", "unverified")).font = _BODY_FONT
+    ws5.cell(3, 3, "核验摘要").font = _BOLD_FONT
+    ws5.cell(3, 4, ver.get("summary", "")).font = _BODY_FONT
+    for c in range(1, 5):
+        ws5.cell(3, c).border = _BORDER
+        if c in (1, 3):
+            ws5.cell(3, c).fill = _SUBHEADER_FILL
+
+    ws5.cell(5, 1, "智能分析正文").font = _SECTION_FONT
+    row_a = 6
+    for para in (report.analysis or "尚未生成智能分析报告。").splitlines():
+        if not para.strip():
+            continue
+        cell = ws5.cell(row_a, 1, para.strip())
+        cell.font = _BODY_FONT
+        cell.alignment = Alignment(wrap_text=True, vertical="top")
+        ws5.merge_cells(start_row=row_a, start_column=1, end_row=row_a, end_column=4)
+        row_a += 1
+    ws5.column_dimensions["A"].width = 24
+    ws5.column_dimensions["B"].width = 22
+    ws5.column_dimensions["C"].width = 24
+    ws5.column_dimensions["D"].width = 58
 
     buf = io.BytesIO()
     wb.save(buf)

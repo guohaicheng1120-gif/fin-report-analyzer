@@ -69,6 +69,70 @@
 
         <!-- Tab 1: 概览与风险 -->
         <div v-if="activeTab === 'overview'">
+          <!-- 核心投资决策红绿灯速览卡（直击任务书核心：能否持续赚钱？股价是否偏贵？财务是否安全？） -->
+          <div class="decision-strip" v-if="report.stock_code">
+            <div class="decision-card" @click="switchTab('sustainability')">
+              <div class="decision-head">
+                <span class="decision-q">① 能否持续赚钱？</span>
+                <span
+                  class="badge"
+                  :class="sustainability ? (sustainability.level === 'high' ? 'badge-done' : sustainability.level === 'medium' ? 'badge-medium' : 'badge-high') : 'badge-low'"
+                >
+                  {{ sustainability ? `${sustainability.score}/100` : (susLoading ? '评估中…' : '点击评估') }}
+                </span>
+              </div>
+              <div class="decision-verdict">
+                {{ sustainability ? sustainability.verdict : '汇总近 3~5 年盈利与现金流匹配度' }}
+              </div>
+              <div class="decision-sub">
+                <template v-if="sustainability">
+                  {{ sustainability.years.length }} 年样本 · 营收复合增速 {{ fmtNum(sustainability.revenue_cagr, '%') }} · 累计净现比 {{ fmtNum(sustainability.cumulative_cash_to_profit, '倍') }}
+                </template>
+                <template v-else>查看盈利可持续性四维核查 →</template>
+              </div>
+            </div>
+
+            <div class="decision-card" @click="switchTab('valuation')">
+              <div class="decision-head">
+                <span class="decision-q">② 股价是否偏贵？</span>
+                <span
+                  class="badge"
+                  :class="valuation ? (valuation.assessment.rating_code === 'undervalued' ? 'badge-done' : valuation.assessment.rating_code === 'fair' ? 'badge-low' : valuation.assessment.rating_code === 'overvalued' ? 'badge-high' : 'badge-medium') : 'badge-low'"
+                >
+                  {{ valuation ? valuation.assessment.rating : (valLoading ? '拉取中…' : '点击估值') }}
+                </span>
+              </div>
+              <div class="decision-verdict">
+                <template v-if="valuation && valuation.quote?.price != null">
+                  现价 {{ fmtNum(valuation.quote.price, ` ${valBaseUnit}`) }} · PE {{ fmtNum(valuation.metrics.pe_ttm, 'x') }}
+                </template>
+                <template v-else>实时行情、近5年分位、同业与 DCF 估值</template>
+              </div>
+              <div class="decision-sub">
+                <template v-if="valuation">
+                  近5年 {{ fmtNum(valuation.assessment.hist_percentile, '%') }} 分位
+                  <span v-if="valuation.fair_value?.fair_mid_price"> · 合理中枢 {{ fmtNum(valuation.fair_value.fair_mid_price, ` ${valBaseUnit}`) }}</span>
+                </template>
+                <template v-else>查看相对估值区间与两阶段 DCF →</template>
+              </div>
+            </div>
+
+            <div class="decision-card" @click="switchTab('indicators')">
+              <div class="decision-head">
+                <span class="decision-q">③ 财务是否安全？</span>
+                <span class="badge" :class="altmanBadgeClass">
+                  {{ altmanZ?.applicable ? `Z″ = ${altmanZ.score}` : (isFinancialCompany ? '金融业豁免' : '核验完成') }}
+                </span>
+              </div>
+              <div class="decision-verdict">
+                {{ altmanZ?.applicable ? altmanZ.zone : (risks.filter(r => r.level === 'high').length ? `发现 ${risks.filter(r => r.level === 'high').length} 条高风险` : '整体财务稳健') }}
+              </div>
+              <div class="decision-sub">
+                恒等式通过 {{ checks.filter(c => c.passed === true).length }}/{{ checks.filter(c => c.passed !== null).length }} · 风险提示 {{ risks.length }} 条
+              </div>
+            </div>
+          </div>
+
           <div class="grid-4" style="margin-bottom:20px">
             <div class="kpi-card" v-for="k in kpis" :key="k.label">
               <div class="kpi-label">{{ k.label }}</div>
@@ -421,10 +485,10 @@
           </div>
         </div>
 
-        <!-- Tab 4: 估值分析（近5年分位 + 申万二级行业对比） -->
+        <!-- Tab 4: 估值分析（近5年分位 + 同业对比 + 合理价格区间 + 两阶段 DCF） -->
         <div v-if="activeTab === 'valuation'">
-          <div v-if="!report.stock_code" class="card muted">该财报未识别到 6 位 A 股股票代码，无法自动拉取估值行情。</div>
-          <div v-else-if="valLoading" class="card muted">正在拉取最新行情、近 5 年历史估值分位及申万二级行业对比数据…</div>
+          <div v-if="!report.stock_code" class="card muted">该财报未识别到股票代码，无法自动拉取估值行情。</div>
+          <div v-else-if="valLoading" class="card muted">正在拉取实时行情、近 5 年历史估值分位、同业对照及 DCF 折现数据…</div>
           <template v-else-if="valuation">
             <div v-if="valuation.market_error" class="alert alert-error">{{ valuation.market_error }}（可在下方手动输入股价与总股本进行测算）</div>
 
@@ -433,8 +497,9 @@
               <div style="display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap">
                 <div>
                   <div class="muted" style="margin-bottom:4px">
-                    所属申万二级行业：<strong>{{ valuation.industry_name }}</strong>（样本 {{ valuation.industry_peer_count }} 家）
+                    {{ valuation.market === 'US' ? '所属美股同业篮子' : '所属申万二级行业' }}：<strong>{{ valuation.industry_name }}</strong>（样本 {{ valuation.industry_peer_count }} 家）
                     <span v-if="valuation.trade_date"> · 行情截止：{{ valuation.trade_date }}</span>
+                    <span class="badge badge-low" style="margin-left:6px">{{ valuation.quote_currency || 'CNY' }}</span>
                   </div>
                   <div style="font-size:15px">{{ valuation.assessment.summary }}</div>
                 </div>
@@ -449,8 +514,8 @@
             <div class="grid-3" style="margin-bottom:20px">
               <div class="kpi-card">
                 <div class="kpi-label">总市值 / 股价</div>
-                <div class="kpi-value">{{ fmtNum(valuation.quote.market_cap_yi, ' 亿元') }}</div>
-                <div class="kpi-sub">股价 {{ fmtNum(valuation.quote.price, ' 元') }} × 总股本 {{ fmtNum(valuation.quote.total_shares_yi, ' 亿股') }}</div>
+                <div class="kpi-value">{{ fmtNum(valuation.quote.market_cap_yi, ` ${valYiUnit}`) }}</div>
+                <div class="kpi-sub">股价 {{ fmtNum(valuation.quote.price, ` ${valBaseUnit}`) }} × 总股本 {{ fmtNum(valuation.quote.total_shares_yi, ' 亿股') }}</div>
               </div>
               <div class="kpi-card">
                 <div class="kpi-label">市盈率 PE (TTM)</div>
@@ -479,6 +544,102 @@
               </div>
             </div>
 
+            <!-- 相对估值合理价格区间（安全边际） + 两阶段 DCF 自由现金流折现 -->
+            <div class="grid-2" style="margin-bottom:20px" v-if="valuation.fair_value?.available || valuation.dcf">
+              <div class="card" v-if="valuation.fair_value?.available" style="margin-bottom:0">
+                <div class="card-title">
+                  <span>🎯 相对估值合理价格区间（{{ valuation.fair_value.anchor }} 锚定）</span>
+                  <span
+                    v-if="valuation.fair_value.margin_of_safety_pct != null"
+                    class="badge"
+                    :class="valuation.fair_value.margin_of_safety_pct >= 10 ? 'badge-done' : valuation.fair_value.margin_of_safety_pct >= -10 ? 'badge-low' : 'badge-high'"
+                  >
+                    安全边际 {{ valuation.fair_value.margin_of_safety_pct > 0 ? '+' : '' }}{{ valuation.fair_value.margin_of_safety_pct }}%
+                  </span>
+                </div>
+                <div class="fv-grid">
+                  <div class="fv-cell">
+                    <div class="muted" style="font-size:12px">近5年 20% 低估线</div>
+                    <strong style="color:#059669">{{ fmtNum(valuation.fair_value.hist_p20_price, ` ${valBaseUnit}`) }}</strong>
+                  </div>
+                  <div class="fv-cell fv-mid">
+                    <div class="muted" style="font-size:12px">历史/行业合理中枢</div>
+                    <strong style="color:#1d4ed8">{{ fmtNum(valuation.fair_value.fair_mid_price, ` ${valBaseUnit}`) }}</strong>
+                  </div>
+                  <div class="fv-cell">
+                    <div class="muted" style="font-size:12px">近5年 80% 高估线</div>
+                    <strong style="color:#dc2626">{{ fmtNum(valuation.fair_value.hist_p80_price, ` ${valBaseUnit}`) }}</strong>
+                  </div>
+                </div>
+                <div v-if="fairPricePinPct != null" class="fv-bar-wrap">
+                  <div class="fv-bar">
+                    <div class="fv-zone-low"></div>
+                    <div class="fv-zone-fair"></div>
+                    <div class="fv-zone-high"></div>
+                    <div class="fv-pin" :style="{ left: `${fairPricePinPct}%` }" :title="`现价 ${valuation.quote.price}`">
+                      <span class="fv-pin-tag">现价 {{ valuation.quote.price }}</span>
+                    </div>
+                  </div>
+                  <div style="display:flex;justify-content:space-between;font-size:11px" class="muted">
+                    <span>低估区</span>
+                    <span>合理中枢 {{ valuation.fair_value.fair_mid_price }}</span>
+                    <span>高估区</span>
+                  </div>
+                </div>
+                <div class="muted" style="font-size:12px;margin-top:8px">
+                  历史中位数对应价 {{ fmtNum(valuation.fair_value.hist_median_price, ` ${valBaseUnit}`) }} · 同业中位数对应价 {{ fmtNum(valuation.fair_value.industry_median_price, ` ${valBaseUnit}`) }}
+                </div>
+              </div>
+
+              <div class="card" v-if="valuation.dcf" style="margin-bottom:0">
+                <div class="card-title">
+                  <span>📐 两阶段自由现金流折现模型（DCF）</span>
+                  <span
+                    v-if="valuation.dcf.applicable && valuation.dcf.margin_of_safety_pct != null"
+                    class="badge"
+                    :class="valuation.dcf.margin_of_safety_pct >= 10 ? 'badge-done' : valuation.dcf.margin_of_safety_pct >= -15 ? 'badge-low' : 'badge-high'"
+                  >
+                    DCF 空间 {{ valuation.dcf.margin_of_safety_pct > 0 ? '+' : '' }}{{ valuation.dcf.margin_of_safety_pct }}%
+                  </span>
+                </div>
+                <template v-if="valuation.dcf.applicable">
+                  <div class="fv-grid" style="margin-bottom:10px">
+                    <div class="fv-cell fv-mid">
+                      <div class="muted" style="font-size:12px">DCF 每股内在价值</div>
+                      <strong style="color:#1d4ed8;font-size:18px">{{ fmtNum(valuation.dcf.intrinsic_price, ` ${valBaseUnit}`) }}</strong>
+                    </div>
+                    <div class="fv-cell">
+                      <div class="muted" style="font-size:12px">内在股权总价值</div>
+                      <strong>{{ fmtNum(valuation.dcf.intrinsic_equity_yi, ` ${valYiUnit}`) }}</strong>
+                    </div>
+                    <div class="fv-cell">
+                      <div class="muted" style="font-size:12px">基期自由现金流</div>
+                      <strong>{{ fmtNum(valuation.dcf.fcf_yi, ` ${valYiUnit}`) }}</strong>
+                    </div>
+                  </div>
+                  <div class="dcf-params no-print">
+                    <label>
+                      <span>WACC(%)</span>
+                      <input v-model.number="dcfParams.wacc" type="number" step="0.5" min="5" max="18" class="dcf-input" />
+                    </label>
+                    <label>
+                      <span>5年增速(%)</span>
+                      <input v-model.number="dcfParams.growth_5y" type="number" step="0.5" min="-5" max="25" class="dcf-input" :placeholder="String(valuation.dcf.growth_5y_pct)" />
+                    </label>
+                    <label>
+                      <span>永续增速(%)</span>
+                      <input v-model.number="dcfParams.terminal_growth" type="number" step="0.2" min="0" max="5" class="dcf-input" />
+                    </label>
+                    <button type="button" class="btn btn-primary btn-sm" @click="loadValuation(true)">重新折现</button>
+                  </div>
+                  <div class="muted" style="font-size:11.5px;margin-top:8px;line-height:1.45">
+                    假设：WACC = {{ valuation.dcf.wacc_pct }}%、前 5 年 FCF 增速 = {{ valuation.dcf.growth_5y_pct }}%（{{ valuation.dcf.growth_source }}）、永续增速 = {{ valuation.dcf.terminal_growth_pct }}%。
+                  </div>
+                </template>
+                <div v-else class="muted" style="padding:18px 0">{{ valuation.dcf.reason }}</div>
+              </div>
+            </div>
+
             <!-- 近 5 年历史估值走势图 + 申万二级行业对比 -->
             <div class="grid-2">
               <div class="card">
@@ -495,7 +656,7 @@
               </div>
 
               <div class="card">
-                <div class="card-title">申万二级行业对比（{{ valuation.industry_name }}）</div>
+                <div class="card-title">{{ valuation.market === 'US' ? '美股同业对比' : '申万二级行业对比' }}（{{ valuation.industry_name }}）</div>
                 <EChartBox :option="valIndustryOption" height="320px" />
               </div>
             </div>
@@ -533,10 +694,10 @@
               </div>
             </div>
 
-            <!-- 申万二级行业头部同业对照表 -->
+            <!-- 同业头部公司对照表 -->
             <div class="card" v-if="valuation.industry.top_peers?.length">
               <div class="card-title">
-                <span>所属申万二级行业「{{ valuation.industry_name }}」代表公司估值对照</span>
+                <span>{{ valuation.market === 'US' ? '美股同业篮子' : '所属申万二级行业' }}「{{ valuation.industry_name }}」代表公司估值对照</span>
                 <span class="muted">按总市值降序前 {{ valuation.industry.top_peers.length }} 家</span>
               </div>
               <div class="table-wrap">
@@ -545,7 +706,7 @@
                     <tr>
                       <th>股票代码</th>
                       <th>公司简称</th>
-                      <th class="num">总市值（亿元）</th>
+                      <th class="num">总市值（{{ valYiUnit }}）</th>
                       <th class="num">PE (TTM)</th>
                       <th class="num">PB</th>
                       <th class="num">PS</th>
@@ -577,7 +738,7 @@
               </div>
               <form @submit.prevent="loadValuation(true)" style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
                 <div>
-                  <div class="muted" style="margin-bottom:4px">测算股价（元）</div>
+                  <div class="muted" style="margin-bottom:4px">测算股价（{{ valBaseUnit }}）</div>
                   <input v-model.number="manualVal.price" type="number" step="0.01" class="search-input" style="width:140px" placeholder="如 1500" />
                 </div>
                 <div>
@@ -585,7 +746,7 @@
                   <input v-model.number="manualVal.total_shares_yi" type="number" step="0.0001" class="search-input" style="width:160px" placeholder="留空用行情股本" />
                 </div>
                 <div>
-                  <div class="muted" style="margin-bottom:4px">每股股息（元，可选）</div>
+                  <div class="muted" style="margin-bottom:4px">每股股息（{{ valBaseUnit }}，可选）</div>
                   <input v-model.number="manualVal.dividend" type="number" step="0.01" class="search-input" style="width:150px" placeholder="留空用历史分红" />
                 </div>
                 <button type="submit" class="btn btn-primary">重新测算估值</button>
@@ -635,7 +796,7 @@
 
             <div class="grid-2">
               <div class="card">
-                <div class="card-title">营收、净利润与经营现金流匹配趋势（亿元）</div>
+                <div class="card-title">营收、净利润与经营现金流匹配趋势（{{ susYiUnit }}）</div>
                 <EChartBox :option="susChartOption" height="320px" />
               </div>
               <div class="card">
@@ -671,13 +832,16 @@
                   <tbody>
                     <tr v-for="row in sustainability.series" :key="row.year">
                       <td><strong>{{ row.year }}</strong></td>
-                      <td class="num">{{ fmtAmount(row.revenue) }}</td>
-                      <td class="num">{{ fmtAmount(row.net_profit) }}</td>
-                      <td class="num">{{ fmtAmount(row.operating_cash_flow) }}</td>
+                      <td class="num">{{ fmtAmount(row.revenue, susCurrency) }}</td>
+                      <td class="num">{{ fmtAmount(row.net_profit, susCurrency) }}</td>
+                      <td class="num">{{ fmtAmount(row.operating_cash_flow, susCurrency) }}</td>
                       <td class="num">{{ fmtNum(row.cash_to_profit, ' 倍') }}</td>
                       <td class="num">{{ fmtNum(row.gross_margin, '%') }}</td>
                       <td class="num">{{ fmtNum(row.roe, '%') }}</td>
-                      <td class="muted">{{ row.citation }}</td>
+                      <td class="muted">
+                        <router-link v-if="row.report_id" :to="`/reports/${row.report_id}`">{{ row.citation }}</router-link>
+                        <span v-else>{{ row.citation }}</span>
+                      </td>
                     </tr>
                   </tbody>
                 </table>
@@ -846,7 +1010,7 @@ import {
 } from '../api/client'
 import EChartBox from '../components/EChartBox.vue'
 import PdfCitationDrawer from '../components/PdfCitationDrawer.vue'
-import { currencyYiUnit, fmtAmount, fmtNum, fmtYoY } from '../utils/format'
+import { currencyBaseUnit, currencyYiUnit, fmtAmount, fmtNum, fmtYoY } from '../utils/format'
 
 const route = useRoute()
 const report = ref(null)
@@ -861,6 +1025,7 @@ const valuation = ref(null)
 const valLoading = ref(false)
 const valChartMetric = ref('pe')
 const manualVal = ref({ price: null, total_shares_yi: null, dividend: null })
+const dcfParams = ref({ wacc: 9.0, growth_5y: null, terminal_growth: 2.5 })
 
 const sustainability = ref(null)
 const susLoading = ref(false)
@@ -895,10 +1060,25 @@ const sourceMap = {
   derived: '公式推导',
   llm: '大模型补全',
   sec_xbrl: 'SEC XBRL 官方',
+  sec_html_table: 'SEC 报表直采',
 }
 
 const reportCurrency = computed(() => report.value?.financials?.currency || 'CNY')
 const yiUnit = computed(() => currencyYiUnit(reportCurrency.value))
+const valCurrency = computed(() => valuation.value?.quote_currency || 'CNY')
+const valYiUnit = computed(() => currencyYiUnit(valCurrency.value))
+const valBaseUnit = computed(() => currencyBaseUnit(valCurrency.value))
+const susCurrency = computed(() => sustainability.value?.currency || reportCurrency.value)
+const susYiUnit = computed(() => currencyYiUnit(susCurrency.value))
+
+const fairPricePinPct = computed(() => {
+  const fv = valuation.value?.fair_value
+  const p = valuation.value?.quote?.price
+  if (!fv?.available || !p || !fv.hist_p20_price || !fv.hist_p80_price || fv.hist_p80_price <= fv.hist_p20_price) return null
+  const lo = fv.hist_p20_price * 0.85
+  const hi = fv.hist_p80_price * 1.15
+  return Math.max(2, Math.min(98, Math.round(((p - lo) / (hi - lo)) * 100)))
+})
 
 const finItems = computed(() => report.value?.financials?.items || {})
 const sections = computed(() => report.value?.financials?.sections || {})
@@ -1240,7 +1420,7 @@ const susChartOption = computed(() => {
     tooltip: { trigger: 'axis' },
     legend: { data: ['营业收入', '净利润', '经营现金流净额'] },
     xAxis: { type: 'category', data: rows.map((r) => r.year) },
-    yAxis: { type: 'value', name: '亿元' },
+    yAxis: { type: 'value', name: susYiUnit.value },
     series: [
       { name: '营业收入', type: 'bar', data: rows.map((r) => toYi(r.revenue)), itemStyle: { color: '#3b82f6' } },
       { name: '净利润', type: 'line', smooth: true, data: rows.map((r) => toYi(r.net_profit)), lineStyle: { width: 3, color: '#10b981' } },
@@ -1289,6 +1469,11 @@ async function loadValuation(useManual = false) {
       if (manualVal.value.dividend >= 0 && manualVal.value.dividend !== null && manualVal.value.dividend !== '') {
         params.dividend = manualVal.value.dividend
       }
+      if (dcfParams.value.wacc >= 4 && dcfParams.value.wacc <= 20) params.wacc = dcfParams.value.wacc
+      if (dcfParams.value.growth_5y !== null && dcfParams.value.growth_5y !== '') params.growth_5y = dcfParams.value.growth_5y
+      if (dcfParams.value.terminal_growth >= 0 && dcfParams.value.terminal_growth <= 6) {
+        params.terminal_growth = dcfParams.value.terminal_growth
+      }
     }
     valuation.value = await getCompanyValuation(report.value.stock_code, params)
   } catch (e) {
@@ -1300,6 +1485,7 @@ async function loadValuation(useManual = false) {
 
 async function resetManualValuation() {
   manualVal.value = { price: null, total_shares_yi: null, dividend: null }
+  dcfParams.value = { wacc: 9.0, growth_5y: null, terminal_growth: 2.5 }
   await loadValuation(false)
 }
 
@@ -1500,6 +1686,7 @@ function onPrint() {
   window.print()
 }
 
+let preloadedCode = ''
 async function load() {
   try {
     report.value = await getReport(route.params.id)
@@ -1509,6 +1696,12 @@ async function load() {
     } else if (!busy && timer) {
       clearInterval(timer)
       timer = null
+    }
+    // 报告已完成且有股票代码时，静默预加载盈利可持续性与估值摘要，支撑首页决策红绿灯卡片
+    if (report.value.status === 'done' && report.value.stock_code && preloadedCode !== report.value.stock_code) {
+      preloadedCode = report.value.stock_code
+      getCompanySustainability(report.value.stock_code).then((d) => { sustainability.value = d }).catch(() => {})
+      getCompanyValuation(report.value.stock_code).then((d) => { valuation.value = d }).catch(() => {})
     }
   } catch (e) {
     error.value = e.message
@@ -1526,6 +1719,129 @@ onBeforeUnmount(() => {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px;
+}
+.decision-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 18px;
+}
+.decision-card {
+  background: linear-gradient(135deg, #ffffff 0%, #f8fbff 100%);
+  border: 1px solid #dbeafe;
+  border-radius: 12px;
+  padding: 14px 16px;
+  cursor: pointer;
+  transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+}
+.decision-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--primary);
+  box-shadow: 0 8px 20px rgba(37, 99, 235, 0.08);
+}
+.decision-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.decision-q {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.decision-verdict {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text);
+  margin-bottom: 4px;
+}
+.decision-sub {
+  font-size: 12px;
+  color: var(--muted);
+}
+.fv-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.fv-cell {
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px;
+  text-align: center;
+}
+.fv-mid {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+}
+.fv-bar-wrap {
+  margin-top: 22px;
+}
+.fv-bar {
+  position: relative;
+  height: 10px;
+  border-radius: 999px;
+  display: flex;
+  overflow: visible;
+  margin-bottom: 6px;
+}
+.fv-zone-low { flex: 1; background: #a7f3d0; border-radius: 999px 0 0 999px; }
+.fv-zone-fair { flex: 1.4; background: #bfdbfe; }
+.fv-zone-high { flex: 1; background: #fecaca; border-radius: 0 999px 999px 0; }
+.fv-pin {
+  position: absolute;
+  top: -4px;
+  width: 18px;
+  height: 18px;
+  margin-left: -9px;
+  border-radius: 50%;
+  background: #1d4ed8;
+  border: 3px solid #fff;
+  box-shadow: 0 2px 6px rgba(29, 78, 216, 0.45);
+}
+.fv-pin-tag {
+  position: absolute;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 600;
+  color: #1d4ed8;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 6px;
+  padding: 1px 6px;
+}
+.dcf-params {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  margin-top: 6px;
+}
+.dcf-params label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.dcf-input {
+  width: 78px;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 13px;
+}
+@media (max-width: 900px) {
+  .decision-strip,
+  .fv-grid {
+    grid-template-columns: 1fr;
+  }
 }
 .biz-summary {
   padding: 12px 16px;

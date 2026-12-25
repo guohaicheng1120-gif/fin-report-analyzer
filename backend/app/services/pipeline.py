@@ -146,6 +146,7 @@ def build_indicators(
     extra_cur: Optional[dict] = None,
     company_name: Optional[str] = None,
     full_name: Optional[str] = None,
+    currency: str = "CNY",
 ):
     """返回 (指标数据 {"items", "scores", "dupont", "is_financial_company"}, 风险列表)。"""
     cur, prev = split_periods(financials)
@@ -162,7 +163,7 @@ def build_indicators(
         "dupont": dupont,
         "altman_z": altman_z,
         "is_financial_company": is_fin,
-    }, detect_risks(cur, prev, values)
+    }, detect_risks(cur, prev, values, is_financial=is_fin, currency=currency)
 
 
 def _lookup_3y_cagr(db, report: Report, cur_values: Dict[str, dict]) -> dict:
@@ -260,7 +261,7 @@ def process_report(report_id: int) -> None:
                 report.full_name = xbrl["entity_name"][:255]
             extra_cagr = _lookup_3y_cagr(db, report, xbrl["items"])
             indicators, risks = build_indicators(
-                xbrl["items"], extra_cur=extra_cagr, company_name=report.company_name, full_name=report.full_name
+                xbrl["items"], extra_cur=extra_cagr, company_name=report.company_name, full_name=report.full_name, currency=currency
             )
             financials_payload = {
                 "unit": currency,
@@ -326,8 +327,10 @@ def process_report(report_id: int) -> None:
                     )
 
             with ThreadPoolExecutor(max_workers=2) as pool:
-                biz_profile = pool.submit(_run_sec_biz).result()
-                analysis = pool.submit(_run_sec_ana).result()
+                f_biz = pool.submit(_run_sec_biz)
+                f_ana = pool.submit(_run_sec_ana)
+                biz_profile = f_biz.result()
+                analysis = f_ana.result()
 
             total_sec = round(time.time() - t0, 2)
             PIPELINE_TOTAL_SECONDS.observe(total_sec)
@@ -373,7 +376,7 @@ def process_report(report_id: int) -> None:
         _set(db, report, progress="计算财务指标与风险识别")
         extra_cagr = _lookup_3y_cagr(db, report, result.values)
         indicators, risks = build_indicators(
-            result.values, extra_cur=extra_cagr, company_name=report.company_name, full_name=report.full_name
+            result.values, extra_cur=extra_cagr, company_name=report.company_name, full_name=report.full_name, currency=result.currency
         )
         financials_payload = {
             "unit": result.unit,
@@ -393,7 +396,12 @@ def process_report(report_id: int) -> None:
         _set(db, report, financials=financials_payload, indicators=indicators, risks=risks, unit=result.unit,
              parse_seconds=parse_seconds, progress="AI 并发生成分析报告与业务画像")
 
-        meta = {"company_name": report.company_name, "stock_code": report.stock_code, "year": report.year}
+        meta = {
+            "company_name": report.company_name,
+            "stock_code": report.stock_code,
+            "year": report.year,
+            "currency": result.currency,
+        }
         excerpts = collect_excerpts(chunks, limit_chars=2800)
 
         def _run_biz():
@@ -477,7 +485,12 @@ def regenerate_analysis(report_id: int) -> None:
         t0 = time.time()
         _set(db, report, status="processing", progress="重新生成智能分析报告")
         chunks = [(c.page, c.content) for c in report.chunks]
-        meta = {"company_name": report.company_name, "stock_code": report.stock_code, "year": report.year}
+        meta = {
+            "company_name": report.company_name,
+            "stock_code": report.stock_code,
+            "year": report.year,
+            "currency": result.currency,
+        }
         try:
             analysis = llm.generate_analysis(meta, report.financials["items"], report.indicators["items"],
                                              report.risks or [], collect_excerpts(chunks))

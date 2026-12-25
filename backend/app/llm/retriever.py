@@ -26,32 +26,56 @@ jieba.setLogLevel(60)
 _STOPWORDS = set("的 了 和 与 及 或 是 在 为 对 等 中 上 下 其 之 以 于 由 被 将 并 也 而 公司 本 年 该 有 无 什么 哪些 怎么 如何 为什么".split())
 _TOKEN_RE = re.compile(r"^[\W_]+$")
 
-# 金融领域常见口语化提问 -> 年报规范术语同义词扩展，提升 BM25 召回率
+# 金融领域常见口语化提问 -> 中英文双语年报规范术语同义词扩展，提升跨语言 BM25 粗召回率
 _SYNONYMS: Dict[str, List[str]] = {
-    "赚钱": ["盈利", "净利润", "毛利率", "营业利润", "ROE"],
-    "亏钱": ["亏损", "净利润", "减值", "营业成本"],
-    "欠债": ["负债", "借款", "偿债", "资产负债率", "流动负债"],
-    "还债": ["偿债", "短期借款", "现金流", "流动比率"],
-    "分红": ["分红", "股利", "利润分配", "派发", "现金分红"],
-    "产品": ["主营业务", "产品", "业务", "收入构成", "销量"],
-    "客户": ["客户", "前五名客户", "销售额", "集中度"],
-    "供应商": ["供应商", "前五名供应商", "采购额", "原材料"],
-    "关联": ["关联交易", "关联方", "控股股东", "采购", "销售"],
-    "研发": ["研发", "研发费用", "研发投入", "专利", "技术创新"],
-    "现金": ["现金流", "货币资金", "经营活动现金流量净额", "回款"],
-    "风险": ["风险", "不确定性", "减值", "诉讼", "担保"],
-    "增长": ["增长", "同比", "变动", "扩张", "产能"],
+    "赚钱": ["盈利", "净利润", "毛利率", "营业利润", "roe", "profit", "earnings", "net", "income", "margin"],
+    "盈利": ["盈利", "净利润", "毛利率", "营业利润", "profit", "income", "earnings", "gross", "margin"],
+    "利润": ["利润", "净利润", "营业利润", "profit", "income", "earnings", "operating"],
+    "亏钱": ["亏损", "净利润", "减值", "营业成本", "loss", "impairment", "cost"],
+    "营收": ["营业收入", "收入", "销售", "revenue", "revenues", "sales", "net"],
+    "收入": ["营业收入", "主营业务收入", "revenue", "revenues", "sales"],
+    "毛利率": ["毛利率", "毛利", "营业成本", "gross", "margin", "cost", "sales"],
+    "欠债": ["负债", "借款", "偿债", "资产负债率", "流动负债", "debt", "liabilities", "borrowings", "credit"],
+    "负债": ["负债", "借款", "债务", "debt", "liabilities", "borrowings", "notes"],
+    "还债": ["偿债", "短期借款", "现金流", "流动比率", "liquidity", "debt", "maturities", "credit"],
+    "分红": ["分红", "股利", "利润分配", "派发", "现金分红", "dividend", "dividends", "repurchase", "buyback"],
+    "回购": ["回购", "股份回购", "repurchase", "buyback", "treasury", "shareholders"],
+    "产品": ["主营业务", "产品", "业务", "收入构成", "销量", "products", "services", "segment", "segments", "disaggregation"],
+    "业务": ["主营业务", "经营模式", "分部", "business", "segment", "segments", "operations", "services"],
+    "客户": ["客户", "前五名客户", "销售额", "集中度", "customer", "customers", "concentration"],
+    "供应商": ["供应商", "前五名供应商", "采购额", "原材料", "supplier", "suppliers", "manufacturing", "supply"],
+    "关联": ["关联交易", "关联方", "控股股东", "采购", "销售", "related", "party", "parties", "affiliate", "affiliates"],
+    "研发": ["研发", "研发费用", "研发投入", "专利", "技术创新", "research", "development", "technology", "innovation"],
+    "现金": ["现金流", "货币资金", "经营活动现金流量净额", "回款", "cash", "flows", "operating", "liquidity", "equivalents"],
+    "风险": ["风险", "不确定性", "减值", "诉讼", "担保", "risk", "risks", "factors", "uncertainty", "litigation", "competition"],
+    "增长": ["增长", "同比", "变动", "扩张", "产能", "growth", "increase", "increased", "demand", "expansion"],
+    "人工智能": ["人工智能", "算力", "大模型", "ai", "artificial", "intelligence", "gpu", "cloud", "data", "center"],
+    "ai": ["人工智能", "算力", "ai", "artificial", "intelligence", "gpu", "cloud", "model"],
+    "revenue": ["营业收入", "收入", "sales", "revenues"],
+    "profit": ["净利润", "盈利", "income", "earnings"],
+    "risk": ["风险", "风险因素", "uncertainty", "factors"],
+    "cash": ["现金流", "货币资金", "operating", "liquidity"],
+    "dividend": ["分红", "股利", "利润分配", "repurchase"],
 }
 
 
 def tokenize(text: str, expand_synonyms: bool = False) -> List[str]:
-    tokens = [w for w in jieba.lcut(text) if w.strip() and w not in _STOPWORDS and not _TOKEN_RE.match(w)]
+    tokens = [
+        w.lower()
+        for w in jieba.lcut(text or "")
+        if w.strip() and w.lower() not in _STOPWORDS and not _TOKEN_RE.match(w)
+    ]
     if expand_synonyms and tokens:
         extra: List[str] = []
+        seen = set(tokens)
         for t in tokens:
             for k, vals in _SYNONYMS.items():
-                if k in t or t == k:
-                    extra.extend(vals)
+                if t == k or (len(k) >= 2 and k in t):
+                    for v in vals:
+                        vl = v.lower()
+                        if vl not in seen:
+                            extra.append(vl)
+                            seen.add(vl)
         if extra:
             tokens = tokens + extra
     return tokens
@@ -152,8 +176,9 @@ def current_rag_mode() -> str:
 class Retriever:
     def __init__(self, chunks: List[Tuple[int, str]]):
         self.chunks = chunks
-        corpus = [tokenize(c[1]) or ["_"] for c in chunks]
-        self.bm25 = BM25Okapi(corpus) if corpus else None
+        self._corpus = [tokenize(c[1]) or ["_"] for c in chunks]
+        self._corpus_sets = [set(toks) for toks in self._corpus]
+        self.bm25 = BM25Okapi(self._corpus) if self._corpus else None
 
     def search(self, query: str, k: int = 5, use_hybrid: bool = True) -> List[dict]:
         if not self.bm25:
@@ -165,7 +190,16 @@ class Retriever:
         cand_limit = min(len(self.chunks), max(k * 4, 20)) if use_hybrid else k
         ranked = [i for i in sorted(range(len(scores)), key=lambda i: scores[i], reverse=True)[:cand_limit] if scores[i] > 0]
         if not ranked:
-            return []
+            # 极小文档（如 <= 4 块）或高频词导致 BM25 IDF <= 0 时，降级为词项重合度打分，确保不漏检
+            q_set = set(q)
+            overlap_scores = [len(q_set & cs) for cs in self._corpus_sets]
+            ranked = [
+                i for i in sorted(range(len(overlap_scores)), key=lambda i: overlap_scores[i], reverse=True)[:cand_limit]
+                if overlap_scores[i] > 0
+            ]
+            if not ranked:
+                return []
+            scores = [float(x) for x in overlap_scores]
 
         # Hybrid RAG：对 BM25 粗召回候选做语义向量精排 + RRF 融合
         if use_hybrid and len(ranked) > 1 and settings.enable_hybrid_rag and settings.llm_api_key:

@@ -235,6 +235,7 @@ def get_report(report_id: int, current_user: User = Depends(get_current_user), d
             (detail.financials or {}).get("items"),
             (detail.indicators or {}).get("items"),
             detail.page_count,
+            currency=(detail.financials or {}).get("currency") or "CNY",
         )
     return detail
 
@@ -414,7 +415,9 @@ def reanalyze_report_stream(
 
             full_text = "".join(parts).strip()
             elapsed = round(time.time() - t0, 2)
-            verification = llm.verify_analysis_citations(full_text, fin_items, ind_items, page_count)
+            verification = llm.verify_analysis_citations(
+                full_text, fin_items, ind_items, page_count, currency=meta["currency"]
+            )
 
             # 持久化新报告与日志
             save_db = SessionLocal()
@@ -606,10 +609,12 @@ def export_csv(report_id: int, current_user: User = Depends(get_current_user), d
     writer = csv.writer(buf)
     writer.writerow(["模块", "类别", "项目名称", "本期数值", "上期数值", "单位/说明"])
     st_names = {"balance": "资产负债表", "income": "利润表", "cashflow": "现金流量表"}
+    cur_code = ((report.financials or {}).get("currency") or "CNY").upper()
+    yi_unit = llm._CUR_UNIT.get(cur_code, ("亿元", "万元", "元"))[0]
     for item in (report.financials.get("items") or {}).values():
         cur = round(item["current"] / 1e8, 4) if item.get("current") is not None else ""
         prev = round(item["previous"] / 1e8, 4) if item.get("previous") is not None else ""
-        writer.writerow(["财务报表", st_names.get(item.get("statement"), ""), item.get("name"), cur, prev, "亿元"])
+        writer.writerow(["财务报表", st_names.get(item.get("statement"), ""), item.get("name"), cur, prev, yi_unit])
     for ind in (report.indicators or {}).get("items", []):
         writer.writerow([
             "财务指标",

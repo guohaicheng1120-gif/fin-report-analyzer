@@ -115,6 +115,7 @@ def company_dashboard(current_user: User = Depends(get_current_user), db: Sessio
             "stock_code": r.stock_code or "—",
             "company_name": r.company_name or r.filename,
             "year": r.year,
+            "currency": ((r.financials or {}).get("currency") or "CNY").upper(),
             "is_financial_company": bool((r.indicators or {}).get("is_financial_company")),
             "revenue_yi": round(rev / 1e8, 2) if rev is not None else None,
             "net_profit_yi": round(np_ / 1e8, 2) if np_ is not None else None,
@@ -199,6 +200,7 @@ def compare_reports(
             "company_name": r.company_name or r.filename,
             "stock_code": r.stock_code,
             "year": r.year,
+            "currency": ((r.financials or {}).get("currency") or "CNY").upper(),
             "scores": (r.indicators or {}).get("scores", {}),
             "financials": {
                 k: fin.get(k, {}).get("current") for k in ["revenue", "net_profit", "operating_cash_flow", "total_assets", "total_equity"]
@@ -229,7 +231,12 @@ def compare_chat_stream(
     summaries: List[str] = []
     entries: List[dict] = []
     for r in ordered:
-        meta = {"company_name": r.company_name, "stock_code": r.stock_code, "year": r.year}
+        meta = {
+            "company_name": r.company_name,
+            "stock_code": r.stock_code,
+            "year": r.year,
+            "currency": ((r.financials or {}).get("currency") or "CNY").upper(),
+        }
         summaries.append(
             llm.build_data_summary(meta, (r.financials or {}).get("items", {}), (r.indicators or {}).get("items", []), r.risks or [])
         )
@@ -297,15 +304,22 @@ def company_sustainability(stock_code: str, current_user: User = Depends(get_cur
     if not reports:
         raise HTTPException(status_code=404, detail="未找到该公司的已分析财报")
     merged, citations = merge_yearly_values_with_citations(reports)
-    return evaluate_sustainability(stock_code, reports[-1].company_name, merged, citations)
+    currency = ((reports[-1].financials or {}).get("currency") or "CNY").upper()
+    is_fin = bool((reports[-1].indicators or {}).get("is_financial_company"))
+    return evaluate_sustainability(
+        stock_code, reports[-1].company_name, merged, citations, currency=currency, is_financial=is_fin
+    )
 
 
-@router.get("/{stock_code}/valuation", summary="估值分析（总市值/PE/PB/PS/股息率/PEG + 近5年分位 + 申万二级行业对比）")
+@router.get("/{stock_code}/valuation", summary="估值分析（总市值/PE/PB/PS/股息率/PEG + 近5年分位 + 同业对比 + 合理价格区间与 DCF）")
 def company_valuation(
     stock_code: str,
-    price: Optional[float] = Query(None, gt=0, description="可选：手工测算股价（元）"),
+    price: Optional[float] = Query(None, gt=0, description="可选：手工测算股价"),
     total_shares_yi: Optional[float] = Query(None, gt=0, description="可选：手工测算总股本（亿股）"),
-    dividend: Optional[float] = Query(None, ge=0, description="可选：手工测算每股股息（元）"),
+    dividend: Optional[float] = Query(None, ge=0, description="可选：手工测算每股股息"),
+    wacc: float = Query(9.0, ge=4.0, le=20.0, description="DCF 折现率 WACC (%)"),
+    growth_5y: Optional[float] = Query(None, ge=-10.0, le=30.0, description="可选：DCF 前 5 年自由现金流预期增速 (%)"),
+    terminal_growth: float = Query(2.5, ge=0.0, le=6.0, description="DCF 永续增长率 (%)"),
     offline: bool = Query(False, description="仅使用手工参数与已解析财报离线测算"),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -319,8 +333,10 @@ def company_valuation(
     latest_fin = None
     company_name = None
     profit_cagr_3y = None
+    report_currency = "CNY"
     if reports:
         company_name = reports[-1].company_name
+        report_currency = ((reports[-1].financials or {}).get("currency") or "CNY").upper()
         merged = merge_yearly_values(reports)
         years = sorted(merged)
         if years:
@@ -341,6 +357,10 @@ def company_valuation(
         manual_total_shares_yi=total_shares_yi,
         manual_dividend=dividend,
         fetch_market=not offline,
+        report_currency=report_currency,
+        wacc_pct=wacc,
+        growth_5y_pct=growth_5y,
+        terminal_growth_pct=terminal_growth,
     )
 
 
@@ -374,6 +394,7 @@ def company_trend(stock_code: str, current_user: User = Depends(get_current_user
     return {
         "stock_code": stock_code,
         "company_name": reports[-1].company_name,
+        "currency": ((reports[-1].financials or {}).get("currency") or "CNY").upper(),
         "years": years,
         "report_years": sorted({r.year for r in reports if r.year}),
         "financials": {

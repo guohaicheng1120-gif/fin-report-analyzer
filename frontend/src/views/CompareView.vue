@@ -27,7 +27,7 @@
       <template v-if="trend">
         <div class="grid-2">
           <div class="card">
-            <div class="card-title">营业收入与净利润趋势（亿元）</div>
+            <div class="card-title">营业收入与净利润趋势（{{ trendYiUnit }}）</div>
             <EChartBox :option="revenueOption" height="320px" />
           </div>
           <div class="card">
@@ -38,7 +38,7 @@
 
         <div class="grid-2">
           <div class="card">
-            <div class="card-title">资产负债结构（亿元）</div>
+            <div class="card-title">资产负债结构（{{ trendYiUnit }}）</div>
             <EChartBox :option="balanceOption" height="320px" />
           </div>
           <div class="card">
@@ -107,13 +107,16 @@
       </div>
 
       <template v-if="peerData && peerData.items.length >= 2">
+        <div v-if="peerHasMixedCurrency" class="alert alert-info">
+          提示：所选财报包含不同报告币种（{{ peerCurrencies.join(' / ') }}），下表金额已按各自原币种标注，比率类指标（毛利率、ROE、负债率等）可直接跨市场横向对比。
+        </div>
         <div class="grid-2">
           <div class="card">
             <div class="card-title">五维综合能力雷达对比</div>
             <EChartBox :option="peerRadarOption" height="340px" />
           </div>
           <div class="card">
-            <div class="card-title">营收与净利润规模对比（亿元）</div>
+            <div class="card-title">营收与净利润规模对比（{{ peerHasMixedCurrency ? '各自原币种·亿' : peerSingleYiUnit }}）</div>
             <EChartBox :option="peerScaleOption" height="340px" />
           </div>
         </div>
@@ -214,7 +217,7 @@ import { marked } from 'marked'
 import { compareReports, getCompanyTrend, listCompanies, listReports, streamCompareChat } from '../api/client'
 import EChartBox from '../components/EChartBox.vue'
 import PdfCitationDrawer from '../components/PdfCitationDrawer.vue'
-import { fmtAmount, fmtNum } from '../utils/format'
+import { currencyYiUnit, fmtAmount, fmtNum } from '../utils/format'
 
 const route = useRoute()
 const mode = ref('trend')
@@ -285,12 +288,16 @@ function pickByYear() {
 }
 
 const toYi = (arr) => (arr || []).map((v) => (v == null ? null : Number((v / 1e8).toFixed(2))))
+const trendYiUnit = computed(() => currencyYiUnit(trend.value?.currency || 'CNY'))
+const peerCurrencies = computed(() => Array.from(new Set((peerData.value?.items || []).map((i) => i.currency || 'CNY'))))
+const peerHasMixedCurrency = computed(() => peerCurrencies.value.length > 1)
+const peerSingleYiUnit = computed(() => currencyYiUnit(peerCurrencies.value[0] || 'CNY'))
 
 const revenueOption = computed(() => ({
   tooltip: { trigger: 'axis' },
   legend: { data: ['营业收入', '净利润', '经营现金流净额'] },
   xAxis: { type: 'category', data: trend.value?.years || [] },
-  yAxis: { type: 'value', name: '亿元' },
+  yAxis: { type: 'value', name: trendYiUnit.value },
   series: [
     { name: '营业收入', type: 'bar', data: toYi(trend.value?.financials?.revenue?.values) },
     { name: '净利润', type: 'bar', data: toYi(trend.value?.financials?.net_profit?.values) },
@@ -314,7 +321,7 @@ const balanceOption = computed(() => ({
   tooltip: { trigger: 'axis' },
   legend: { data: ['资产总计', '负债合计', '所有者权益合计'] },
   xAxis: { type: 'category', data: trend.value?.years || [] },
-  yAxis: { type: 'value', name: '亿元' },
+  yAxis: { type: 'value', name: trendYiUnit.value },
   series: [
     { name: '资产总计', type: 'bar', data: toYi(trend.value?.financials?.total_assets?.values) },
     { name: '负债合计', type: 'bar', data: toYi(trend.value?.financials?.total_liabilities?.values) },
@@ -373,7 +380,7 @@ const peerScaleOption = computed(() => {
     tooltip: { trigger: 'axis' },
     legend: { data: ['营业收入', '净利润', '经营现金流'] },
     xAxis: { type: 'category', data: items.map((i) => i.label) },
-    yAxis: { type: 'value', name: '亿元' },
+    yAxis: { type: 'value', name: peerHasMixedCurrency.value ? '原币种(亿)' : peerSingleYiUnit.value },
     series: [
       { name: '营业收入', type: 'bar', data: toYi(items.map((i) => i.financials.revenue)) },
       { name: '净利润', type: 'bar', data: toYi(items.map((i) => i.financials.net_profit)) },
@@ -383,10 +390,10 @@ const peerScaleOption = computed(() => {
 })
 
 const peerTableRows = [
-  { label: '营业收入', format: (i) => fmtAmount(i.financials.revenue) },
-  { label: '净利润', format: (i) => fmtAmount(i.financials.net_profit) },
-  { label: '经营现金流净额', format: (i) => fmtAmount(i.financials.operating_cash_flow) },
-  { label: '资产总计', format: (i) => fmtAmount(i.financials.total_assets) },
+  { label: '营业收入', format: (i) => fmtAmount(i.financials.revenue, i.currency) },
+  { label: '净利润', format: (i) => fmtAmount(i.financials.net_profit, i.currency) },
+  { label: '经营现金流净额', format: (i) => fmtAmount(i.financials.operating_cash_flow, i.currency) },
+  { label: '资产总计', format: (i) => fmtAmount(i.financials.total_assets, i.currency) },
   { label: '毛利率', format: (i) => fmtNum(i.indicators.gross_margin, '%') },
   { label: '销售净利率', format: (i) => fmtNum(i.indicators.net_margin, '%') },
   { label: '净资产收益率 (ROE)', format: (i) => fmtNum(i.indicators.roe, '%') },

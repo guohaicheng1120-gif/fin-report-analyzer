@@ -13,6 +13,10 @@ export function currencyYiUnit(currency = 'CNY') {
   return (CURRENCY_UNITS[(currency || 'CNY').toUpperCase()] || CURRENCY_UNITS.CNY)[0]
 }
 
+export function currencyBaseUnit(currency = 'CNY') {
+  return (CURRENCY_UNITS[(currency || 'CNY').toUpperCase()] || CURRENCY_UNITS.CNY)[2]
+}
+
 export function fmtAmount(v, currency = 'CNY') {
   if (v === null || v === undefined || Number.isNaN(v)) return '—'
   const [uYi, uWan, uBase] = CURRENCY_UNITS[(currency || 'CNY').toUpperCase()] || CURRENCY_UNITS.CNY
