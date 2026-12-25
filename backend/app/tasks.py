@@ -14,8 +14,10 @@ celery_app.conf.update(
     accept_content=["json"],
     timezone="Asia/Shanghai",
     task_acks_late=True,  # 任务执行完才确认，worker 异常退出时任务可重新投递
+    task_reject_on_worker_lost=True,  # 容器滚动重启/被杀时自动重新入队，避免永久卡死
     worker_prefetch_multiplier=1,  # PDF 解析是 CPU 密集任务，每次只取一个
-    task_time_limit=900,
+    task_soft_time_limit=180,
+    task_time_limit=240,
     result_expires=3600,
     broker_connection_retry_on_startup=True,
 )

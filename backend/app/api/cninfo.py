@@ -84,7 +84,7 @@ def fetch_reports(
         db.commit()
         db.refresh(report)
         record_log(db, current_user.id, "cninfo_fetch", f"{item.company_name or item.code} ({item.year})",
-                   status="queued", report_id=report.id, detail=f"来自巨潮资讯网 ({round(len(data) / 1024 / 1024, 2)} MB)")
+                   status="success", report_id=report.id, detail=f"已从巨潮下载入库 ({round(len(data) / 1024 / 1024, 2)} MB)")
         dispatch("process_report", report.id, background_tasks)
         created.append(report)
     return created

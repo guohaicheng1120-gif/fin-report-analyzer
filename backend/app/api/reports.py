@@ -4,7 +4,7 @@ import json
 import time
 import urllib.parse
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import List, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile
@@ -31,7 +31,7 @@ from ..schemas import (
 )
 from ..services.excel_export import build_report_xlsx
 from ..services.pdf_preview import render_page_preview
-from ..services.pipeline import collect_excerpts
+from ..services.pipeline import collect_excerpts, recover_stale_reports
 from ..services.task_log import record_log
 from ..storage import get_storage
 from ..tasks import dispatch
@@ -76,8 +76,8 @@ async def upload_report(
     db.add(report)
     db.commit()
     db.refresh(report)
-    record_log(db, current_user.id, "upload", report.filename, status="queued", report_id=report.id,
-               detail=f"文件大小 {round(len(data) / 1024 / 1024, 2)} MB")
+    record_log(db, current_user.id, "upload", report.filename, status="success", report_id=report.id,
+               detail=f"已上传入库 ({round(len(data) / 1024 / 1024, 2)} MB)")
     dispatch("process_report", report.id, background_tasks)
     return report
 
@@ -85,6 +85,26 @@ async def upload_report(
 @router.get("/logs", response_model=List[TaskLogItem], summary="当前用户操作与解析任务日志")
 def list_task_logs(limit: int = 50, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     limit = min(max(limit, 1), 200)
+    # 自动修复历史遗留的「排队中」日志：若对应财报已结束则同步为真实终态
+    stale_logs = (
+        db.query(TaskLog)
+        .filter(TaskLog.user_id == current_user.id, TaskLog.status == "queued", TaskLog.report_id.isnot(None))
+        .all()
+    )
+    if stale_logs:
+        rids = list({x.report_id for x in stale_logs if x.report_id})
+        rep_map = {r.id: r.status for r in db.query(Report.id, Report.status).filter(Report.id.in_(rids)).all()}
+        changed = False
+        for lg in stale_logs:
+            st = rep_map.get(lg.report_id)
+            if st == "done" or lg.action in ("cninfo_fetch", "upload"):
+                lg.status = "success"
+                changed = True
+            elif st == "failed" or st is None:
+                lg.status = "failed"
+                changed = True
+        if changed:
+            db.commit()
     return (
         db.query(TaskLog)
         .filter(TaskLog.user_id == current_user.id)
@@ -122,6 +142,7 @@ def list_reports(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    recover_stale_reports(db, stale_minutes=5)
     query = db.query(Report).filter(Report.user_id == current_user.id)
     if stock_code:
         query = query.filter(Report.stock_code == stock_code)
@@ -170,9 +191,10 @@ def batch_reprocess_reports(
     rows = db.query(Report).filter(Report.user_id == current_user.id, Report.id.in_(req.ids)).all()
     count = 0
     for report in rows:
-        if report.status == "processing":
+        stale = report.updated_at and (datetime.now() - report.updated_at) > timedelta(minutes=2)
+        if report.status == "processing" and not stale:
             continue
-        report.status, report.progress = "pending", "等待处理"
+        report.status, report.progress, report.error = "pending", "等待重新解析", None
         db.commit()
         dispatch("process_report", report.id, background_tasks)
         count += 1
@@ -275,9 +297,10 @@ def reprocess_report(
     db: Session = Depends(get_db),
 ):
     report = _get_report(db, report_id, current_user.id)
-    if report.status == "processing":
-        raise HTTPException(status_code=409, detail="报告正在处理中")
-    report.status, report.progress = "pending", "等待处理"
+    stale = report.updated_at and (datetime.now() - report.updated_at) > timedelta(minutes=2)
+    if report.status == "processing" and not stale:
+        raise HTTPException(status_code=409, detail="报告正在处理中（如超过 2 分钟无进展可强制重跑）")
+    report.status, report.progress, report.error = "pending", "等待重新解析", None
     db.commit()
     dispatch("process_report", report.id, background_tasks)
     return report

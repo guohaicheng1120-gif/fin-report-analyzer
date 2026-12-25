@@ -25,6 +25,20 @@ _START_TIME = time.time()
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_db()
+    # 启动时自动释放因容器滚动部署/重启而被中断的孤儿 processing 任务
+    try:
+        from .database import SessionLocal
+        from .services.pipeline import recover_stale_reports
+
+        db = SessionLocal()
+        try:
+            recovered = recover_stale_reports(db, stale_minutes=3)
+            if recovered:
+                logger.warning("启动自愈：已恢复 %d 条因重启中断的解析任务", recovered)
+        finally:
+            db.close()
+    except Exception:
+        logger.exception("启动自愈检查失败")
     yield
 
 

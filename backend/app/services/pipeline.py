@@ -4,6 +4,7 @@ import os
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta
 from typing import Dict, List, Optional
 
 from ..analysis.business_profile import extract_business_profile
@@ -27,7 +28,7 @@ from ..metrics import (
     PIPELINE_TOTAL_SECONDS,
     REPORTS_PROCESSED,
 )
-from ..models import Report, TextChunk
+from ..models import Report, TaskLog, TextChunk
 from ..parser.financial_extractor import apply_llm_values, extract_financials
 from ..parser.items import CORE_KEYS
 from ..parser.pdf_reader import parse_document
@@ -42,6 +43,38 @@ ANALYSIS_QUERIES = [
     "行业 竞争格局 发展趋势",
     "可能面对的风险 风险因素",
 ]
+
+
+def recover_stale_reports(db, stale_minutes: int = 5) -> int:
+    """自动修复因服务部署重启或超时而长期卡死在 processing 状态的孤儿任务。"""
+    cutoff = datetime.now() - timedelta(minutes=stale_minutes)
+    stuck = (
+        db.query(Report)
+        .filter(Report.status == "processing", Report.updated_at < cutoff)
+        .all()
+    )
+    if not stuck:
+        return 0
+    for r in stuck:
+        r.status = "failed"
+        r.progress = "任务超时或因服务重启中断"
+        r.error = "后台容器重启或模型响应超时导致任务中断，请点击「重跑」重新解析。"
+        db.query(TaskLog).filter(TaskLog.report_id == r.id, TaskLog.status == "queued").update(
+            {"status": "failed", "detail": "任务因服务重启中断，可重新解析"}
+        )
+    db.commit()
+    return len(stuck)
+
+
+def _sync_queued_logs(db, report_id: int, final_status: str) -> None:
+    """报告解析完成或失败后，同步把同一报告遗留的「排队中」前置日志更新为最终状态。"""
+    try:
+        db.query(TaskLog).filter(TaskLog.report_id == report_id, TaskLog.status == "queued").update(
+            {"status": final_status}
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
 
 
 def _set(db, report: Report, **kwargs) -> None:
@@ -113,11 +146,12 @@ def _lookup_3y_cagr(db, report: Report, cur_values: Dict[str, dict]) -> dict:
     }
 
 
-def collect_excerpts(chunks: List[tuple], limit_chars: int = 6000) -> List[dict]:
+def collect_excerpts(chunks: List[tuple], limit_chars: int = 3200) -> List[dict]:
     r = retriever.Retriever(chunks)
     seen, out, total = set(), [], 0
     for q in ANALYSIS_QUERIES:
-        for hit in r.search(q, k=3):
+        # 内部固定关键词检索直接走极速 BM25，避免额外 Embedding 延迟
+        for hit in r.search(q, k=3, use_hybrid=False):
             key = (hit["page"], hit["content"][:50])
             if key in seen:
                 continue
@@ -188,7 +222,7 @@ def process_report(report_id: int) -> None:
              parse_seconds=parse_seconds, progress="AI 并发生成分析报告与业务画像")
 
         meta = {"company_name": report.company_name, "stock_code": report.stock_code, "year": report.year}
-        excerpts = collect_excerpts(chunks, limit_chars=4000)
+        excerpts = collect_excerpts(chunks, limit_chars=2800)
 
         def _run_biz():
             t_llm = time.time()
@@ -227,6 +261,7 @@ def process_report(report_id: int) -> None:
         PIPELINE_TOTAL_SECONDS.observe(total_sec)
         REPORTS_PROCESSED.labels(status="success").inc()
         _set(db, report, business_profile=biz_profile, analysis=analysis, status="done", progress="完成", total_seconds=total_sec)
+        _sync_queued_logs(db, report.id, "success")
         target_label = f"{report.company_name or report.filename} ({report.year or '—'})"
         record_log(
             db,
@@ -236,7 +271,7 @@ def process_report(report_id: int) -> None:
             status="success",
             report_id=report.id,
             duration_seconds=total_sec,
-            detail=f"共 {report.page_count or 0} 页，解析耗时 {parse_seconds}s，风险 {len(risks)} 条",
+            detail=f"共 {report.page_count or 0} 页，PDF解析 {parse_seconds}s，含AI总计 {total_sec}s，风险 {len(risks)} 条",
         )
     except Exception as e:
         REPORTS_PROCESSED.labels(status="failed").inc()
@@ -245,6 +280,7 @@ def process_report(report_id: int) -> None:
         report = db.get(Report, report_id)
         if report is not None:
             _set(db, report, status="failed", progress="处理失败", error=str(e)[:2000])
+            _sync_queued_logs(db, report.id, "failed")
             record_log(
                 db,
                 report.user_id,

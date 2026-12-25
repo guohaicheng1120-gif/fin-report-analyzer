@@ -18,10 +18,15 @@ def is_configured() -> bool:
     return bool(settings.llm_api_key)
 
 
-def _client():
+def _client(timeout: Optional[int] = None):
     from openai import OpenAI
 
-    return OpenAI(api_key=settings.llm_api_key, base_url=settings.llm_base_url, timeout=settings.llm_timeout)
+    return OpenAI(
+        api_key=settings.llm_api_key,
+        base_url=settings.llm_base_url,
+        timeout=timeout or min(settings.llm_timeout, 60),
+        max_retries=1,
+    )
 
 
 def chat(messages: List[dict], temperature: float = 0.3, max_tokens: int = 2500) -> str:
@@ -123,7 +128,7 @@ ANALYSIS_PROMPT = """请根据以下资料，从【{perspective_label}】撰写�
    ## 四、总结（100 字以内的总体基本面判断）
 2. 所有引用的核心财务数据与原文论据必须标注来源页码，例如（第58页），确保结论可核查。
 3. 引用数字时保留两位小数，金额使用“亿元”。
-4. 总字数控制在 800~1200 字，语言精炼、重点突出。
+4. 总字数控制在 600~900 字，语言精炼、重点突出。
 5. 本报告仅供学习研究，不构成投资建议，请在末尾注明。"""
 
 
@@ -137,7 +142,7 @@ def _build_analysis_messages(
 ) -> List[dict]:
     p = PERSPECTIVES.get(perspective) or PERSPECTIVES["investor"]
     summary = build_data_summary(meta, financials, indicators, risks)
-    excerpt_text = "\n\n".join(f"[第{e['page']}页] {e['content']}" for e in excerpts)[:4000]
+    excerpt_text = "\n\n".join(f"[第{e['page']}页] {e['content']}" for e in excerpts)[:2800]
     return [
         {"role": "system", "content": p["system"]},
         {
@@ -163,7 +168,7 @@ def generate_analysis(
     if not is_configured():
         return template_analysis(meta, indicators, risks, note="（当前未配置大语言模型 API Key，以下为规则引擎自动生成的报告。）")
     messages = _build_analysis_messages(meta, financials, indicators, risks, excerpts, perspective=perspective)
-    return chat(messages, temperature=0.3, max_tokens=1800)
+    return chat(messages, temperature=0.3, max_tokens=1300)
 
 
 def stream_generate_analysis(

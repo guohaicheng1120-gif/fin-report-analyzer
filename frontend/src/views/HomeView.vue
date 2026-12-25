@@ -287,8 +287,8 @@
                       <router-link v-if="r.status === 'done'" :to="`/reports/${r.id}`" class="btn btn-primary btn-sm" style="margin-right:6px">
                         查看分析
                       </router-link>
-                      <button v-if="r.status !== 'processing'" class="btn btn-sm" style="margin-right:6px" @click="onReprocess(r.id)">
-                        重跑
+                      <button class="btn btn-sm" style="margin-right:6px" @click="onReprocess(r.id)">
+                        {{ r.status === 'processing' ? '强制重跑' : '重跑' }}
                       </button>
                       <button class="btn btn-danger btn-sm" @click="onDelete(r.id)">删除</button>
                     </td>
@@ -317,7 +317,7 @@
                   <router-link v-if="r.status === 'done'" :to="`/reports/${r.id}`" class="btn btn-primary btn-sm" style="flex:1">
                     查看分析
                   </router-link>
-                  <button v-if="r.status !== 'processing'" class="btn btn-sm" @click="onReprocess(r.id)">重跑</button>
+                  <button class="btn btn-sm" @click="onReprocess(r.id)">{{ r.status === 'processing' ? '强制重跑' : '重跑' }}</button>
                   <button class="btn btn-danger btn-sm" @click="onDelete(r.id)">删除</button>
                 </div>
               </div>
@@ -378,8 +378,8 @@
                   <router-link v-if="r.status === 'done'" :to="`/reports/${r.id}`" class="btn btn-primary btn-sm" style="margin-right:6px">
                     查看分析
                   </router-link>
-                  <button v-if="r.status !== 'processing'" class="btn btn-sm" style="margin-right:6px" @click="onReprocess(r.id)">
-                    重跑
+                  <button class="btn btn-sm" style="margin-right:6px" @click="onReprocess(r.id)">
+                    {{ r.status === 'processing' ? '强制重跑' : '重跑' }}
                   </button>
                   <button class="btn btn-danger btn-sm" @click="onDelete(r.id)">删除</button>
                 </td>
@@ -408,7 +408,7 @@
               <router-link v-if="r.status === 'done'" :to="`/reports/${r.id}`" class="btn btn-primary btn-sm" style="flex:1">
                 查看分析
               </router-link>
-              <button v-if="r.status !== 'processing'" class="btn btn-sm" @click="onReprocess(r.id)">重跑</button>
+              <button class="btn btn-sm" @click="onReprocess(r.id)">{{ r.status === 'processing' ? '强制重跑' : '重跑' }}</button>
               <button class="btn btn-danger btn-sm" @click="onDelete(r.id)">删除</button>
             </div>
           </div>
