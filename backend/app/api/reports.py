@@ -30,6 +30,7 @@ from ..schemas import (
     TaskLogItem,
 )
 from ..services.excel_export import build_report_xlsx
+from ..services.html_export import build_report_html_brief
 from ..services.pdf_preview import render_page_preview
 from ..services.pipeline import collect_excerpts, recover_stale_reports
 from ..services.task_log import record_log
@@ -644,6 +645,20 @@ def export_xlsx(report_id: int, current_user: User = Depends(get_current_user), 
     return Response(
         content=data,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": _content_disposition(fname)},
+    )
+
+
+@router.get("/{report_id}/export/html", summary="导出可打印/Word 兼容单页研究简报 (.html)")
+def export_html_brief(report_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    report = _get_report(db, report_id, current_user.id)
+    if report.status != "done" or not report.financials:
+        raise HTTPException(status_code=409, detail="报告尚未解析完成")
+    data = build_report_html_brief(report)
+    fname = f"{report.company_name or '财报'}_{report.year or ''}_深度研究简报.html"
+    return Response(
+        content=data,
+        media_type="text/html; charset=utf-8",
         headers={"Content-Disposition": _content_disposition(fname)},
     )
 

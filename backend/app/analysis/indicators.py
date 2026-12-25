@@ -217,10 +217,23 @@ def compute_indicators(cur: Values, prev: Optional[Values] = None) -> Dict[str, 
     return {ind.key: _safe(ind.func, cur, prev) for ind in INDICATORS}
 
 
-def build_indicator_table(cur: Values, prev: Values, is_financial: bool = False) -> List[dict]:
+_FCF_CURRENCY_UNIT = {
+    "CNY": "亿元",
+    "USD": "亿美元",
+    "HKD": "亿港元",
+    "EUR": "亿欧元",
+    "TWD": "亿新台币",
+    "JPY": "亿日元",
+    "GBP": "亿英镑",
+    "DKK": "亿丹麦克朗",
+}
+
+
+def build_indicator_table(cur: Values, prev: Values, is_financial: bool = False, currency: str = "CNY") -> List[dict]:
     """生成本期与上期的指标对比表；若为金融企业，对不适用的非金融指标标注“金融业不适用”。"""
     now = compute_indicators(cur, prev)
     before = compute_indicators(prev, {})
+    fcf_unit = _FCF_CURRENCY_UNIT.get((currency or "CNY").upper(), "亿元")
     rows = []
     for ind in INDICATORS:
         na = is_financial and (ind.key in FINANCIAL_NA_KEYS)
@@ -229,7 +242,7 @@ def build_indicator_table(cur: Values, prev: Values, is_financial: bool = False)
             "name": ind.name,
             "category": ind.category,
             "category_name": CATEGORIES[ind.category],
-            "unit": ind.unit,
+            "unit": fcf_unit if ind.key == "free_cash_flow" else ind.unit,
             "formula": ind.formula,
             "value": None if na else now[ind.key],
             "previous": None if (na or ind.category == "growth") else before[ind.key],

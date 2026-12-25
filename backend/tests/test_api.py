@@ -151,10 +151,16 @@ def test_e2e_real_reports_and_user_isolation():
         csv_resp = client.get(f"/api/reports/{ids[-1]}/export/csv", headers=alice)
         assert csv_resp.status_code == 200 and "营业收入" in csv_resp.content.decode("utf-8-sig")
 
-        # 新增：多 Sheet Excel (.xlsx) 导出验证
+        # 新增：多 Sheet Excel (.xlsx) 与单页研究简报 (.html) 导出验证
         xlsx_resp = client.get(f"/api/reports/{ids[-1]}/export/xlsx", headers=alice)
         assert xlsx_resp.status_code == 200
         assert xlsx_resp.content[:2] == b"PK"  # ZIP/XLSX magic header
+
+        html_resp = client.get(f"/api/reports/{ids[-1]}/export/html", headers=alice)
+        assert html_resp.status_code == 200
+        html_txt = html_resp.content.decode("utf-8")
+        assert "<!DOCTYPE html>" in html_txt and "贵州茅台" in html_txt and "杜邦分解" in html_txt
+        assert client.get(f"/api/reports/{ids[-1]}/export/html", headers=bob).status_code == 404
 
         # 新增：PDF 原文页码渲染 + 关键词高亮溯源验证（含用户隔离）
         page_resp = client.get(f"/api/reports/{ids[-1]}/page/1?q=贵州茅台", headers=alice)

@@ -91,6 +91,10 @@ def test_financial_company_na_indicators():
     assert rows["inventory_turnover"]["applicable"] is False
     assert rows["roe"]["applicable"] is True
 
+    # 多币种自由现金流单位自适应
+    usd_rows = {r["key"]: r for r in build_indicator_table(CUR, PREV, is_financial=False, currency="USD")}
+    assert usd_rows["free_cash_flow"]["unit"] == "亿美元"
+
 
 def test_altman_z_score_and_financial_na():
     z = compute_altman_z(CUR, is_financial=False)

@@ -246,6 +246,17 @@
           </select>
           <div class="pill-group">
             <button
+              v-for="m in marketFilters"
+              :key="m.value"
+              class="pill-btn"
+              :class="{ active: marketFilter === m.value }"
+              @click="marketFilter = m.value"
+            >
+              {{ m.label }}
+            </button>
+          </div>
+          <div class="pill-group">
+            <button
               v-for="f in statusFilters"
               :key="f.value"
               class="pill-btn"
@@ -330,6 +341,9 @@
               </button>
               <strong style="font-size:15px">{{ g.name }}</strong>
               <code v-if="g.code" class="muted">{{ g.code }}</code>
+              <span v-if="g.code" class="badge" :class="isUsCode(g.code) ? 'badge-medium' : 'badge-low'">
+                {{ isUsCode(g.code) ? '美股 SEC' : 'A股' }}
+              </span>
               <span class="badge badge-low">{{ g.items.length }} 份财报</span>
               <span v-if="g.yearSpan" class="muted">{{ g.yearSpan }}</span>
             </div>
@@ -607,6 +621,7 @@ const fileInput = ref(null)
 // 列表视图、筛选、排序与批量选择
 const viewMode = ref('grouped')
 const searchText = ref('')
+const marketFilter = ref('')
 const statusFilter = ref('')
 const companyFilter = ref('')
 const sortBy = ref('year_desc')
@@ -622,6 +637,16 @@ const statusLabel = {
   processing: '解析中',
   done: '已完成',
   failed: '失败',
+}
+
+const marketFilters = [
+  { value: '', label: '全部市场' },
+  { value: 'A', label: 'A股' },
+  { value: 'US', label: '美股' },
+]
+
+function isUsCode(code) {
+  return Boolean(code && !/^\d{6}$/.test(code))
 }
 
 const statusFilters = [
@@ -679,6 +704,8 @@ function fuzzyMatchLocal(hay, rawKw) {
 const filteredReports = computed(() => {
   const kw = searchText.value.trim()
   const list = reports.value.filter((r) => {
+    if (marketFilter.value === 'A' && isUsCode(r.stock_code)) return false
+    if (marketFilter.value === 'US' && !isUsCode(r.stock_code)) return false
     if (statusFilter.value && r.status !== statusFilter.value) return false
     if (companyFilter.value && companyKey(r) !== companyFilter.value) return false
     if (kw) {
@@ -772,7 +799,7 @@ function toggleAllCollapse() {
   collapsedGroups.value = copy
 }
 
-watch([searchText, statusFilter, companyFilter, sortBy, viewMode, pageSize], () => {
+watch([searchText, marketFilter, statusFilter, companyFilter, sortBy, viewMode, pageSize], () => {
   currentPage.value = 1
 })
 

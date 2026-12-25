@@ -153,7 +153,7 @@ def build_indicators(
     if extra_cur:
         cur.update(extra_cur)
     is_fin = detect_financial_company(company_name, full_name, cur)
-    rows = build_indicator_table(cur, prev, is_financial=is_fin)
+    rows = build_indicator_table(cur, prev, is_financial=is_fin, currency=currency)
     values = compute_indicators(cur, prev)
     dupont = compute_dupont(cur, prev)
     altman_z = compute_altman_z(cur, is_financial=is_fin)

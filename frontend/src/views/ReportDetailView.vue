@@ -46,6 +46,7 @@
               {{ reanalyzing ? 'AI 流式生成中…' : '流式生成分析报告' }}
             </button>
             <button v-if="report.status === 'done'" class="btn" @click="onExportXlsx">导出 Excel(.xlsx)</button>
+            <button v-if="report.status === 'done'" class="btn" @click="onExportHtml">研究简报(.html)</button>
             <a
               v-if="report.status === 'done' && report.financials?.sec_url"
               :href="report.financials.sec_url"
@@ -1743,6 +1744,16 @@ async function onExportXlsx() {
   try {
     const name = `${report.value.company_name || '财报'}_${report.value.year || ''}_财务分析研报.xlsx`
     await downloadExport(route.params.id, 'xlsx', name)
+  } catch (e) {
+    error.value = e.message
+  }
+}
+
+async function onExportHtml() {
+  error.value = ''
+  try {
+    const name = `${report.value.company_name || '财报'}_${report.value.year || ''}_深度研究简报.html`
+    await downloadExport(route.params.id, 'html', name)
   } catch (e) {
     error.value = e.message
   }
