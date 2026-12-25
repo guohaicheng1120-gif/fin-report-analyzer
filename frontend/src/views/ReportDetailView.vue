@@ -925,32 +925,64 @@ const waterfallOption = computed(() => {
   const expY = toYi(expSum)
   const npY = toYi(np)
   const otherY = Number((grossY - expY - npY).toFixed(2))
+  const afterExp = Number((grossY - expY).toFixed(2))
+  const rowsMeta = [
+    { name: '营业收入', val: revY, signed: revY, remain: revY, isDeduct: false },
+    { name: '减:营业成本', val: Math.abs(costY), signed: -costY, remain: grossY, isDeduct: costY >= 0 },
+    { name: '毛利润', val: grossY, signed: grossY, remain: grossY, isDeduct: false },
+    { name: '减:期间费用', val: Math.abs(expY), signed: -expY, remain: afterExp, isDeduct: expY >= 0 },
+    { name: '税费及其他净额', val: Math.abs(otherY), signed: -otherY, remain: npY, isDeduct: otherY >= 0 },
+    { name: '净利润', val: npY, signed: npY, remain: npY, isDeduct: false },
+  ]
   return {
-    tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
-    grid: { left: 56, right: 20, top: 24, bottom: 32 },
-    xAxis: { type: 'category', data: ['营业收入', '减:营业成本', '毛利润', '减:期间费用', '税费及其他净额', '净利润'] },
-    yAxis: { type: 'value', name: '亿元' },
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: { type: 'shadow' },
+      formatter: (params) => {
+        const idx = params?.[0]?.dataIndex ?? 0
+        const m = rowsMeta[idx]
+        if (!m) return ''
+        const pct = revY ? ((Math.abs(m.signed) / revY) * 100).toFixed(1) : '—'
+        const signStr = idx === 0 || idx === 2 || idx === 5 ? `${m.signed.toFixed(2)}` : `${m.signed >= 0 ? '+' : ''}${m.signed.toFixed(2)}`
+        return `<strong>${m.name}</strong><br/>金额：${signStr} 亿元（占营收 ${pct}%）<br/>该步后留存：${m.remain.toFixed(2)} 亿元`
+      },
+    },
+    grid: { left: 68, right: 24, top: 44, bottom: 32 },
+    xAxis: { type: 'category', data: rowsMeta.map((r) => r.name) },
+    yAxis: { type: 'value', name: '亿元', nameGap: 16 },
     series: [
       {
         name: '辅助',
         type: 'bar',
         stack: 'wf',
         silent: true,
+        tooltip: { show: false },
         itemStyle: { borderColor: 'transparent', color: 'transparent' },
-        data: [0, Math.max(0, grossY), 0, Math.max(0, grossY - expY), Math.max(0, Math.min(npY, grossY - expY)), 0],
+        emphasis: { itemStyle: { borderColor: 'transparent', color: 'transparent' } },
+        data: [0, Math.max(0, grossY), 0, Math.max(0, afterExp), Math.max(0, Math.min(npY, afterExp)), 0],
       },
       {
         name: '金额(亿元)',
         type: 'bar',
         stack: 'wf',
-        label: { show: true, position: 'top', formatter: '{c}' },
+        barMaxWidth: 72,
+        label: {
+          show: true,
+          position: 'top',
+          formatter: (p) => {
+            const m = rowsMeta[p.dataIndex]
+            if (!m) return p.value
+            if (p.dataIndex === 0 || p.dataIndex === 2 || p.dataIndex === 5) return m.signed.toFixed(2)
+            return `${m.signed >= 0 ? '+' : ''}${m.signed.toFixed(2)}`
+          },
+        },
         data: [
-          { value: revY, itemStyle: { color: '#2563eb' } },
-          { value: Math.abs(costY), itemStyle: { color: '#f97316' } },
-          { value: grossY, itemStyle: { color: '#0ea5e9' } },
-          { value: Math.abs(expY), itemStyle: { color: '#f59e0b' } },
-          { value: Math.abs(otherY), itemStyle: { color: otherY >= 0 ? '#94a3b8' : '#10b981' } },
-          { value: npY, itemStyle: { color: npY >= 0 ? '#059669' : '#dc2626' } },
+          { value: revY, itemStyle: { color: '#2563eb', borderRadius: [4, 4, 0, 0] } },
+          { value: Math.abs(costY), itemStyle: { color: '#f97316', borderRadius: [4, 4, 4, 4] } },
+          { value: grossY, itemStyle: { color: '#0ea5e9', borderRadius: [4, 4, 0, 0] } },
+          { value: Math.abs(expY), itemStyle: { color: '#f59e0b', borderRadius: [4, 4, 4, 4] } },
+          { value: Math.abs(otherY), itemStyle: { color: otherY >= 0 ? '#94a3b8' : '#10b981', borderRadius: [4, 4, 4, 4] } },
+          { value: npY, itemStyle: { color: npY >= 0 ? '#059669' : '#dc2626', borderRadius: [4, 4, 0, 0] } },
         ],
       },
     ],
