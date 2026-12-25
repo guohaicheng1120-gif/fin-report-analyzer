@@ -10,6 +10,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Up
 from fastapi.responses import Response, StreamingResponse
 from sqlalchemy.orm import Session
 
+from ..analysis.business_profile import extract_business_profile
 from ..auth import get_current_user
 from ..config import settings
 from ..database import get_db
@@ -209,6 +210,24 @@ def reanalyze_report(
     db.commit()
     dispatch("regenerate_analysis", report.id, background_tasks)
     return report
+
+
+@router.post("/{report_id}/business-profile", summary="即时提取或刷新公司业务、主营产品与关联交易方画像")
+def refresh_business_profile(
+    report_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    report = _get_report(db, report_id, current_user.id)
+    if report.status != "done":
+        raise HTTPException(status_code=409, detail="报告尚未解析完成")
+    rows = db.query(TextChunk.page, TextChunk.content).filter(TextChunk.report_id == report_id).order_by(TextChunk.id).all()
+    chunks = [(r.page, r.content) for r in rows]
+    meta = {"company_name": report.company_name, "stock_code": report.stock_code, "year": report.year}
+    profile = extract_business_profile(meta, chunks)
+    report.business_profile = profile
+    db.commit()
+    return profile
 
 
 @router.post("/{report_id}/chat", response_model=ChatResponse, summary="财报智能问答")

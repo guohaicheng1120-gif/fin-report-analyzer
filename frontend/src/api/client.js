@@ -50,6 +50,7 @@ export const batchReprocessReports = (ids) => api.post('/reports/batch-reprocess
 export const batchReanalyzeReports = (ids) => api.post('/reports/batch-reanalyze', { ids })
 export const reprocessReport = (id) => api.post(`/reports/${id}/reprocess`)
 export const reanalyzeReport = (id) => api.post(`/reports/${id}/reanalyze`)
+export const refreshBusinessProfile = (id) => api.post(`/reports/${id}/business-profile`)
 
 export const uploadReport = (file, onProgress) => {
   const form = new FormData()

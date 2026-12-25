@@ -21,8 +21,10 @@
   box-sizing: border-box;
 }
 
-body {
+html, body {
   margin: 0;
+  overflow-x: hidden;
+  -webkit-text-size-adjust: 100%;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
   background: var(--bg);
   color: var(--text);
@@ -40,11 +42,12 @@ a {
   z-index: 20;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
-  height: 60px;
+  min-height: 60px;
   display: flex;
   align-items: center;
-  padding: 0 24px;
-  gap: 32px;
+  flex-wrap: wrap;
+  padding: 8px 24px;
+  gap: 12px 24px;
 }
 
 .navbar-brand {
@@ -172,6 +175,7 @@ a {
 
 .table-wrap {
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 table {
@@ -196,6 +200,7 @@ th {
 td.num, th.num {
   text-align: right;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .grid-2 {
@@ -211,7 +216,80 @@ td.num, th.num {
 }
 
 @media (max-width: 900px) {
-  .grid-2, .grid-4 {
+  .grid-2 {
+    grid-template-columns: 1fr;
+  }
+  .grid-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+}
+
+@media (max-width: 768px) {
+  .navbar {
+    padding: 8px 12px;
+    gap: 8px;
+  }
+  .navbar-brand {
+    font-size: 16px;
+  }
+  .navbar-links {
+    order: 3;
+    flex-basis: 100%;
+    border-top: 1px solid var(--border);
+    padding-top: 8px;
+    gap: 6px;
+  }
+  .nav-link {
+    flex: 1;
+    text-align: center;
+    padding: 7px 10px;
+  }
+  .container {
+    padding: 12px;
+  }
+  .card {
+    padding: 14px;
+    margin-bottom: 14px;
+    border-radius: 8px;
+  }
+  .card-title {
+    font-size: 15px;
+    margin-bottom: 12px;
+  }
+  .kpi-card {
+    padding: 12px;
+  }
+  .kpi-value {
+    font-size: 18px;
+  }
+  .tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    gap: 2px;
+  }
+  .tabs::-webkit-scrollbar {
+    display: none;
+  }
+  .tab-btn {
+    white-space: nowrap;
+    flex-shrink: 0;
+    padding: 9px 12px;
+    font-size: 13px;
+  }
+  th, td {
+    padding: 8px;
+    font-size: 13px;
+  }
+  .btn {
+    min-height: 34px;
+  }
+}
+
+@media (max-width: 420px) {
+  .grid-4 {
     grid-template-columns: 1fr;
   }
 }

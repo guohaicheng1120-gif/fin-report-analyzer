@@ -1,9 +1,9 @@
 <template>
-  <div ref="el" :style="{ width: '100%', height }"></div>
+  <div ref="el" :style="{ width: '100%', height: responsiveHeight }"></div>
 </template>
 
 <script setup>
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import * as echarts from 'echarts'
 
 const props = defineProps({
@@ -12,25 +12,50 @@ const props = defineProps({
 })
 
 const el = ref(null)
+const isMobile = ref(typeof window !== 'undefined' && window.innerWidth <= 640)
 let chart = null
 let observer = null
 
+const responsiveHeight = computed(() => {
+  if (!isMobile.value) return props.height
+  const num = parseInt(props.height, 10)
+  return Number.isFinite(num) ? `${Math.min(num, 270)}px` : props.height
+})
+
+function buildOption(raw) {
+  if (!raw) return {}
+  return {
+    ...raw,
+    tooltip: {
+      confine: true,
+      ...(raw.tooltip || {}),
+    },
+  }
+}
+
+function onResize() {
+  isMobile.value = window.innerWidth <= 640
+  if (chart) chart.resize()
+}
+
 onMounted(() => {
   chart = echarts.init(el.value)
-  chart.setOption(props.option, true)
+  chart.setOption(buildOption(props.option), true)
   observer = new ResizeObserver(() => chart && chart.resize())
   observer.observe(el.value)
+  window.addEventListener('resize', onResize)
 })
 
 watch(
   () => props.option,
   (opt) => {
-    if (chart && opt) chart.setOption(opt, true)
+    if (chart && opt) chart.setOption(buildOption(opt), true)
   },
   { deep: true }
 )
 
 onBeforeUnmount(() => {
+  window.removeEventListener('resize', onResize)
   if (observer) observer.disconnect()
   if (chart) chart.dispose()
 })

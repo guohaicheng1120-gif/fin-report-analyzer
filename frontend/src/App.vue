@@ -11,13 +11,13 @@
       </nav>
       <div v-else style="flex:1"></div>
 
-      <div style="display:flex;gap:10px;align-items:center;font-size:12px">
+      <div class="nav-right">
         <template v-if="sysInfo">
-          <span class="badge" :class="sysInfo.llm_configured ? 'badge-done' : 'badge-medium'">
-            {{ sysInfo.llm_configured ? `LLM: ${sysInfo.llm_model}` : 'LLM 未配置(规则模式)' }}
+          <span class="badge desktop-only" :class="sysInfo.llm_configured ? 'badge-done' : 'badge-medium'">
+            {{ sysInfo.llm_configured ? `LLM: ${sysInfo.llm_model}` : 'LLM 未配置' }}
           </span>
-          <span class="muted">队列: {{ sysInfo.task_mode }}</span>
-          <span class="muted">存储: {{ sysInfo.storage_backend.toUpperCase() }}</span>
+          <span class="muted desktop-only">队列: {{ sysInfo.task_mode }}</span>
+          <span class="muted desktop-only">存储: {{ sysInfo.storage_backend.toUpperCase() }}</span>
         </template>
 
         <template v-if="currentUser">
@@ -69,6 +69,12 @@
             </button>
             <div class="muted" style="font-size:11px;margin-top:4px">支持 PNG / JPG / WEBP / GIF，不超过 2MB</div>
           </div>
+        </div>
+
+        <div v-if="sysInfo" class="sys-meta-box">
+          <div>模型：<strong>{{ sysInfo.llm_configured ? sysInfo.llm_model : '规则模式' }}</strong></div>
+          <div>队列：<strong>{{ sysInfo.task_mode }}</strong></div>
+          <div>存储：<strong>{{ sysInfo.storage_backend.toUpperCase() }}</strong></div>
         </div>
       </div>
     </div>
@@ -243,5 +249,39 @@ onMounted(async () => {
   text-align: center;
   padding: 2px 0;
   border-radius: 0 0 42px 42px;
+}
+.nav-right {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 12px;
+  margin-left: auto;
+}
+.sys-meta-box {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--muted);
+}
+@media (max-width: 960px) {
+  .desktop-only {
+    display: none !important;
+  }
+}
+@media (max-width: 600px) {
+  .user-name {
+    max-width: 72px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .profile-head {
+    flex-direction: column;
+    text-align: center;
+  }
 }
 </style>

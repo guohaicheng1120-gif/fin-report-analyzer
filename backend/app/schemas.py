@@ -28,6 +28,7 @@ class ReportDetail(ReportBrief):
     financials: Optional[Dict[str, Any]] = None
     indicators: Optional[Dict[str, Any]] = None
     risks: Optional[List[Dict[str, Any]]] = None
+    business_profile: Optional[Dict[str, Any]] = None
     analysis: Optional[str] = None
 
 

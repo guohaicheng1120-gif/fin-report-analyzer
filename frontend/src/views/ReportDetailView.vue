@@ -96,7 +96,114 @@
           </div>
         </div>
 
-        <!-- Tab 2: 财务数据（含原文页码引用） -->
+        <!-- Tab 2: 公司业务、主营产品与关联交易方 -->
+        <div v-if="activeTab === 'business'">
+          <div v-if="bizLoading" class="card muted">
+            正在从年报原文检索并提炼主营业务、核心产品与关联交易方信息（约 5～10 秒）…
+          </div>
+          <template v-else-if="businessProfile">
+            <div class="card">
+              <div class="card-title" style="flex-wrap:wrap">
+                <span>主营业务与商业模式</span>
+                <div style="display:flex;gap:8px;align-items:center">
+                  <span class="badge" :class="businessProfile.mode === 'llm' ? 'badge-done' : 'badge-medium'">
+                    {{ businessProfile.mode === 'llm' ? '大模型结构化提炼' : '原文规则摘录' }}
+                  </span>
+                  <button class="btn btn-sm" :disabled="bizLoading" @click="loadBusinessProfile(true)">重新提取</button>
+                </div>
+              </div>
+              <div v-if="businessProfile.summary" class="biz-summary">
+                {{ businessProfile.summary }}
+              </div>
+              <div class="grid-2" style="margin-top:14px">
+                <div class="biz-box">
+                  <div class="kpi-label" style="margin-bottom:6px">商业模式与收入来源</div>
+                  <div style="font-size:14px">{{ businessProfile.business_model || '年报摘录未明确提及' }}</div>
+                </div>
+                <div class="biz-box">
+                  <div class="kpi-label" style="margin-bottom:6px">行业地位与核心竞争力</div>
+                  <div style="font-size:14px">{{ businessProfile.industry_position || '年报摘录未明确提及' }}</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 销售的主要货物 / 产品与服务 -->
+            <div class="card">
+              <div class="card-title">
+                <span>主要销售的货物 / 产品与服务（{{ businessProfile.products?.length || 0 }}）</span>
+              </div>
+              <div v-if="!businessProfile.products?.length" class="muted">未从年报摘录中提取到细分产品清单。</div>
+              <div v-else class="product-grid">
+                <div v-for="(p, idx) in businessProfile.products" :key="idx" class="product-card">
+                  <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:6px">
+                    <strong style="font-size:15px">{{ p.name }}</strong>
+                    <span v-if="p.category" class="badge badge-low" style="flex-shrink:0">{{ p.category }}</span>
+                  </div>
+                  <div class="product-share">
+                    营收规模 / 占比：<strong>{{ p.revenue_share || '未披露' }}</strong>
+                  </div>
+                  <div class="muted" style="margin-top:6px;line-height:1.55">{{ p.description }}</div>
+                  <div v-if="p.page" class="muted" style="font-size:11px;margin-top:8px">原文引用：第 {{ p.page }} 页</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 上下游客户与供应商 -->
+            <div class="card" v-if="businessProfile.customers_suppliers">
+              <div class="card-title">上下游客户与供应商集中度</div>
+              <div class="grid-2" style="margin-bottom:12px">
+                <div class="kpi-card">
+                  <div class="kpi-label">前五名客户销售占比</div>
+                  <div class="kpi-value">{{ businessProfile.customers_suppliers.top5_customers_ratio || '未披露' }}</div>
+                </div>
+                <div class="kpi-card">
+                  <div class="kpi-label">前五名供应商采购占比</div>
+                  <div class="kpi-value">{{ businessProfile.customers_suppliers.top5_suppliers_ratio || '未披露' }}</div>
+                </div>
+              </div>
+              <div v-if="businessProfile.customers_suppliers.summary" class="muted" style="font-size:13px">
+                {{ businessProfile.customers_suppliers.summary }}
+              </div>
+            </div>
+
+            <!-- 关联方与关联交易 -->
+            <div class="card">
+              <div class="card-title">
+                <span>主要关联方与关联交易（{{ businessProfile.related_parties?.length || 0 }}）</span>
+                <span class="muted" v-if="businessProfile.source_pages?.length">
+                  检索参考页码：第 {{ businessProfile.source_pages.slice(0, 8).join(', ') }} 页
+                </span>
+              </div>
+              <div v-if="!businessProfile.related_parties?.length" class="muted">
+                当前年报摘录中未发现重大关联交易方记录（可点击“重新提取”或去“财报问答”直接提问“关联交易”）。
+              </div>
+              <div v-else class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>关联交易方</th>
+                      <th>与本公司关系</th>
+                      <th>交易内容 / 货物与服务</th>
+                      <th class="num">交易金额</th>
+                      <th>原文引用</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="(rp, idx) in businessProfile.related_parties" :key="idx">
+                      <td><strong>{{ rp.name }}</strong></td>
+                      <td><span class="badge badge-medium">{{ rp.relationship || '关联方' }}</span></td>
+                      <td>{{ rp.transaction_type || '—' }}</td>
+                      <td class="num" style="white-space:nowrap">{{ rp.amount || '未披露' }}</td>
+                      <td class="muted" style="white-space:nowrap">{{ rp.page ? `第 ${rp.page} 页` : '—' }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </template>
+        </div>
+
+        <!-- Tab 3: 财务数据（含原文页码引用） -->
         <div v-if="activeTab === 'financials'">
           <div class="card" v-for="st in statements" :key="st.key">
             <div class="card-title">
@@ -548,6 +655,7 @@ import {
   getCompanyValuation,
   getReport,
   reanalyzeReport,
+  refreshBusinessProfile,
   streamChatWithReport,
 } from '../api/client'
 import EChartBox from '../components/EChartBox.vue'
@@ -570,8 +678,12 @@ const manualVal = ref({ price: null, total_shares_yi: null, dividend: null })
 const sustainability = ref(null)
 const susLoading = ref(false)
 
+const bizLoading = ref(false)
+const businessProfile = computed(() => report.value?.business_profile || null)
+
 const tabs = [
   { key: 'overview', label: '概览与风险' },
+  { key: 'business', label: '业务与关联方' },
   { key: 'financials', label: '财务数据' },
   { key: 'indicators', label: '指标与杜邦分解' },
   { key: 'valuation', label: '估值与行业对比' },
@@ -770,10 +882,27 @@ const susChartOption = computed(() => {
 
 async function switchTab(key) {
   activeTab.value = key
-  if (key === 'valuation' && !valuation.value && report.value?.stock_code) {
+  if (key === 'business' && !report.value?.business_profile) {
+    await loadBusinessProfile(false)
+  } else if (key === 'valuation' && !valuation.value && report.value?.stock_code) {
     await loadValuation(false)
   } else if (key === 'sustainability' && !sustainability.value && report.value?.stock_code) {
     await loadSustainability()
+  }
+}
+
+async function loadBusinessProfile(force = false) {
+  if (!report.value) return
+  if (!force && report.value.business_profile) return
+  bizLoading.value = true
+  error.value = ''
+  try {
+    const profile = await refreshBusinessProfile(route.params.id)
+    report.value = { ...report.value, business_profile: profile }
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    bizLoading.value = false
   }
 }
 
@@ -936,9 +1065,52 @@ onBeforeUnmount(() => {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px;
 }
+.biz-summary {
+  padding: 12px 16px;
+  border-radius: 8px;
+  background: var(--primary-soft);
+  border-left: 4px solid var(--primary);
+  font-size: 15px;
+  font-weight: 500;
+  color: #1e3a8a;
+}
+.biz-box {
+  padding: 14px;
+  border-radius: 8px;
+  background: #f8fafc;
+  border: 1px solid var(--border);
+}
+.product-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 14px;
+}
+.product-card {
+  padding: 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: #fafcff;
+}
+.product-share {
+  font-size: 13px;
+  color: var(--primary);
+}
 @media (max-width: 900px) {
   .grid-3 {
     grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 640px) {
+  .dupont-flow {
+    flex-direction: column;
+  }
+  .dupont-op {
+    justify-content: center;
+    font-size: 18px;
+    line-height: 1;
+  }
+  .chat-bubble {
+    max-width: 92%;
   }
 }
 .dupont-flow {

@@ -46,6 +46,9 @@ def init_db():
                 conn.execute(text("CREATE INDEX ix_reports_user_id ON reports (user_id)"))
             except Exception:
                 pass
+    if "business_profile" not in cols:
+        with engine.begin() as conn:
+            conn.execute(text("ALTER TABLE reports ADD COLUMN business_profile JSON NULL"))
     user_cols = {c["name"] for c in insp.get_columns("users")}
     if "avatar_key" not in user_cols:
         with engine.begin() as conn:

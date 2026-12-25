@@ -140,6 +140,13 @@ def test_e2e_real_reports_and_user_isolation():
         assert peer.status_code == 200 and len(peer.json()["items"]) == 2
         assert client.get(f"/api/companies/compare?report_ids={ids[0]},{ids[1]}", headers=bob).status_code == 404
 
+        # 业务与关联方画像提取接口
+        bp = client.post(f"/api/reports/{ids[-1]}/business-profile", headers=alice)
+        assert bp.status_code == 200
+        bpj = bp.json()
+        assert bpj["summary"] and isinstance(bpj["products"], list) and isinstance(bpj["related_parties"], list)
+        assert client.post(f"/api/reports/{ids[-1]}/business-profile", headers=bob).status_code == 404
+
         # 盈利可持续性 + 离线估值测算接口
         sus = client.get("/api/companies/600519/sustainability", headers=alice)
         assert sus.status_code == 200

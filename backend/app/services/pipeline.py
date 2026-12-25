@@ -5,6 +5,7 @@ import tempfile
 import time
 from typing import Dict, List, Optional
 
+from ..analysis.business_profile import extract_business_profile
 from ..analysis.indicators import build_indicator_table, compute_cagr, compute_dupont, compute_indicators, compute_scores
 from ..analysis.risk import detect_risks
 from ..database import SessionLocal
@@ -148,9 +149,16 @@ def process_report(report_id: int) -> None:
         retriever.invalidate(report.id)
         parse_seconds = round(time.time() - t0, 2)
         _set(db, report, financials=financials_payload, indicators=indicators, risks=risks, unit=result.unit,
-             parse_seconds=parse_seconds, progress="生成智能分析报告")
+             parse_seconds=parse_seconds, progress="提取主营业务、产品与关联交易方")
 
         meta = {"company_name": report.company_name, "stock_code": report.stock_code, "year": report.year}
+        try:
+            biz_profile = extract_business_profile(meta, chunks)
+        except Exception as e:
+            logger.exception("提取业务画像失败")
+            biz_profile = None
+
+        _set(db, report, business_profile=biz_profile, progress="生成智能分析报告")
         try:
             analysis = llm.generate_analysis(meta, result.values, indicators["items"], risks, collect_excerpts(chunks))
         except Exception as e:

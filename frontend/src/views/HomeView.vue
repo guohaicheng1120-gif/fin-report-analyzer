@@ -1003,4 +1003,22 @@ onBeforeUnmount(() => {
   border-top: 1px solid var(--border);
   font-size: 13px;
 }
+@media (max-width: 640px) {
+  .cn-input,
+  .search-input,
+  .sort-select {
+    width: 100%;
+    min-width: 0;
+  }
+  .ann-row {
+    flex-wrap: wrap;
+  }
+  .group-header {
+    align-items: flex-start;
+  }
+  .pagination-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
 </style>

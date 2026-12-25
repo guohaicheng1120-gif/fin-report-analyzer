@@ -463,4 +463,17 @@ onMounted(async () => {
   opacity: 0.4;
   cursor: not-allowed;
 }
+@media (max-width: 640px) {
+  .peer-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+  }
+  .peer-company {
+    min-width: 0;
+  }
+  .select {
+    width: 100%;
+  }
+}
 </style>

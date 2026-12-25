@@ -51,6 +51,7 @@ class Report(Base):
     financials: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
     indicators: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
     risks: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)
+    business_profile: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
     analysis: Mapped[Optional[str]] = mapped_column(LongText, nullable=True)
 
     parse_seconds: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
