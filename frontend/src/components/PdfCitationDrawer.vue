@@ -257,4 +257,29 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   line-height: 1.7;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
+@media (max-width: 768px) {
+  .pdf-drawer-backdrop {
+    align-items: flex-end;
+    justify-content: center;
+  }
+  .pdf-drawer {
+    width: 100vw;
+    height: 92dvh;
+    border-radius: 16px 16px 0 0;
+    overflow: hidden;
+  }
+  .pdf-drawer-header {
+    padding: 12px 14px;
+  }
+  .pdf-drawer-toolbar {
+    padding: 8px 14px;
+  }
+  .pdf-drawer-search {
+    padding: 8px 14px;
+  }
+  .pdf-drawer-body {
+    padding: 10px;
+    padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  }
+}
 </style>

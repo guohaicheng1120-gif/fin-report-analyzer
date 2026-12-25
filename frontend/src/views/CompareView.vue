@@ -146,7 +146,7 @@
             <span>🤖 多财报联合 AI 问答（跨公司 / 跨年度混合 RAG）</span>
             <button v-if="cmpMessages.length" class="btn btn-sm" @click="cmpMessages = []">清空对话</button>
           </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+          <div class="mobile-scroll-row" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
             <button
               v-for="q in cmpPresets"
               :key="q"
@@ -661,5 +661,15 @@ onMounted(async () => {
 }
 .cite-chip:hover {
   background: #dbeafe;
+}
+@media (max-width: 768px) {
+  .cmp-bubble {
+    max-width: 94%;
+    font-size: 13.5px;
+  }
+  .year-pill {
+    min-height: 34px;
+    padding: 6px 12px;
+  }
 }
 </style>

@@ -3,7 +3,8 @@
     <header class="navbar">
       <router-link to="/" class="navbar-brand">
         <span>📊</span>
-        <span>智能财报分析系统</span>
+        <span class="brand-full">智能财报分析系统</span>
+        <span class="brand-short">智能财报</span>
       </router-link>
       <nav v-if="currentUser" class="navbar-links">
         <router-link to="/" class="nav-link" exact-active-class="router-link-active">财报管理</router-link>
@@ -26,9 +27,9 @@
             <img v-if="currentUser.avatar_url" :src="currentUser.avatar_url" alt="头像" class="avatar-sm" />
             <span v-else class="avatar-sm avatar-fallback">{{ avatarInitial }}</span>
             <span class="user-name">{{ currentUser.username }}</span>
-            <span class="uid-tag">ID #{{ currentUser.id }}</span>
+            <span class="uid-tag desktop-only">ID #{{ currentUser.id }}</span>
           </button>
-          <button class="btn btn-sm" @click="onLogout">退出</button>
+          <button class="btn btn-sm desktop-only" @click="onLogout">退出</button>
         </template>
       </div>
     </header>
@@ -83,6 +84,7 @@
             <div>队列：<strong>{{ sysInfo.task_mode }}</strong></div>
             <div>存储：<strong>{{ sysInfo.storage_backend.toUpperCase() }}</strong></div>
           </div>
+          <button class="btn btn-danger" style="width:100%;margin-top:16px" @click="onLogout">退出登录</button>
         </template>
 
         <template v-else>
@@ -112,6 +114,26 @@
     <main class="container">
       <router-view />
     </main>
+
+    <!-- 移动端原生风格底部 TabBar -->
+    <nav v-if="currentUser" class="mobile-tabbar mobile-only no-print" aria-label="底部导航">
+      <router-link to="/" class="mtab-item" exact-active-class="mtab-active">
+        <span class="mtab-icon">📁</span>
+        <span class="mtab-label">财报</span>
+      </router-link>
+      <router-link to="/dashboard" class="mtab-item" active-class="mtab-active">
+        <span class="mtab-icon">📊</span>
+        <span class="mtab-label">大屏</span>
+      </router-link>
+      <router-link to="/compare" class="mtab-item" active-class="mtab-active">
+        <span class="mtab-icon">⚖️</span>
+        <span class="mtab-label">对比</span>
+      </router-link>
+      <button type="button" class="mtab-item" :class="{ 'mtab-active': showProfile }" @click="openProfile">
+        <span class="mtab-icon">👤</span>
+        <span class="mtab-label">我的</span>
+      </button>
+    </nav>
   </div>
 </template>
 
@@ -345,14 +367,76 @@ onMounted(async () => {
   border-radius: 6px;
   font-size: 14px;
 }
+.brand-short {
+  display: none;
+}
+.mobile-tabbar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 40;
+  height: calc(58px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-top: 1px solid var(--border);
+  box-shadow: 0 -2px 10px rgba(15, 23, 42, 0.05);
+  justify-content: space-around;
+  align-items: center;
+}
+.mtab-item {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  height: 54px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  text-decoration: none;
+}
+.mtab-icon {
+  font-size: 18px;
+  line-height: 1;
+}
+.mtab-active {
+  color: var(--primary);
+  font-weight: 700;
+}
 @media (max-width: 960px) {
   .desktop-only {
     display: none !important;
   }
 }
+@media (max-width: 768px) {
+  .brand-full {
+    display: none;
+  }
+  .brand-short {
+    display: inline;
+  }
+  .modal-mask {
+    align-items: flex-end;
+    padding: 0;
+  }
+  .modal-card {
+    max-width: 100%;
+    border-radius: 16px 16px 0 0;
+    padding: 18px 16px calc(20px + env(safe-area-inset-bottom, 0px));
+    max-height: 88vh;
+    overflow-y: auto;
+  }
+}
 @media (max-width: 600px) {
   .user-name {
-    max-width: 72px;
+    max-width: 76px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

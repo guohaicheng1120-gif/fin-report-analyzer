@@ -162,7 +162,7 @@
       </div>
 
       <!-- 公司分类快捷筛选栏 -->
-      <div v-if="companyTabs.length > 1" class="company-bar">
+      <div v-if="companyTabs.length > 1" class="company-bar mobile-scroll-row">
         <button
           class="company-chip"
           :class="{ active: companyFilter === '' }"
@@ -247,116 +247,172 @@
             </div>
           </div>
 
-          <div v-if="!collapsedGroups[g.key]" class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th style="width:36px"></th>
-                  <th>年度</th>
-                  <th>文件名 / 大小</th>
-                  <th>状态 / 进度</th>
-                  <th class="num">处理耗时</th>
-                  <th>上传时间</th>
-                  <th>操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="r in g.items" :key="r.id" :class="{ 'row-selected': selectedIds.includes(r.id) }">
-                  <td><input type="checkbox" :value="r.id" v-model="selectedIds" /></td>
-                  <td>
-                    <router-link v-if="r.status === 'done'" :to="`/reports/${r.id}`" style="font-weight:600">
-                      {{ r.year ? `${r.year} 年` : '未识别' }}
-                    </router-link>
-                    <span v-else>{{ r.year || '—' }}</span>
-                  </td>
-                  <td>
-                    <div>{{ r.filename }}</div>
-                    <div class="muted">{{ fmtFileSize(r.file_size) }}<span v-if="r.page_count"> · {{ r.page_count }}页</span></div>
-                  </td>
-                  <td>
-                    <span class="badge" :class="`badge-${r.status}`">{{ statusLabel[r.status] || r.status }}</span>
-                    <div class="muted" style="margin-top:2px">{{ r.error || r.progress }}</div>
-                  </td>
-                  <td class="num">
-                <div>{{ r.total_seconds != null ? `${r.total_seconds}s` : (r.parse_seconds != null ? `${r.parse_seconds}s` : '—') }}</div>
-                <div v-if="r.parse_seconds != null && r.total_seconds != null" class="muted" style="font-size:11px">解析 {{ r.parse_seconds }}s</div>
-              </td>
-                  <td class="muted">{{ fmtTime(r.created_at) }}</td>
-                  <td style="white-space:nowrap">
-                    <router-link v-if="r.status === 'done'" :to="`/reports/${r.id}`" class="btn btn-primary btn-sm" style="margin-right:6px">
-                      查看分析
-                    </router-link>
-                    <button v-if="r.status !== 'processing'" class="btn btn-sm" style="margin-right:6px" @click="onReprocess(r.id)">
-                      重跑
-                    </button>
-                    <button class="btn btn-danger btn-sm" @click="onDelete(r.id)">删除</button>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
+          <template v-if="!collapsedGroups[g.key]">
+            <div class="table-wrap desktop-table">
+              <table>
+                <thead>
+                  <tr>
+                    <th style="width:36px"></th>
+                    <th>年度</th>
+                    <th>文件名 / 大小</th>
+                    <th>状态 / 进度</th>
+                    <th class="num">处理耗时</th>
+                    <th>上传时间</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="r in g.items" :key="r.id" :class="{ 'row-selected': selectedIds.includes(r.id) }">
+                    <td><input type="checkbox" :value="r.id" v-model="selectedIds" /></td>
+                    <td>
+                      <router-link v-if="r.status === 'done'" :to="`/reports/${r.id}`" style="font-weight:600">
+                        {{ r.year ? `${r.year} 年` : '未识别' }}
+                      </router-link>
+                      <span v-else>{{ r.year || '—' }}</span>
+                    </td>
+                    <td>
+                      <div>{{ r.filename }}</div>
+                      <div class="muted">{{ fmtFileSize(r.file_size) }}<span v-if="r.page_count"> · {{ r.page_count }}页</span></div>
+                    </td>
+                    <td>
+                      <span class="badge" :class="`badge-${r.status}`">{{ statusLabel[r.status] || r.status }}</span>
+                      <div class="muted" style="margin-top:2px">{{ r.error || r.progress }}</div>
+                    </td>
+                    <td class="num">
+                      <div>{{ r.total_seconds != null ? `${r.total_seconds}s` : (r.parse_seconds != null ? `${r.parse_seconds}s` : '—') }}</div>
+                      <div v-if="r.parse_seconds != null && r.total_seconds != null" class="muted" style="font-size:11px">解析 {{ r.parse_seconds }}s</div>
+                    </td>
+                    <td class="muted">{{ fmtTime(r.created_at) }}</td>
+                    <td style="white-space:nowrap">
+                      <router-link v-if="r.status === 'done'" :to="`/reports/${r.id}`" class="btn btn-primary btn-sm" style="margin-right:6px">
+                        查看分析
+                      </router-link>
+                      <button v-if="r.status !== 'processing'" class="btn btn-sm" style="margin-right:6px" @click="onReprocess(r.id)">
+                        重跑
+                      </button>
+                      <button class="btn btn-danger btn-sm" @click="onDelete(r.id)">删除</button>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <!-- 移动端原生卡片流 -->
+            <div class="mobile-cards m-group-cards">
+              <div v-for="r in g.items" :key="r.id" class="m-report-card" :class="{ 'row-selected': selectedIds.includes(r.id) }">
+                <div class="m-card-top">
+                  <label class="m-card-title">
+                    <input type="checkbox" :value="r.id" v-model="selectedIds" />
+                    <strong>{{ r.year ? `${r.year} 年度财报` : '未识别年度' }}</strong>
+                  </label>
+                  <span class="badge" :class="`badge-${r.status}`">{{ statusLabel[r.status] || r.status }}</span>
+                </div>
+                <div class="m-card-file">{{ r.filename }}</div>
+                <div class="m-card-meta">
+                  <span>{{ fmtFileSize(r.file_size) }}<template v-if="r.page_count"> · {{ r.page_count }}页</template></span>
+                  <span>耗时 {{ r.total_seconds != null ? `${r.total_seconds}s` : (r.parse_seconds != null ? `${r.parse_seconds}s` : '—') }}</span>
+                </div>
+                <div v-if="r.status !== 'done'" class="muted" style="font-size:12px">{{ r.error || r.progress }}</div>
+                <div class="m-card-actions">
+                  <router-link v-if="r.status === 'done'" :to="`/reports/${r.id}`" class="btn btn-primary btn-sm" style="flex:1">
+                    查看分析
+                  </router-link>
+                  <button v-if="r.status !== 'processing'" class="btn btn-sm" @click="onReprocess(r.id)">重跑</button>
+                  <button class="btn btn-danger btn-sm" @click="onDelete(r.id)">删除</button>
+                </div>
+              </div>
+            </div>
+          </template>
         </div>
       </div>
 
       <!-- 视图 B：平铺列表视图 -->
-      <div v-else class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th style="width:36px">
-                <input
-                  type="checkbox"
-                  :checked="isAllPageSelected"
-                  @change="toggleSelectPage($event.target.checked)"
-                  title="全选当前页"
-                />
-              </th>
-              <th>公司</th>
-              <th>代码</th>
-              <th>年度</th>
-              <th>文件名 / 大小</th>
-              <th>状态 / 进度</th>
-              <th class="num">处理耗时</th>
-              <th>上传时间</th>
-              <th>操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="r in pagedFlatReports" :key="r.id" :class="{ 'row-selected': selectedIds.includes(r.id) }">
-              <td><input type="checkbox" :value="r.id" v-model="selectedIds" /></td>
-              <td>
-                <router-link v-if="r.status === 'done'" :to="`/reports/${r.id}`" style="font-weight:600">
-                  {{ r.company_name || '未识别公司' }}
-                </router-link>
-                <span v-else>{{ r.company_name || '解析中…' }}</span>
-              </td>
-              <td><code>{{ r.stock_code || '—' }}</code></td>
-              <td>{{ r.year || '—' }}</td>
-              <td>
-                <div>{{ r.filename }}</div>
-                <div class="muted">{{ fmtFileSize(r.file_size) }}<span v-if="r.page_count"> · {{ r.page_count }}页</span></div>
-              </td>
-              <td>
-                <span class="badge" :class="`badge-${r.status}`">{{ statusLabel[r.status] || r.status }}</span>
-                <div class="muted" style="margin-top:2px">{{ r.error || r.progress }}</div>
-              </td>
-              <td class="num">
-                <div>{{ r.total_seconds != null ? `${r.total_seconds}s` : (r.parse_seconds != null ? `${r.parse_seconds}s` : '—') }}</div>
-                <div v-if="r.parse_seconds != null && r.total_seconds != null" class="muted" style="font-size:11px">解析 {{ r.parse_seconds }}s</div>
-              </td>
-              <td class="muted">{{ fmtTime(r.created_at) }}</td>
-              <td style="white-space:nowrap">
-                <router-link v-if="r.status === 'done'" :to="`/reports/${r.id}`" class="btn btn-primary btn-sm" style="margin-right:6px">
-                  查看分析
-                </router-link>
-                <button v-if="r.status !== 'processing'" class="btn btn-sm" style="margin-right:6px" @click="onReprocess(r.id)">
-                  重跑
-                </button>
-                <button class="btn btn-danger btn-sm" @click="onDelete(r.id)">删除</button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+      <div v-else>
+        <div class="table-wrap desktop-table">
+          <table>
+            <thead>
+              <tr>
+                <th style="width:36px">
+                  <input
+                    type="checkbox"
+                    :checked="isAllPageSelected"
+                    @change="toggleSelectPage($event.target.checked)"
+                    title="全选当前页"
+                  />
+                </th>
+                <th>公司</th>
+                <th>代码</th>
+                <th>年度</th>
+                <th>文件名 / 大小</th>
+                <th>状态 / 进度</th>
+                <th class="num">处理耗时</th>
+                <th>上传时间</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="r in pagedFlatReports" :key="r.id" :class="{ 'row-selected': selectedIds.includes(r.id) }">
+                <td><input type="checkbox" :value="r.id" v-model="selectedIds" /></td>
+                <td>
+                  <router-link v-if="r.status === 'done'" :to="`/reports/${r.id}`" style="font-weight:600">
+                    {{ r.company_name || '未识别公司' }}
+                  </router-link>
+                  <span v-else>{{ r.company_name || '解析中…' }}</span>
+                </td>
+                <td><code>{{ r.stock_code || '—' }}</code></td>
+                <td>{{ r.year || '—' }}</td>
+                <td>
+                  <div>{{ r.filename }}</div>
+                  <div class="muted">{{ fmtFileSize(r.file_size) }}<span v-if="r.page_count"> · {{ r.page_count }}页</span></div>
+                </td>
+                <td>
+                  <span class="badge" :class="`badge-${r.status}`">{{ statusLabel[r.status] || r.status }}</span>
+                  <div class="muted" style="margin-top:2px">{{ r.error || r.progress }}</div>
+                </td>
+                <td class="num">
+                  <div>{{ r.total_seconds != null ? `${r.total_seconds}s` : (r.parse_seconds != null ? `${r.parse_seconds}s` : '—') }}</div>
+                  <div v-if="r.parse_seconds != null && r.total_seconds != null" class="muted" style="font-size:11px">解析 {{ r.parse_seconds }}s</div>
+                </td>
+                <td class="muted">{{ fmtTime(r.created_at) }}</td>
+                <td style="white-space:nowrap">
+                  <router-link v-if="r.status === 'done'" :to="`/reports/${r.id}`" class="btn btn-primary btn-sm" style="margin-right:6px">
+                    查看分析
+                  </router-link>
+                  <button v-if="r.status !== 'processing'" class="btn btn-sm" style="margin-right:6px" @click="onReprocess(r.id)">
+                    重跑
+                  </button>
+                  <button class="btn btn-danger btn-sm" @click="onDelete(r.id)">删除</button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="mobile-cards">
+          <div v-for="r in pagedFlatReports" :key="r.id" class="m-report-card" :class="{ 'row-selected': selectedIds.includes(r.id) }">
+            <div class="m-card-top">
+              <label class="m-card-title">
+                <input type="checkbox" :value="r.id" v-model="selectedIds" />
+                <strong>{{ r.company_name || '解析中…' }}</strong>
+                <span v-if="r.year" class="badge badge-low">{{ r.year }}</span>
+              </label>
+              <span class="badge" :class="`badge-${r.status}`">{{ statusLabel[r.status] || r.status }}</span>
+            </div>
+            <div class="m-card-file">{{ r.filename }}</div>
+            <div class="m-card-meta">
+              <span><code>{{ r.stock_code || '—' }}</code> · {{ fmtFileSize(r.file_size) }}</span>
+              <span>耗时 {{ r.total_seconds != null ? `${r.total_seconds}s` : (r.parse_seconds != null ? `${r.parse_seconds}s` : '—') }}</span>
+            </div>
+            <div v-if="r.status !== 'done'" class="muted" style="font-size:12px">{{ r.error || r.progress }}</div>
+            <div class="m-card-actions">
+              <router-link v-if="r.status === 'done'" :to="`/reports/${r.id}`" class="btn btn-primary btn-sm" style="flex:1">
+                查看分析
+              </router-link>
+              <button v-if="r.status !== 'processing'" class="btn btn-sm" @click="onReprocess(r.id)">重跑</button>
+              <button class="btn btn-danger btn-sm" @click="onDelete(r.id)">删除</button>
+            </div>
+          </div>
+        </div>
       </div>
 
       <!-- 分页栏 -->
@@ -1009,7 +1065,52 @@ onBeforeUnmount(() => {
   border-top: 1px solid var(--border);
   font-size: 13px;
 }
-@media (max-width: 640px) {
+.m-group-cards {
+  padding: 10px;
+  background: #f8fafc;
+}
+.m-report-card {
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.m-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.m-card-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  cursor: pointer;
+}
+.m-card-file {
+  font-size: 12.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.m-card-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+  color: var(--muted);
+}
+.m-card-actions {
+  display: flex;
+  gap: 8px;
+  padding-top: 4px;
+}
+@media (max-width: 768px) {
   .cn-input,
   .search-input,
   .sort-select {

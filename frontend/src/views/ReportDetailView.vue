@@ -25,17 +25,17 @@
               <span v-if="report.total_seconds != null"> · 含 AI 总耗时 {{ report.total_seconds }}s</span>
             </div>
           </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap" class="no-print">
-            <router-link v-if="report.stock_code" :to="{ path: '/compare', query: { code: report.stock_code } }" class="btn">
-              趋势与同业对比
-            </router-link>
-            <button v-if="report.status === 'done'" class="btn" @click="onOpenPdf">原 PDF</button>
-            <button v-if="report.status === 'done'" class="btn" @click="onExportXlsx">导出 Excel(.xlsx)</button>
-            <button v-if="report.status === 'done'" class="btn" @click="onExportMd">导出报告(.md)</button>
-            <button v-if="report.status === 'done'" class="btn" @click="onPrint">打印 / PDF</button>
+          <div class="detail-actions mobile-scroll-row no-print">
             <button class="btn btn-primary" :disabled="report.status !== 'done' || reanalyzing" @click="onStartStreamReanalyze">
               {{ reanalyzing ? 'AI 流式生成中…' : '流式生成分析报告' }}
             </button>
+            <button v-if="report.status === 'done'" class="btn" @click="onExportXlsx">导出 Excel(.xlsx)</button>
+            <button v-if="report.status === 'done'" class="btn" @click="onOpenPdf">原 PDF</button>
+            <router-link v-if="report.stock_code" :to="{ path: '/compare', query: { code: report.stock_code } }" class="btn">
+              趋势与同业对比
+            </router-link>
+            <button v-if="report.status === 'done'" class="btn" @click="onExportMd">导出报告(.md)</button>
+            <button v-if="report.status === 'done'" class="btn m-hide" @click="onPrint">打印 / PDF</button>
           </div>
         </div>
       </div>
@@ -45,8 +45,8 @@
       </div>
 
       <template v-else>
-        <!-- 标签栏 -->
-        <div class="tabs no-print">
+        <!-- 标签栏（移动端吸顶横向滑动） -->
+        <div class="tabs sticky-tabs no-print">
           <button
             v-for="t in tabs"
             :key="t.key"
@@ -245,17 +245,20 @@
                   <tr>
                     <th>科目名称</th>
                     <th class="num">本期金额</th>
-                    <th class="num">上期金额</th>
-                    <th class="num">同比变化</th>
-                    <th>原文引用</th>
-                    <th>提取来源</th>
+                    <th class="num m-hide">上期金额</th>
+                    <th class="num">同比</th>
+                    <th>溯源</th>
+                    <th class="m-hide">提取来源</th>
                   </tr>
                 </thead>
                 <tbody>
                   <tr v-for="item in st.items" :key="item.key">
                     <td>{{ item.name }}</td>
-                    <td class="num">{{ fmtAmount(item.current) }}</td>
-                    <td class="num">{{ fmtAmount(item.previous) }}</td>
+                    <td class="num">
+                      <div>{{ fmtAmount(item.current) }}</div>
+                      <div v-if="item.previous != null" class="m-sub-prev">上期 {{ fmtAmount(item.previous) }}</div>
+                    </td>
+                    <td class="num m-hide">{{ fmtAmount(item.previous) }}</td>
                     <td class="num" :class="yoyClass(item.current, item.previous)">{{ fmtYoY(item.current, item.previous) }}</td>
                     <td>
                       <button
@@ -264,11 +267,11 @@
                         class="cite-link-btn"
                         @click="openPage(item.page, item.name)"
                       >
-                        📄 第 {{ item.page }} 页
+                        📄 P{{ item.page }}
                       </button>
                       <span v-else class="muted">—</span>
                     </td>
-                    <td class="muted">{{ sourceMap[item.source] || item.source || '—' }}</td>
+                    <td class="muted m-hide">{{ sourceMap[item.source] || item.source || '—' }}</td>
                   </tr>
                 </tbody>
               </table>
@@ -315,7 +318,7 @@
                 （三因子乘积核验：{{ dupont.current.check_product }}%）
               </span>
             </div>
-            <div v-if="dupontTreeOption" style="margin-top:14px">
+            <div v-if="dupontTreeOption" class="m-hide" style="margin-top:14px">
               <EChartBox :option="dupontTreeOption" height="280px" />
             </div>
           </div>
@@ -379,17 +382,20 @@
               <table>
                 <thead>
                   <tr>
-                    <th>类别</th>
+                    <th class="m-hide">类别</th>
                     <th>指标名称</th>
                     <th class="num">本期</th>
                     <th class="num">上期</th>
-                    <th>计算公式</th>
+                    <th class="m-hide">计算公式</th>
                   </tr>
                 </thead>
                 <tbody>
                   <tr v-for="row in filteredIndicators" :key="row.key">
-                    <td><span class="badge badge-low">{{ row.category_name }}</span></td>
-                    <td><strong>{{ row.name }}</strong></td>
+                    <td class="m-hide"><span class="badge badge-low">{{ row.category_name }}</span></td>
+                    <td>
+                      <strong>{{ row.name }}</strong>
+                      <div class="m-ind-formula" v-html="formatFormulaHtml(row.formula)"></div>
+                    </td>
                     <td class="num">
                       <span v-if="row.applicable === false" class="badge badge-medium">{{ row.na_reason || '不适用' }}</span>
                       <span v-else>{{ fmtNum(row.value, row.unit) }}</span>
@@ -398,7 +404,7 @@
                       <span v-if="row.applicable === false" class="muted">—</span>
                       <span v-else>{{ fmtNum(row.previous, row.unit) }}</span>
                     </td>
-                    <td class="muted" v-html="formatFormulaHtml(row.formula)"></td>
+                    <td class="muted m-hide" v-html="formatFormulaHtml(row.formula)"></td>
                   </tr>
                 </tbody>
               </table>
@@ -749,7 +755,7 @@
               <button v-if="messages.length" class="btn btn-sm" @click="onClearChat">清空历史</button>
             </div>
           </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
+          <div class="mobile-scroll-row" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
             <button
               v-for="q in presetQuestions"
               :key="q"
@@ -1704,4 +1710,53 @@ onBeforeUnmount(() => {
 .altman-safe { background: #059669; }
 .altman-warning { background: #d97706; }
 .altman-danger { background: #dc2626; }
+.detail-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.m-sub-prev,
+.m-ind-formula {
+  display: none;
+}
+@media (max-width: 768px) {
+  .detail-actions {
+    width: 100%;
+    margin-top: 6px;
+  }
+  .sticky-tabs {
+    position: sticky;
+    top: 52px;
+    z-index: 15;
+    background: rgba(245, 247, 251, 0.94);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    padding: 8px 0 6px;
+    margin: -4px -2px 12px;
+  }
+  .m-sub-prev {
+    display: block;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .m-ind-formula {
+    display: block;
+    font-size: 11px;
+    color: var(--muted);
+    margin-top: 2px;
+    line-height: 1.35;
+  }
+  .val-rating,
+  .altman-score-box {
+    width: 100%;
+  }
+  .chat-box {
+    max-height: 55vh;
+    padding: 10px;
+  }
+  .chat-bubble {
+    max-width: 94%;
+    font-size: 13.5px;
+  }
+}
 </style>

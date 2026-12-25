@@ -65,7 +65,7 @@
 
           <div class="card">
             <div class="card-title">各公司最新一期核心财务摘要</div>
-            <div class="table-wrap">
+            <div class="table-wrap desktop-table">
               <table>
                 <thead>
                   <tr>
@@ -101,6 +101,25 @@
                   </tr>
                 </tbody>
               </table>
+            </div>
+
+            <div class="mobile-cards">
+              <div v-for="c in dash.companies" :key="c.report_id" class="m-dash-card">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+                  <div>
+                    <strong>{{ c.company_name }}</strong>
+                    <code class="muted" style="margin-left:6px;font-size:12px">{{ c.stock_code }}</code>
+                    <span class="badge badge-low" style="margin-left:6px">{{ c.year || '—' }}</span>
+                  </div>
+                  <router-link :to="`/reports/${c.report_id}`" class="btn btn-primary btn-sm">详情</router-link>
+                </div>
+                <div class="m-dash-metrics">
+                  <div><span class="muted">营收</span><strong>{{ fmtNum(c.revenue_yi, '亿') }}</strong></div>
+                  <div><span class="muted">净利</span><strong>{{ fmtNum(c.net_profit_yi, '亿') }}</strong></div>
+                  <div><span class="muted">ROE</span><strong>{{ fmtNum(c.roe, '%') }}</strong></div>
+                  <div><span class="muted">负债率</span><strong>{{ fmtNum(c.debt_ratio, '%') }}</strong></div>
+                </div>
+              </div>
             </div>
           </div>
         </template>
@@ -154,37 +173,59 @@
           <div v-if="!logs.length" class="muted" style="text-align:center;padding:24px 0">
             暂无任务执行日志（后续上传、巨潮抓取、解析、批量删除等操作会自动记录于此）。
           </div>
-          <div v-else class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>时间</th>
-                  <th>任务类型</th>
-                  <th>对象</th>
-                  <th>状态</th>
-                  <th class="num">耗时</th>
-                  <th>详情说明</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="l in logs" :key="l.id">
-                  <td class="muted" style="white-space:nowrap">{{ fmtTime(l.created_at) }}</td>
-                  <td><span class="badge badge-low">{{ actionMap[l.action] || l.action }}</span></td>
-                  <td>
-                    <router-link v-if="l.report_id && l.action !== 'delete'" :to="`/reports/${l.report_id}`">{{ l.target }}</router-link>
-                    <span v-else>{{ l.target }}</span>
-                  </td>
-                  <td>
-                    <span class="badge" :class="l.status === 'success' ? 'badge-done' : l.status === 'failed' ? 'badge-failed' : 'badge-pending'">
-                      {{ logStatusMap[l.status] || l.status }}
-                    </span>
-                  </td>
-                  <td class="num">{{ l.duration_seconds != null ? `${l.duration_seconds}s` : '—' }}</td>
-                  <td class="muted">{{ l.detail || '—' }}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
+          <template v-else>
+            <div class="table-wrap desktop-table">
+              <table>
+                <thead>
+                  <tr>
+                    <th>时间</th>
+                    <th>任务类型</th>
+                    <th>对象</th>
+                    <th>状态</th>
+                    <th class="num">耗时</th>
+                    <th>详情说明</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="l in logs" :key="l.id">
+                    <td class="muted" style="white-space:nowrap">{{ fmtTime(l.created_at) }}</td>
+                    <td><span class="badge badge-low">{{ actionMap[l.action] || l.action }}</span></td>
+                    <td>
+                      <router-link v-if="l.report_id && l.action !== 'delete'" :to="`/reports/${l.report_id}`">{{ l.target }}</router-link>
+                      <span v-else>{{ l.target }}</span>
+                    </td>
+                    <td>
+                      <span class="badge" :class="l.status === 'success' ? 'badge-done' : l.status === 'failed' ? 'badge-failed' : 'badge-pending'">
+                        {{ logStatusMap[l.status] || l.status }}
+                      </span>
+                    </td>
+                    <td class="num">{{ l.duration_seconds != null ? `${l.duration_seconds}s` : '—' }}</td>
+                    <td class="muted">{{ l.detail || '—' }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div class="mobile-cards">
+              <div v-for="l in logs.slice(0, 20)" :key="l.id" class="m-dash-card">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+                  <span class="badge badge-low">{{ actionMap[l.action] || l.action }}</span>
+                  <span class="badge" :class="l.status === 'success' ? 'badge-done' : l.status === 'failed' ? 'badge-failed' : 'badge-pending'">
+                    {{ logStatusMap[l.status] || l.status }}
+                  </span>
+                </div>
+                <div style="font-size:13.5px;font-weight:600">
+                  <router-link v-if="l.report_id && l.action !== 'delete'" :to="`/reports/${l.report_id}`">{{ l.target }}</router-link>
+                  <span v-else>{{ l.target }}</span>
+                </div>
+                <div class="muted" style="font-size:12px">{{ l.detail || '—' }}</div>
+                <div style="display:flex;justify-content:space-between;font-size:11.5px" class="muted">
+                  <span>{{ fmtTime(l.created_at) }}</span>
+                  <span v-if="l.duration_seconds != null">耗时 {{ l.duration_seconds }}s</span>
+                </div>
+              </div>
+            </div>
+          </template>
         </div>
       </template>
     </div>
@@ -574,6 +615,45 @@ onBeforeUnmount(() => {
   display: grid;
   grid-template-columns: 1.1fr 1.2fr 0.85fr;
   gap: 14px;
+}
+.m-dash-card {
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.m-dash-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px;
+  text-align: center;
+}
+.m-dash-metrics > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+}
+@media (max-width: 960px) {
+  .screen-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .screen-grid {
+    grid-template-columns: 1fr;
+  }
+  .screen-root {
+    padding: 12px;
+  }
+  .screen-title {
+    font-size: 16px;
+  }
 }
 .screen-panel {
   background: rgba(15, 23, 42, 0.72);
