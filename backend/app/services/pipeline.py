@@ -3,6 +3,7 @@ import logging
 import os
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Dict, List, Optional
 
 from ..analysis.business_profile import extract_business_profile
@@ -170,24 +171,36 @@ def process_report(report_id: int) -> None:
         retriever.invalidate(report.id)
         parse_seconds = round(time.time() - t0, 2)
         _set(db, report, financials=financials_payload, indicators=indicators, risks=risks, unit=result.unit,
-             parse_seconds=parse_seconds, progress="提取主营业务、产品与关联交易方")
+             parse_seconds=parse_seconds, progress="AI 并发生成分析报告与业务画像")
 
         meta = {"company_name": report.company_name, "stock_code": report.stock_code, "year": report.year}
-        try:
-            biz_profile = extract_business_profile(meta, chunks)
-        except Exception as e:
-            logger.exception("提取业务画像失败")
-            biz_profile = None
+        excerpts = collect_excerpts(chunks, limit_chars=4000)
 
-        _set(db, report, business_profile=biz_profile, progress="生成智能分析报告")
-        try:
-            analysis = llm.generate_analysis(meta, result.values, indicators["items"], risks, collect_excerpts(chunks))
-        except Exception as e:
-            logger.exception("生成分析报告失败")
-            analysis = llm.template_analysis(meta, indicators["items"], risks, note=f"大模型调用失败（{e}），以下为规则引擎生成的报告。")
+        def _run_biz():
+            try:
+                return extract_business_profile(meta, chunks)
+            except Exception:
+                logger.exception("提取业务画像失败")
+                return None
+
+        def _run_analysis():
+            try:
+                return llm.generate_analysis(meta, result.values, indicators["items"], risks, excerpts)
+            except Exception as e:
+                logger.exception("生成分析报告失败")
+                return llm.template_analysis(
+                    meta, indicators["items"], risks, note=f"大模型调用失败（{e}），以下为规则引擎生成的报告。"
+                )
+
+        # 业务画像与智能分析报告并发调用大模型，总耗时减半
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_biz = pool.submit(_run_biz)
+            f_ana = pool.submit(_run_analysis)
+            biz_profile = f_biz.result()
+            analysis = f_ana.result()
 
         total_sec = round(time.time() - t0, 2)
-        _set(db, report, analysis=analysis, status="done", progress="完成", total_seconds=total_sec)
+        _set(db, report, business_profile=biz_profile, analysis=analysis, status="done", progress="完成", total_seconds=total_sec)
         target_label = f"{report.company_name or report.filename} ({report.year or '—'})"
         record_log(
             db,

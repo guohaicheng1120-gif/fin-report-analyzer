@@ -97,7 +97,7 @@ ANALYSIS_PROMPT = """请根据以下资料，撰写一份该公司年度财务�
    ## 四、总结（100 字以内的总体基本面判断）
 2. 所有引用的核心财务数据与原文论据必须标注来源页码，例如（第58页），确保结论可核查。
 3. 引用数字时保留两位小数，金额使用“亿元”。
-4. 总字数 1000~1800 字。
+4. 总字数控制在 800~1200 字，语言精炼、重点突出。
 5. 本报告仅供学习研究，不构成投资建议，请在末尾注明。"""
 
 
@@ -106,12 +106,12 @@ def generate_analysis(meta: dict, financials: Dict[str, dict], indicators: List[
     summary = build_data_summary(meta, financials, indicators, risks)
     if not is_configured():
         return template_analysis(meta, indicators, risks, note="（当前未配置大语言模型 API Key，以下为规则引擎自动生成的报告。）")
-    excerpt_text = "\n\n".join(f"[第{e['page']}页] {e['content']}" for e in excerpts)[:6000]
+    excerpt_text = "\n\n".join(f"[第{e['page']}页] {e['content']}" for e in excerpts)[:4000]
     messages = [
         {"role": "system", "content": ANALYSIS_SYSTEM},
         {"role": "user", "content": ANALYSIS_PROMPT.format(summary=summary, excerpts=excerpt_text or "（无）")},
     ]
-    return chat(messages, temperature=0.3, max_tokens=3000)
+    return chat(messages, temperature=0.3, max_tokens=1800)
 
 
 def template_analysis(meta: dict, indicators: List[dict], risks: List[dict], note: str = "") -> str:

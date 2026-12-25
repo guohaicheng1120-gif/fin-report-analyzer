@@ -84,6 +84,7 @@ def report_stats(current_user: User = Depends(get_current_user), db: Session = D
     rows = db.query(Report).filter(Report.user_id == current_user.id).all()
     done = [r for r in rows if r.status == "done"]
     parse_times = [r.parse_seconds for r in done if r.parse_seconds is not None]
+    total_times = [r.total_seconds for r in done if r.total_seconds is not None]
     companies = {r.stock_code for r in done if r.stock_code}
     high_risks = sum(
         1 for r in done for risk in (r.risks or []) if isinstance(risk, dict) and risk.get("level") == "high"
@@ -93,6 +94,7 @@ def report_stats(current_user: User = Depends(get_current_user), db: Session = D
         "done_reports": len(done),
         "company_count": len(companies),
         "avg_parse_seconds": round(sum(parse_times) / len(parse_times), 2) if parse_times else None,
+        "avg_total_seconds": round(sum(total_times) / len(total_times), 2) if total_times else None,
         "high_risk_count": high_risks,
     }
 

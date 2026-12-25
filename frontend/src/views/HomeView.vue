@@ -16,9 +16,9 @@
         <div class="kpi-sub">支持估值分位、可持续性与横向对比</div>
       </div>
       <div class="kpi-card kpi-accent-indigo">
-        <div class="kpi-label">平均解析耗时</div>
-        <div class="kpi-value">{{ stats.avg_parse_seconds != null ? `${stats.avg_parse_seconds}s` : '—' }}</div>
-        <div class="kpi-sub">巨潮自动抓取 + 异步队列解析</div>
+        <div class="kpi-label">平均处理总耗时</div>
+        <div class="kpi-value">{{ stats.avg_total_seconds != null ? `${stats.avg_total_seconds}s` : (stats.avg_parse_seconds != null ? `${stats.avg_parse_seconds}s` : '—') }}</div>
+        <div class="kpi-sub">其中 PDF 解析均耗时 {{ stats.avg_parse_seconds != null ? `${stats.avg_parse_seconds}s` : '—' }}（含 AI 并发生成）</div>
       </div>
       <div class="kpi-card kpi-accent-amber">
         <div class="kpi-label">识别高风险信号</div>
@@ -255,7 +255,7 @@
                   <th>年度</th>
                   <th>文件名 / 大小</th>
                   <th>状态 / 进度</th>
-                  <th class="num">解析耗时</th>
+                  <th class="num">处理耗时</th>
                   <th>上传时间</th>
                   <th>操作</th>
                 </tr>
@@ -277,7 +277,10 @@
                     <span class="badge" :class="`badge-${r.status}`">{{ statusLabel[r.status] || r.status }}</span>
                     <div class="muted" style="margin-top:2px">{{ r.error || r.progress }}</div>
                   </td>
-                  <td class="num">{{ r.parse_seconds != null ? `${r.parse_seconds}s` : '—' }}</td>
+                  <td class="num">
+                <div>{{ r.total_seconds != null ? `${r.total_seconds}s` : (r.parse_seconds != null ? `${r.parse_seconds}s` : '—') }}</div>
+                <div v-if="r.parse_seconds != null && r.total_seconds != null" class="muted" style="font-size:11px">解析 {{ r.parse_seconds }}s</div>
+              </td>
                   <td class="muted">{{ fmtTime(r.created_at) }}</td>
                   <td style="white-space:nowrap">
                     <router-link v-if="r.status === 'done'" :to="`/reports/${r.id}`" class="btn btn-primary btn-sm" style="margin-right:6px">
@@ -313,7 +316,7 @@
               <th>年度</th>
               <th>文件名 / 大小</th>
               <th>状态 / 进度</th>
-              <th class="num">解析耗时</th>
+              <th class="num">处理耗时</th>
               <th>上传时间</th>
               <th>操作</th>
             </tr>
@@ -337,7 +340,10 @@
                 <span class="badge" :class="`badge-${r.status}`">{{ statusLabel[r.status] || r.status }}</span>
                 <div class="muted" style="margin-top:2px">{{ r.error || r.progress }}</div>
               </td>
-              <td class="num">{{ r.parse_seconds != null ? `${r.parse_seconds}s` : '—' }}</td>
+              <td class="num">
+                <div>{{ r.total_seconds != null ? `${r.total_seconds}s` : (r.parse_seconds != null ? `${r.parse_seconds}s` : '—') }}</div>
+                <div v-if="r.parse_seconds != null && r.total_seconds != null" class="muted" style="font-size:11px">解析 {{ r.parse_seconds }}s</div>
+              </td>
               <td class="muted">{{ fmtTime(r.created_at) }}</td>
               <td style="white-space:nowrap">
                 <router-link v-if="r.status === 'done'" :to="`/reports/${r.id}`" class="btn btn-primary btn-sm" style="margin-right:6px">

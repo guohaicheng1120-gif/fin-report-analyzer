@@ -21,7 +21,8 @@
               {{ report.full_name || report.filename }}
               <span v-if="report.page_count"> · {{ report.page_count }} 页</span>
               <span v-if="report.unit"> · 原文单位：{{ report.unit }}</span>
-              <span v-if="report.parse_seconds != null"> · 解析耗时：{{ report.parse_seconds }}s</span>
+              <span v-if="report.parse_seconds != null"> · PDF 解析 {{ report.parse_seconds }}s</span>
+              <span v-if="report.total_seconds != null"> · 含 AI 总耗时 {{ report.total_seconds }}s</span>
             </div>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap" class="no-print">

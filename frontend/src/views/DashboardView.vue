@@ -25,7 +25,9 @@
           <div class="kpi-card kpi-accent-blue">
             <div class="kpi-label">覆盖上市公司 / 已完成财报</div>
             <div class="kpi-value">{{ dash.summary.company_count }} <span class="muted" style="font-size:14px">家 / {{ dash.summary.report_count }} 份</span></div>
-            <div class="kpi-sub">平均解析耗时 {{ dash.summary.avg_parse_seconds != null ? `${dash.summary.avg_parse_seconds}s` : '—' }}</div>
+            <div class="kpi-sub">
+              PDF 解析 {{ dash.summary.avg_parse_seconds != null ? `${dash.summary.avg_parse_seconds}s` : '—' }} · 总计 {{ dash.summary.avg_total_seconds != null ? `${dash.summary.avg_total_seconds}s` : '—' }}
+            </div>
           </div>
           <div class="kpi-card kpi-accent-teal">
             <div class="kpi-label">样本平均 ROE</div>
@@ -176,8 +178,11 @@
           <div class="sk-val">{{ fmtNum(dash.summary.avg_net_margin, '%') }}</div>
         </div>
         <div class="screen-kpi">
-          <div class="sk-label">平均解析耗时</div>
-          <div class="sk-val">{{ dash.summary.avg_parse_seconds != null ? `${dash.summary.avg_parse_seconds}s` : '—' }}</div>
+          <div class="sk-label">平均总耗时 / 解析</div>
+          <div class="sk-val">
+            {{ dash.summary.avg_total_seconds != null ? `${dash.summary.avg_total_seconds}s` : '—' }}
+            <small v-if="dash.summary.avg_parse_seconds != null">/ {{ dash.summary.avg_parse_seconds }}s</small>
+          </div>
         </div>
       </div>
 

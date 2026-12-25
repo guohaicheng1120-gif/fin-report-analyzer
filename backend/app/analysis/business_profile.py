@@ -72,7 +72,7 @@ _CUST_RATIO_RE = re.compile(r"前五名客户销售额[^。；\n]{0,60}?占年�
 _SUPP_RATIO_RE = re.compile(r"前五名供应商采购额[^。；\n]{0,60}?占年度采购总额\s*([\d\.]+%?)")
 
 
-def _gather_excerpts(chunks: List[Tuple[int, str]], max_chars: int = 9000) -> Dict[str, List[dict]]:
+def _gather_excerpts(chunks: List[Tuple[int, str]], max_chars: int = 6500) -> Dict[str, List[dict]]:
     r = retriever.Retriever(chunks)
     grouped: Dict[str, List[dict]] = {}
     seen = set()
@@ -172,7 +172,7 @@ def extract_business_profile(meta: dict, chunks: List[Tuple[int, str]]) -> dict:
         if not hits:
             continue
         blocks.append(f"### {title}\n" + "\n\n".join(f"[第{h['page']}页] {h['content']}" for h in hits))
-    excerpt_text = "\n\n".join(blocks)[:9500]
+    excerpt_text = "\n\n".join(blocks)[:6500]
 
     prompt = _PROFILE_PROMPT.format(
         company=meta.get("company_name") or "未知公司",
@@ -187,7 +187,7 @@ def extract_business_profile(meta: dict, chunks: List[Tuple[int, str]]) -> dict:
                 {"role": "user", "content": prompt},
             ],
             temperature=0.1,
-            max_tokens=2400,
+            max_tokens=1600,
         )
         m = re.search(r"\{.*\}", raw, re.S)
         if not m:

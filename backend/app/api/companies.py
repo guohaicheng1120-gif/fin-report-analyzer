@@ -83,6 +83,7 @@ def company_dashboard(current_user: User = Depends(get_current_user), db: Sessio
     company_cards = []
     roes, net_margins, gross_margins, debt_ratios = [], [], [], []
     parse_times = [r.parse_seconds for r in reports if r.parse_seconds is not None]
+    total_times = [r.total_seconds for r in reports if r.total_seconds is not None]
     total_risks = sum(len(r.risks or []) for r in reports)
     high_risks = sum(1 for r in reports for x in (r.risks or []) if isinstance(x, dict) and x.get("level") == "high")
 
@@ -143,6 +144,7 @@ def company_dashboard(current_user: User = Depends(get_current_user), db: Sessio
             "avg_gross_margin": _avg(gross_margins),
             "avg_debt_ratio": _avg(debt_ratios),
             "avg_parse_seconds": _avg(parse_times),
+            "avg_total_seconds": _avg(total_times),
             "total_risks": total_risks,
             "high_risks": high_risks,
         },

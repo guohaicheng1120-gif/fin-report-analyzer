@@ -52,7 +52,7 @@ services:
   worker:
     image: ${BACKEND_IMAGE:-finreport-backend:latest}
     restart: unless-stopped
-    command: celery -A app.tasks.celery_app worker --loglevel=info --concurrency=2
+    command: celery -A app.tasks.celery_app worker --loglevel=info --concurrency=4
     env_file: .env
     environment:
       DATABASE_URL: mysql+pymysql://${MYSQL_USER:-finreport}:${MYSQL_PASSWORD:-finreport123}@mysql:3306/${MYSQL_DATABASE:-finreport}?charset=utf8mb4
