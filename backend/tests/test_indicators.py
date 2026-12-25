@@ -134,3 +134,29 @@ def test_pdf_highlight_wrapped_cell_no_false_positive():
     ]
     assert len(_match_words_in_group(cell_match, "互联网应用渠道服务")) == 3
     assert _match_words_in_group(cell_unrelated, "互联网应用渠道服务") == []
+
+
+def test_cninfo_fuzzy_stock_search():
+    from app.services.cninfo import fuzzy_search_in_list
+
+    mock_stocks = [
+        {"code": "600519", "name": "贵州茅台", "name_low": "贵州茅台", "org_id": "gssh0600519", "pinyin": "gzmt", "exchange": "sse"},
+        {"code": "300750", "name": "宁德时代", "name_low": "宁德时代", "org_id": "GD165627", "pinyin": "ndsd", "exchange": "szse"},
+        {"code": "601728", "name": "中国电信", "name_low": "中国电信", "org_id": "gshk0000728", "pinyin": "zgdx", "exchange": "sse"},
+        {"code": "600036", "name": "招商银行", "name_low": "招商银行", "org_id": "gssh0600036", "pinyin": "zsyh", "exchange": "sse"},
+        {"code": "688981", "name": "中芯国际", "name_low": "中芯国际", "org_id": "gshk0000981", "pinyin": "zxgj", "exchange": "sse"},
+    ]
+    # 别名俗称
+    assert fuzzy_search_in_list(mock_stocks, "宁王")[0]["code"] == "300750"
+    assert fuzzy_search_in_list(mock_stocks, "招行")[0]["code"] == "600036"
+    # 冗余后缀清洗
+    assert fuzzy_search_in_list(mock_stocks, "贵州茅台股份有限公司")[0]["code"] == "600519"
+    assert fuzzy_search_in_list(mock_stocks, "中国电信年报")[0]["code"] == "601728"
+    # 跳字子序列
+    assert fuzzy_search_in_list(mock_stocks, "贵茅")[0]["code"] == "600519"
+    # 错别字容错纠偏
+    assert fuzzy_search_in_list(mock_stocks, "贵洲茅台")[0]["code"] == "600519"
+    assert fuzzy_search_in_list(mock_stocks, "宁得时代")[0]["code"] == "300750"
+    # 行业主题热词
+    assert fuzzy_search_in_list(mock_stocks, "白酒")[0]["code"] == "600519"
+    assert fuzzy_search_in_list(mock_stocks, "半导体")[0]["code"] == "688981"

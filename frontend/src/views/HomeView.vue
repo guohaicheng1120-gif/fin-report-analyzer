@@ -40,20 +40,34 @@
 
       <!-- 模式 1：巨潮资讯自动获取 -->
       <div v-if="importMode === 'cninfo'">
-        <form @submit.prevent="onCninfoSearch" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px">
+        <form @submit.prevent="onCninfoSearch(false)" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px">
           <input
             v-model.trim="cnQuery"
             type="text"
-            placeholder="输入 A 股代码、公司简称或拼音（如 600519、贵州茅台、宁德时代）…"
+            placeholder="模糊搜索：代码 / 简称 / 俗称(宁王、招行) / 行业(白酒、芯片、运营商) / 错别字纠偏…"
             class="cn-input"
+            @input="onCnQueryInput"
           />
           <button type="submit" class="btn btn-primary" :disabled="cnSearching || !cnQuery">
             {{ cnSearching ? '检索中…' : '搜索上市公司' }}
           </button>
         </form>
 
+        <div class="mobile-scroll-row" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:12px">
+          <span class="muted" style="font-size:12px">试试模糊词：</span>
+          <button
+            v-for="kw in fuzzyExamples"
+            :key="kw"
+            type="button"
+            class="fuzzy-chip"
+            @click="quickFuzzySearch(kw)"
+          >
+            {{ kw }}
+          </button>
+        </div>
+
         <div v-if="cnStocks.length" style="margin-bottom:14px">
-          <div class="muted" style="margin-bottom:6px">请选择要查询年报的公司：</div>
+          <div class="muted" style="margin-bottom:6px">为您模糊匹配到 {{ cnStocks.length }} 家上市公司（点击查询历年年报）：</div>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
             <button
               v-for="s in cnStocks"
@@ -62,7 +76,14 @@
               :class="{ 'btn-primary': selectedStock?.code === s.code }"
               @click="onSelectStock(s)"
             >
-              {{ s.name }} ({{ s.code }})
+              <span>{{ s.name }} ({{ s.code }})</span>
+              <span
+                v-if="s.match_hint && s.match_hint !== '精确匹配' && s.match_hint !== '在线检索'"
+                class="match-hint-tag"
+                :class="{ 'match-hint-active': selectedStock?.code === s.code }"
+              >
+                {{ s.match_hint }}
+              </span>
             </button>
           </div>
         </div>
@@ -138,7 +159,7 @@
           <input
             v-model.trim="searchText"
             type="text"
-            placeholder="搜索公司 / 代码 / 文件名…"
+            placeholder="模糊搜公司 / 代码 / 年份（如 茅台 2025）…"
             class="search-input"
           />
           <select v-model="sortBy" class="sort-select">
@@ -479,6 +500,9 @@ const cnLoadingAnns = ref(false)
 const cnAnns = ref([])
 const pickedAnns = ref([])
 const cnFetching = ref(false)
+const fuzzyExamples = ['白酒', '运营商', '新能源', '芯片', '宁王', '招行', '中芯']
+let cnSearchTimer = null
+let cnSearchSeq = 0
 
 // 手动上传状态
 const dragging = ref(false)
@@ -532,14 +556,41 @@ const companyTabs = computed(() => {
   return Array.from(map.values()).sort((a, b) => b.count - a.count)
 })
 
+function isSubsequence(needle, hay) {
+  let i = 0
+  for (let j = 0; j < hay.length && i < needle.length; j += 1) {
+    if (hay[j] === needle[i]) i += 1
+  }
+  return i === needle.length
+}
+
+function fuzzyMatchLocal(hay, rawKw) {
+  const tokens = rawKw.toLowerCase().split(/[\s,，/]+/).filter(Boolean)
+  if (!tokens.length) return true
+  const compactHay = hay.replace(/\s+/g, '')
+  return tokens.every((tk) => {
+    if (hay.includes(tk)) return true
+    if (tk.length >= 2 && isSubsequence(tk, compactHay)) return true
+    // 轻量中文错别字容错：长度 >= 3 时允许 1 字偏差
+    if (tk.length >= 3) {
+      let hit = 0
+      for (const ch of new Set(tk)) {
+        if (compactHay.includes(ch)) hit += 1
+      }
+      if (hit >= tk.length - 1) return true
+    }
+    return false
+  })
+}
+
 const filteredReports = computed(() => {
-  const kw = searchText.value.toLowerCase()
+  const kw = searchText.value.trim()
   const list = reports.value.filter((r) => {
     if (statusFilter.value && r.status !== statusFilter.value) return false
     if (companyFilter.value && companyKey(r) !== companyFilter.value) return false
     if (kw) {
       const hay = `${r.company_name || ''} ${r.stock_code || ''} ${r.filename || ''} ${r.year || ''}`.toLowerCase()
-      if (!hay.includes(kw)) return false
+      if (!fuzzyMatchLocal(hay, kw)) return false
     }
     return true
   })
@@ -752,23 +803,48 @@ function onBatchCompare() {
   router.push({ path: '/compare', query: { ids: selectedDoneIds.value.join(',') } })
 }
 
-async function onCninfoSearch() {
-  error.value = ''
-  notice.value = ''
+function onCnQueryInput() {
+  clearTimeout(cnSearchTimer)
+  const q = cnQuery.value.trim()
+  if (!q) {
+    cnStocks.value = []
+    return
+  }
+  cnSearchTimer = setTimeout(() => {
+    onCninfoSearch(true)
+  }, 300)
+}
+
+function quickFuzzySearch(kw) {
+  cnQuery.value = kw
+  onCninfoSearch(false)
+}
+
+async function onCninfoSearch(isAuto = false) {
+  const q = cnQuery.value.trim()
+  if (!q) return
+  clearTimeout(cnSearchTimer)
+  const seq = ++cnSearchSeq
+  if (!isAuto) {
+    error.value = ''
+    notice.value = ''
+    cnAnns.value = []
+    selectedStock.value = null
+  }
   cnSearching.value = true
-  cnAnns.value = []
-  selectedStock.value = null
   try {
-    cnStocks.value = await searchCninfo(cnQuery.value)
-    if (!cnStocks.value.length) {
-      error.value = '未找到匹配的 A 股上市公司，请检查代码或名称'
-    } else if (cnStocks.value.length === 1) {
+    const res = await searchCninfo(q)
+    if (seq !== cnSearchSeq) return
+    cnStocks.value = res
+    if (!isAuto && !cnStocks.value.length) {
+      error.value = '未找到匹配的 A 股上市公司，可换简称、拼音、俗称或行业词再试'
+    } else if (!isAuto && cnStocks.value.length === 1) {
       await onSelectStock(cnStocks.value[0])
     }
   } catch (e) {
-    error.value = e.message
+    if (!isAuto && seq === cnSearchSeq) error.value = e.message
   } finally {
-    cnSearching.value = false
+    if (seq === cnSearchSeq) cnSearching.value = false
   }
 }
 
@@ -898,6 +974,7 @@ async function onDelete(id) {
 onMounted(load)
 onBeforeUnmount(() => {
   if (timer) clearInterval(timer)
+  clearTimeout(cnSearchTimer)
 })
 </script>
 
@@ -913,6 +990,33 @@ onBeforeUnmount(() => {
 .cn-input:focus {
   outline: none;
   border-color: var(--primary);
+}
+.fuzzy-chip {
+  border: 1px dashed #cbd5e1;
+  background: #f8fafc;
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 2px 10px;
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.fuzzy-chip:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: var(--primary-soft);
+}
+.match-hint-tag {
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  margin-left: 4px;
+}
+.match-hint-active {
+  background: rgba(255, 255, 255, 0.22);
+  color: #fff;
 }
 .cn-anns-box {
   background: #f8fafc;
