@@ -229,12 +229,12 @@
                 <tbody>
                   <tr v-for="l in logs" :key="l.id">
                     <td class="muted" style="white-space:nowrap">{{ fmtTime(l.created_at) }}</td>
-                    <td><span class="badge badge-low">{{ actionMap[l.action] || l.action }}</span></td>
-                    <td>
+                    <td style="white-space:nowrap"><span class="badge badge-low">{{ actionMap[l.action] || l.action }}</span></td>
+                    <td style="white-space:nowrap">
                       <router-link v-if="l.report_id && l.action !== 'delete'" :to="`/reports/${l.report_id}`">{{ l.target }}</router-link>
                       <span v-else>{{ l.target }}</span>
                     </td>
-                    <td>
+                    <td style="white-space:nowrap">
                       <span class="badge" :class="l.status === 'success' ? 'badge-done' : l.status === 'failed' ? 'badge-failed' : 'badge-pending'">
                         {{ logStatusMap[l.status] || l.status }}
                       </span>
