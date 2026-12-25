@@ -15,7 +15,7 @@
               <path d="M17 15v-6" />
             </svg>
           </div>
-          <span class="brand-name">HaiSight</span>
+          <span class="brand-name">ChengSight</span>
           <span class="brand-sep">·</span>
           <span class="brand-cn">海城智能财报</span>
         </div>
@@ -99,7 +99,7 @@
               <path d="M17 15v-6" />
             </svg>
           </div>
-          <span>HaiSight · 海城智能财报</span>
+          <span>ChengSight · 海城智能财报</span>
         </div>
 
         <Transition name="soft-fade" mode="out-in">
