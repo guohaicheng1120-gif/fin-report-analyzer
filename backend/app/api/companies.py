@@ -12,6 +12,7 @@ from ..analysis.valuation import compute_valuation
 from ..auth import get_current_user
 from ..database import get_db
 from ..llm import retriever, service as llm
+from ..metrics import RAG_QUERIES
 from ..models import Report, TextChunk, User
 from ..parser.items import ITEM_BY_KEY
 from ..schemas import CompanyBrief, CompareChatRequest
@@ -243,6 +244,7 @@ def compare_chat_stream(
 
     contexts = retriever.search_multi_reports(entries, req.question, k_per_report=3, k_total=8)
     mode = contexts[0].get("retrieval_mode", "bm25") if contexts else "bm25"
+    RAG_QUERIES.labels(mode=mode).inc()
     history = [h.model_dump() for h in req.history]
 
     def event_gen():

@@ -13,6 +13,7 @@ frontend/dist/
 
 # Environment
 .env
+k8s/secret.yaml
 *.log
 *.tar.gz
 .DS_Store

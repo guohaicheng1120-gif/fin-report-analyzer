@@ -20,9 +20,22 @@ def _headers(auth: dict) -> dict:
 
 def test_health_and_info():
     with TestClient(app) as client:
-        assert client.get("/api/health").json() == {"status": "ok"}
+        h = client.get("/api/health")
+        assert h.json() == {"status": "ok"}
+        assert "x-request-id" in h.headers
+        assert "x-process-time-ms" in h.headers
         info = client.get("/api/system/info").json()
         assert info["llm_configured"] is False
+        assert "rag_mode" in info
+
+        # 认证后可查看云原生组件健康与可观测性详情
+        auth_h = _headers(_register(client, "obs"))
+        detail = client.get("/api/system/health-detail", headers=auth_h)
+        assert detail.status_code == 200
+        dj = detail.json()
+        assert dj["status"] == "healthy"
+        assert dj["database"]["ok"] is True
+        assert "tasks_24h" in dj
 
 
 def test_requires_auth():

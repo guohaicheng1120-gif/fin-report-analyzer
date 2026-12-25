@@ -23,36 +23,36 @@ Redis 消息队列 ──► Celery Worker（PDF 解析 / 指标计算 / 报告�
 
 | 任务书指标 | 本项目实现 |
 |---|---|
-| 自动获取巨潮资讯网年报 + 三表抽取（准确率 ≥ 90%） | 网页端支持按代码/简称检索并一键抓取巨潮近 3～5 年年报；`pypdfium2` + `pdfplumber` 行/表联合解析 + LLM 补全 + 逐科目原文页码引用，实测核心科目覆盖率 100% |
-| 5 类 ≥ 25 项财务指标 + 杜邦分解 | 盈利、成长、偿债、营运、现金流质量 5 大类共 **30 项**指标（含利息保障倍数、3 年复合增速 CAGR）+ 杜邦恒等式拆解与驱动归因 |
-| 估值分析 + 近 5 年分位 + 申万二级行业对比 | 自动计算总市值、PE(TTM)、PB、PS、股息率、PEG；对照近 5 年日频历史分位与申万二级行业均值/中位数，输出「低估 / 合理 / 高估」分档与相对幅度（支持手工股价情景测算） |
-| 近 3+ 年盈利可持续性判定 + 同业横向对比 | 汇总近 3～5 年营收、净利润、经营现金流趋势与匹配度，四维度量化评分与可核查引用依据；支持 2～5 家公司横向雷达/指标对比 |
-| 云原生部署 + 大模型流式解读与 RAG | Docker Compose（Nginx + FastAPI + Celery/Redis + MySQL）+ 多用户 JWT 隔离 + GitHub Actions CI/CD + DeepSeek 流式问答与 CSV/MD/PDF 导出 |
+| 自动获取巨潮资讯网年报 + 三表抽取（准确率 ≥ 90%） | 网页端按代码/简称一键抓取巨潮近 3～5 年年报；`pypdfium2` + `pdfplumber` 行/表联合解析 + LLM 补全 + **可点击页码的 PDF 原件影像荧光高亮溯源抽屉**，支持上交所/深交所/央企合并及公司 4 列版式 |
+| 5 类 ≥ 25 项财务指标 + 杜邦分解 + 风险模型 | 5 大类共 **30 项**指标（含金融企业自动标注不适用项、3 年 CAGR、利息保障倍数）+ **ECharts 杜邦分解树状图** + **利润结构瀑布图** + **Altman Z''-Score 财务安全预警** |
+| 估值分析 + 近 5 年分位 + 申万二级行业对比 | 自动计算总市值、PE(TTM)、PB、PS、股息率、PEG；对照近 5 年日频历史分位与申万二级行业均值/中位数，输出「低估 / 合理 / 高估」分档与手工情景测算 |
+| 近 3+ 年盈利可持续性判定 + 同业横向对比 | 近 3～5 年营收/净利润/经营现金流匹配度量化评分 + 2～5 家公司横向雷达/指标对比 + **多财报联合 RAG 问答** + **全屏科技感数据大屏** |
+| 云原生部署 + 大模型流式解读与 Hybrid RAG | Docker Compose & **Kubernetes + HPA 弹性伸缩清单** + **Prometheus 业务埋点 + Grafana 开箱即用大盘** + Request-ID 全链路追踪 + **BM25 + 语义向量 RRF 混合 RAG** + **多视角流式 AI 报告与防幻觉核验** + 多 Sheet 格式化 `.xlsx`/`.md`/PDF 导出 |
 
 ## 目录结构
 
 ```text
 fin-report-analyzer/
-├── backend/                  # FastAPI + Celery + PDF 解析 + 指标计算 + RAG
+├── backend/                  # FastAPI + Celery + PDF 解析/渲染 + 指标计算 + Hybrid RAG
 │   ├── app/
-│   │   ├── api/              # REST 接口（reports, companies）
-│   │   ├── parser/           # PDF 读取、三大报表科目提取与校验
-│   │   ├── analysis/         # 23 项财务指标、五维评分、规则风险识别
-│   │   ├── llm/              # BM25 检索与大模型报告/问答服务
-│   │   ├── services/         # 财报处理流水线
+│   │   ├── api/              # REST & SSE 接口（auth, cninfo, reports, companies）
+│   │   ├── parser/           # PDF 读取、三大报表科目提取与会计恒等式校验
+│   │   ├── analysis/         # 30 项财务指标、杜邦、Altman Z''、估值、可持续性、业务画像
+│   │   ├── llm/              # BM25 + 向量 RRF 混合检索、多视角流式报告、防幻觉核验
+│   │   ├── services/         # 异步流水线、巨潮采集、PDF 原件渲染高亮、多 Sheet Excel 导出
+│   │   ├── metrics.py        # Prometheus 自定义业务指标埋点
 │   │   └── tasks.py          # Celery 异步任务
-│   ├── scripts/              # 年报下载与准确率评估脚本
-│   ├── tests/                # pytest 单元测试与端到端测试
-│   └── Dockerfile
-├── frontend/                 # Vue 3 + Vite + ECharts 前端
-│   ├── src/views/            # 财报管理、详情分析、多年度对比
-│   └── Dockerfile
+│   └── tests/                # pytest 单元测试与真实年报 E2E 测试（26 项）
+├── frontend/                 # Vue 3 + Vite + ECharts 5 前端（桌面/移动自适应 + 全屏大屏）
 ├── deploy/
-│   ├── nginx/default.conf    # Nginx 反向代理配置
-│   └── prometheus/           # 可选监控配置
+│   ├── nginx/default.conf    # Nginx 反向代理、限流、SSE 透传配置
+│   ├── prometheus/           # Prometheus 抓取配置
+│   └── grafana/              # Grafana 自动 Provisioning 数据源与预置监控大盘
+├── k8s/                      # Kubernetes 全套部署清单（StatefulSet/Deployment/Ingress/HPA）
+├── scripts/benchmark/        # A 股跨行业解析准确率批量评测 & Locust 并发压测套件
+├── docs/architecture.md      # 论文配套架构图、云原生拓扑、时序图与 E-R 图文档
 ├── .github/workflows/        # GitHub Actions CI/CD 流水线
-├── docker-compose.yml
-└── .env.example
+└── docker-compose.yml
 ```
 
 ## 快速启动

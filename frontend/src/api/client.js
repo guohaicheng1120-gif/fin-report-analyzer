@@ -30,6 +30,7 @@ api.interceptors.response.use(
 )
 
 export const getSystemInfo = () => api.get('/system/info')
+export const getSystemHealthDetail = () => api.get('/system/health-detail')
 export const register = (username, password) => api.post('/auth/register', { username, password })
 export const login = (username, password) => api.post('/auth/login', { username, password })
 export const getMe = () => api.get('/auth/me')

@@ -105,6 +105,46 @@
           </div>
         </template>
 
+        <!-- 云原生组件实时健康与可观测性 -->
+        <div class="card" v-if="health">
+          <div class="card-title" style="flex-wrap:wrap">
+            <span>☁️ 云原生运行状态与可观测性监控</span>
+            <span class="badge" :class="health.status === 'healthy' ? 'badge-done' : 'badge-high'">
+              {{ health.status === 'healthy' ? '全部组件运行正常' : '部分组件降级' }} · 已运行 {{ formatUptime(health.uptime_seconds) }}
+            </span>
+          </div>
+          <div class="grid-4">
+            <div class="kpi-card">
+              <div class="kpi-label">数据库引擎（{{ health.database.engine }}）</div>
+              <div class="kpi-value" style="font-size:18px">
+                {{ health.database.ok ? `${health.database.latency_ms} ms` : '异常' }}
+              </div>
+              <div class="kpi-sub">探活延迟 · 状态 {{ health.database.ok ? '正常' : '离线' }}</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">异步队列（{{ health.queue.enabled ? 'Celery + Redis' : '本地线程' }}）</div>
+              <div class="kpi-value" style="font-size:18px">
+                {{ health.queue.enabled ? (health.queue.ok ? `${health.queue.latency_ms} ms` : '异常') : '本地模式' }}
+              </div>
+              <div class="kpi-sub">
+                {{ health.queue.enabled ? `待处理队列积压：${health.queue.queue_length ?? 0} 条` : '容器化部署自动启用 Redis' }}
+              </div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">AI 与检索引擎</div>
+              <div class="kpi-value" style="font-size:16px">{{ health.ai.llm_model }}</div>
+              <div class="kpi-sub">{{ health.ai.rag_mode }}</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">近 24h 任务成功率 / 存储</div>
+              <div class="kpi-value" style="font-size:18px">{{ health.tasks_24h.success_rate }}%</div>
+              <div class="kpi-sub">
+                {{ health.storage.backend.toUpperCase() }} · {{ health.storage.user_files_count }} 份 / {{ health.storage.user_storage_mb }} MB
+              </div>
+            </div>
+          </div>
+        </div>
+
         <!-- 任务与解析日志 -->
         <div class="card">
           <div class="card-title">
@@ -257,12 +297,13 @@
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { getDashboard, getTaskLogs } from '../api/client'
+import { getDashboard, getSystemHealthDetail, getTaskLogs } from '../api/client'
 import EChartBox from '../components/EChartBox.vue'
 import { fmtNum, fmtTime } from '../utils/format'
 
 const dash = ref(null)
 const logs = ref([])
+const health = ref(null)
 const loading = ref(false)
 const error = ref('')
 const screenMode = ref(false)
@@ -407,13 +448,27 @@ function onFullscreenChange() {
   }
 }
 
+function formatUptime(sec) {
+  if (!sec || sec < 60) return `${sec || 0} 秒`
+  const h = Math.floor(sec / 3600)
+  const m = Math.floor((sec % 3600) / 60)
+  if (h >= 24) return `${Math.floor(h / 24)} 天 ${h % 24} 小时`
+  if (h > 0) return `${h} 小时 ${m} 分钟`
+  return `${m} 分钟`
+}
+
 async function load() {
   loading.value = true
   error.value = ''
   try {
-    const [d, l] = await Promise.all([getDashboard(), getTaskLogs(50)])
+    const [d, l, h] = await Promise.all([
+      getDashboard(),
+      getTaskLogs(50),
+      getSystemHealthDetail().catch(() => null),
+    ])
     dash.value = d
     logs.value = l
+    health.value = h
   } catch (e) {
     error.value = e.message
   } finally {

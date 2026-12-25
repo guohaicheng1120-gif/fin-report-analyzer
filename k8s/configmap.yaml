@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: finreport-config
+  namespace: finreport
+data:
+  APP_NAME: "智能财报分析系统"
+  TZ: "Asia/Shanghai"
+  USE_CELERY: "true"
+  REDIS_URL: "redis://redis:6379/0"
+  STORAGE_BACKEND: "s3"
+  S3_ADDRESSING_STYLE: "virtual"
+  LLM_BASE_URL: "https://dashscope.aliyuncs.com/compatible-mode/v1"
+  LLM_MODEL: "qwen-plus"
+  EMBEDDING_MODEL: "text-embedding-v3"
+  ENABLE_HYBRID_RAG: "true"
+  MAX_UPLOAD_MB: "50"

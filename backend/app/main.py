@@ -1,16 +1,26 @@
 import logging
+import time
+import uuid
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import text
+from sqlalchemy.orm import Session
 
 from .api import auth, cninfo, companies, reports
+from .auth import get_current_user
 from .config import settings
-from .database import init_db
+from .database import get_db, init_db
 from .llm import retriever, service as llm
+from .models import Report, TaskLog, User
 from .schemas import SystemInfo
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s [%(name)s] %(message)s")
+logger = logging.getLogger(__name__)
+_START_TIME = time.time()
+
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
@@ -28,6 +38,20 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def request_id_and_timing_middleware(request: Request, call_next):
+    """全链路 Request-ID 注入与接口耗时响应头，便于 Nginx -> FastAPI -> 日志排障。"""
+    req_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex[:12]
+    request.state.request_id = req_id
+    t0 = time.perf_counter()
+    response = await call_next(request)
+    elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
+    response.headers["X-Request-ID"] = req_id
+    response.headers["X-Process-Time-Ms"] = str(elapsed_ms)
+    return response
+
 
 app.include_router(auth.router)
 app.include_router(cninfo.router)
@@ -59,3 +83,65 @@ def system_info():
         database=settings.database_url.split(":", 1)[0],
         rag_mode=retriever.current_rag_mode(),
     )
+
+
+@app.get("/api/system/health-detail", tags=["系统"], summary="云原生组件实时健康与可观测性状态")
+def system_health_detail(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    # 1. 数据库探活与延迟
+    db_ok, db_ms = True, None
+    try:
+        t0 = time.perf_counter()
+        db.execute(text("SELECT 1"))
+        db_ms = round((time.perf_counter() - t0) * 1000, 2)
+    except Exception:
+        db_ok = False
+
+    # 2. Redis 与 Celery 状态探活
+    redis_status = {"enabled": settings.use_celery, "ok": None, "latency_ms": None, "queue_length": None}
+    if settings.use_celery:
+        try:
+            import redis as redis_lib
+
+            t0 = time.perf_counter()
+            rcli = redis_lib.Redis.from_url(settings.redis_url, socket_connect_timeout=1.5, socket_timeout=1.5)
+            rcli.ping()
+            redis_status["ok"] = True
+            redis_status["latency_ms"] = round((time.perf_counter() - t0) * 1000, 2)
+            redis_status["queue_length"] = int(rcli.llen("celery") or 0)
+        except Exception as e:
+            redis_status["ok"] = False
+            redis_status["error"] = str(e)[:120]
+
+    # 3. 当前用户近 24 小时任务统计
+    since = datetime.now() - timedelta(hours=24)
+    recent_logs = db.query(TaskLog).filter(TaskLog.user_id == current_user.id, TaskLog.created_at >= since).all()
+    succ = sum(1 for x in recent_logs if x.status == "success")
+    fail = sum(1 for x in recent_logs if x.status == "failed")
+    total_finished = succ + fail
+    success_rate = round(succ / total_finished * 100, 1) if total_finished else 100.0
+
+    user_reports = db.query(Report).filter(Report.user_id == current_user.id).all()
+    total_bytes = sum(r.file_size or 0 for r in user_reports)
+
+    return {
+        "status": "healthy" if db_ok and (not settings.use_celery or redis_status["ok"] is not False) else "degraded",
+        "uptime_seconds": int(time.time() - _START_TIME),
+        "database": {"engine": settings.database_url.split(":", 1)[0], "ok": db_ok, "latency_ms": db_ms},
+        "queue": redis_status,
+        "storage": {
+            "backend": settings.storage_backend,
+            "user_files_count": len(user_reports),
+            "user_storage_mb": round(total_bytes / 1024 / 1024, 2),
+        },
+        "ai": {
+            "llm_configured": llm.is_configured(),
+            "llm_model": settings.llm_model,
+            "rag_mode": retriever.current_rag_mode(),
+        },
+        "tasks_24h": {
+            "total": len(recent_logs),
+            "success": succ,
+            "failed": fail,
+            "success_rate": success_rate,
+        },
+    }

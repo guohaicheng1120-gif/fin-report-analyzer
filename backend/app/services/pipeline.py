@@ -19,6 +19,14 @@ from ..analysis.indicators import (
 from ..analysis.risk import detect_risks
 from ..database import SessionLocal
 from ..llm import retriever, service as llm
+from ..metrics import (
+    EXTRACTION_COVERAGE,
+    LLM_CALLS,
+    LLM_DURATION,
+    PDF_PARSE_SECONDS,
+    PIPELINE_TOTAL_SECONDS,
+    REPORTS_PROCESSED,
+)
 from ..models import Report, TextChunk
 from ..parser.financial_extractor import apply_llm_values, extract_financials
 from ..parser.items import CORE_KEYS
@@ -173,6 +181,9 @@ def process_report(report_id: int) -> None:
         db.add_all([TextChunk(report_id=report.id, page=p, content=c) for p, c in chunks])
         retriever.invalidate(report.id)
         parse_seconds = round(time.time() - t0, 2)
+        PDF_PARSE_SECONDS.observe(parse_seconds)
+        covered_core = sum(1 for k in CORE_KEYS if result.values[k]["current"] is not None)
+        EXTRACTION_COVERAGE.observe(covered_core / len(CORE_KEYS))
         _set(db, report, financials=financials_payload, indicators=indicators, risks=risks, unit=result.unit,
              parse_seconds=parse_seconds, progress="AI 并发生成分析报告与业务画像")
 
@@ -180,16 +191,26 @@ def process_report(report_id: int) -> None:
         excerpts = collect_excerpts(chunks, limit_chars=4000)
 
         def _run_biz():
+            t_llm = time.time()
             try:
-                return extract_business_profile(meta, chunks)
+                res = extract_business_profile(meta, chunks)
+                LLM_CALLS.labels(task="business_profile", status="success").inc()
+                LLM_DURATION.labels(task="business_profile").observe(time.time() - t_llm)
+                return res
             except Exception:
+                LLM_CALLS.labels(task="business_profile", status="error").inc()
                 logger.exception("提取业务画像失败")
                 return None
 
         def _run_analysis():
+            t_llm = time.time()
             try:
-                return llm.generate_analysis(meta, result.values, indicators["items"], risks, excerpts)
+                res = llm.generate_analysis(meta, result.values, indicators["items"], risks, excerpts)
+                LLM_CALLS.labels(task="analysis", status="success").inc()
+                LLM_DURATION.labels(task="analysis").observe(time.time() - t_llm)
+                return res
             except Exception as e:
+                LLM_CALLS.labels(task="analysis", status="error").inc()
                 logger.exception("生成分析报告失败")
                 return llm.template_analysis(
                     meta, indicators["items"], risks, note=f"大模型调用失败（{e}），以下为规则引擎生成的报告。"
@@ -203,6 +224,8 @@ def process_report(report_id: int) -> None:
             analysis = f_ana.result()
 
         total_sec = round(time.time() - t0, 2)
+        PIPELINE_TOTAL_SECONDS.observe(total_sec)
+        REPORTS_PROCESSED.labels(status="success").inc()
         _set(db, report, business_profile=biz_profile, analysis=analysis, status="done", progress="完成", total_seconds=total_sec)
         target_label = f"{report.company_name or report.filename} ({report.year or '—'})"
         record_log(
@@ -216,6 +239,7 @@ def process_report(report_id: int) -> None:
             detail=f"共 {report.page_count or 0} 页，解析耗时 {parse_seconds}s，风险 {len(risks)} 条",
         )
     except Exception as e:
+        REPORTS_PROCESSED.labels(status="failed").inc()
         logger.exception("处理报告 %s 失败", report_id)
         db.rollback()
         report = db.get(Report, report_id)

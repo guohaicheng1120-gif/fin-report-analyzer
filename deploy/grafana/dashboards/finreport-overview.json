@@ -1,0 +1,89 @@
+{
+  "uid": "finreport-cloud-overview",
+  "title": "智能财报分析系统 · 云原生可观测性大盘",
+  "tags": ["finreport", "fastapi", "llm", "cloud-native"],
+  "timezone": "Asia/Shanghai",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "15s",
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "API 实时 QPS (1m)",
+      "gridPos": { "h": 5, "w": 6, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "sum(rate(http_requests_total[1m]))", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "reqps", "decimals": 2 } }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "HTTP P95 响应延迟",
+      "gridPos": { "h": 5, "w": 6, "x": 6, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket[5m])) by (le))", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "s", "decimals": 3 } }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "累计解析成功财报数",
+      "gridPos": { "h": 5, "w": 6, "x": 12, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "sum(finreport_reports_processed_total{status=\"success\"})", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "short" } }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "核心 18 科目平均提取覆盖率",
+      "gridPos": { "h": 5, "w": 6, "x": 18, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "rate(finreport_extraction_coverage_ratio_sum[1h]) / clamp_min(rate(finreport_extraction_coverage_ratio_count[1h]), 1e-9)", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "percentunit", "decimals": 1 } }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "API 请求吞吐趋势（按状态码）",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 5 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "sum by (status) (rate(http_requests_total[1m]))", "legendFormat": "HTTP {{status}}", "refId": "A" }]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "PDF 纯解析 vs 端到端含 AI 处理耗时 (P50 / P95)",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 5 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "histogram_quantile(0.5, sum(rate(finreport_parse_duration_seconds_bucket[15m])) by (le))", "legendFormat": "PDF 解析 P50", "refId": "A" },
+        { "expr": "histogram_quantile(0.95, sum(rate(finreport_parse_duration_seconds_bucket[15m])) by (le))", "legendFormat": "PDF 解析 P95", "refId": "B" },
+        { "expr": "histogram_quantile(0.95, sum(rate(finreport_total_duration_seconds_bucket[15m])) by (le))", "legendFormat": "含 AI 总耗时 P95", "refId": "C" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "s" } }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "大模型调用耗时分布（按任务）",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 13 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "histogram_quantile(0.95, sum by (task, le) (rate(finreport_llm_duration_seconds_bucket[15m])))", "legendFormat": "{{task}} P95", "refId": "A" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "s" } }
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "RAG 混合检索 vs BM25 查询量",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 13 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "sum by (mode) (rate(finreport_rag_queries_total[5m]))", "legendFormat": "{{mode}}", "refId": "A" }
+      ]
+    }
+  ]
+}

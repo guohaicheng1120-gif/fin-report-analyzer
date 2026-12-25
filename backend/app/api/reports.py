@@ -17,6 +17,7 @@ from ..auth import get_current_user
 from ..config import settings
 from ..database import SessionLocal, get_db
 from ..llm import retriever, service as llm
+from ..metrics import RAG_QUERIES
 from ..models import ChatMessageRecord, Report, TaskLog, TextChunk, User
 from ..schemas import (
     BatchIdsRequest,
@@ -426,6 +427,7 @@ def chat(
 
     contexts = retriever.get_retriever(report_id, loader).search(req.question, k=5)
     mode = contexts[0].get("retrieval_mode", "bm25") if contexts else "bm25"
+    RAG_QUERIES.labels(mode=mode).inc()
     meta = {"company_name": report.company_name, "stock_code": report.stock_code, "year": report.year}
     summary = llm.build_data_summary(meta, report.financials["items"], report.indicators["items"], report.risks or [])
     try:
@@ -458,6 +460,7 @@ def chat_stream(
 
     contexts = retriever.get_retriever(report_id, loader).search(req.question, k=5)
     mode = contexts[0].get("retrieval_mode", "bm25") if contexts else "bm25"
+    RAG_QUERIES.labels(mode=mode).inc()
     meta = {"company_name": report.company_name, "stock_code": report.stock_code, "year": report.year}
     summary = llm.build_data_summary(meta, report.financials["items"], report.indicators["items"], report.risks or [])
     history = [h.model_dump() for h in req.history]
