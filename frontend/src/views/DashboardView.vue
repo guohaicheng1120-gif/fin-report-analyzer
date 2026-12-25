@@ -439,13 +439,26 @@ function stepCompany(delta) {
   activeIdx.value = (activeIdx.value + delta + n) % n
 }
 
-function shortName(name, maxLen = 12) {
-  if (!name) return ''
-  const cleaned = String(name)
-    .replace(/,?\s*(Inc\.?|Corp\.?|Corporation|Ltd\.?|Limited|PLC|N\.V\.|Co\.?,?\s*Ltd\.?)$/i, '')
+function shortName(name, code = '', maxLen = 9) {
+  if (!name) return code || ''
+  let cleaned = String(name)
+    .replace(/,?\s*(Inc\.?|Corp\.?|Corporation|Ltd\.?|Limited|PLC|N\.V\.|Co\.?,?\s*Ltd\.?|S\.A\.|A\/S)$/i, '')
     .trim()
-  if (cleaned.length <= maxLen) return cleaned
-  return `${cleaned.slice(0, maxLen - 1)}…`
+  // 对英文公司名再去掉常见行业泛词（如 Marvell Technology -> Marvell），避免半截截断
+  if (/^[A-Za-z0-9\s.&'-]+$/.test(cleaned)) {
+    const simplified = cleaned
+      .replace(/\s+(Technology|Technologies|Holdings?|Group|Semiconductor|Communications|Financial|Systems|Solutions|Services|International|Company|Enterprises|Industries)$/i, '')
+      .trim()
+    if (simplified.length >= 2) cleaned = simplified
+    if (cleaned.length > maxLen) {
+      const firstWord = cleaned.split(/\s+/)[0]
+      if (firstWord.length >= 2 && firstWord.length <= maxLen) return firstWord
+      if (code && /^[A-Z0-9.-]{1,8}$/i.test(code)) return code.toUpperCase()
+      return `${cleaned.slice(0, maxLen - 1)}…`
+    }
+    return cleaned
+  }
+  return cleaned.length <= maxLen ? cleaned : `${cleaned.slice(0, maxLen - 1)}…`
 }
 
 const roeBarOption = computed(() => {
@@ -457,31 +470,45 @@ const roeBarOption = computed(() => {
       formatter: (params) => {
         const p = params?.[0]
         if (!p) return ''
-        const full = items[p.dataIndex]?.name || p.name
-        return `<div style="font-weight:600;margin-bottom:4px;color:#0f172a">${full}</div><div style="color:#475569">ROE：<strong style="color:#0f172a">${p.value}%</strong></div>`
+        const item = items[p.dataIndex]
+        const full = item?.name || p.name
+        const codeTag = item?.code ? ` <span style="color:#94a3b8;font-weight:400">${item.code}</span>` : ''
+        return `<div style="font-weight:600;margin-bottom:4px;color:#0f172a">${full}${codeTag}</div><div style="color:#475569">净资产收益率 (ROE)：<strong style="color:#0f172a">${p.value}%</strong></div>`
       },
     },
-    grid: { left: 12, right: 28, top: 14, bottom: 20, containLabel: true },
+    grid: { left: 10, right: 44, top: 14, bottom: 18, containLabel: true },
     xAxis: {
       type: 'value',
       axisLine: { show: false },
       axisTick: { show: false },
-      axisLabel: { color: '#64748b', fontSize: 11, formatter: '{value}%' },
+      axisLabel: { color: '#94a3b8', fontSize: 11, formatter: '{value}%' },
       splitLine: { lineStyle: { color: '#f1f5f9', type: 'dashed' } },
     },
     yAxis: {
       type: 'category',
       inverse: true,
-      data: items.map((i) => shortName(i.name, 13)),
+      triggerEvent: true,
+      data: items.map((i) => shortName(i.name, i.code, 10)),
+      _fullLabels: items.map((i) => ({ title: i.name, sub: i.code ? `股票代码：${i.code}` : '' })),
       axisLine: { show: false },
       axisTick: { show: false },
-      axisLabel: { color: '#334155', fontSize: 12 },
+      axisLabel: { color: '#334155', fontSize: 12, fontWeight: 500, margin: 12 },
     },
     series: [
       {
         name: 'ROE',
         type: 'bar',
-        barMaxWidth: 22,
+        barMaxWidth: 20,
+        barMinHeight: 6,
+        label: {
+          show: true,
+          position: 'right',
+          distance: 8,
+          formatter: '{c}%',
+          color: '#475569',
+          fontSize: 11.5,
+          fontWeight: 500,
+        },
         data: items.map((i, idx) => ({
           value: i.value,
           itemStyle: {
@@ -503,57 +530,67 @@ const revBarOption = computed(() => {
       formatter: (params) => {
         if (!params?.length) return ''
         const idx = params[0].dataIndex
-        const full = items[idx]?.name || params[0].axisValue
+        const item = items[idx]
+        const full = item?.name || params[0].axisValue
+        const codeTag = item?.code ? ` <span style="color:#94a3b8;font-weight:400">${item.code}</span>` : ''
         const lines = params.map(
           (p) => `<div style="display:flex;align-items:center;gap:6px;margin-top:3px"><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${p.color}"></span><span style="color:#475569">${p.seriesName}：</span><strong style="color:#0f172a">${p.value ?? '—'} 亿</strong></div>`
         )
-        return `<div style="font-weight:600;margin-bottom:4px;color:#0f172a">${full}</div>${lines.join('')}`
+        return `<div style="font-weight:600;margin-bottom:4px;color:#0f172a">${full}${codeTag}</div>${lines.join('')}`
       },
     },
     legend: {
       data: ['营业收入', '净利润'],
       top: 0,
+      right: 8,
       icon: 'roundRect',
       itemWidth: 10,
       itemHeight: 10,
       itemGap: 16,
       textStyle: { color: '#64748b', fontSize: 12 },
     },
-    grid: { left: 12, right: 16, top: 38, bottom: 14, containLabel: true },
+    grid: { left: 10, right: 12, top: 40, bottom: 12, containLabel: true },
     xAxis: {
       type: 'category',
-      data: items.map((i) => shortName(i.name, 10)),
+      triggerEvent: true,
+      data: items.map((i) => shortName(i.name, i.code, 9)),
+      _fullLabels: items.map((i) => ({ title: i.name, sub: i.code ? `股票代码：${i.code}` : '' })),
       axisLine: { lineStyle: { color: '#e2e8f0' } },
       axisTick: { show: false },
       axisLabel: {
         interval: 0,
-        rotate: items.length > 4 ? 18 : 0,
-        color: '#475569',
-        fontSize: 11,
+        rotate: 0,
+        margin: 12,
+        color: '#334155',
+        fontSize: 12,
+        fontWeight: 500,
       },
     },
     yAxis: {
       type: 'value',
-      name: '亿元',
-      nameTextStyle: { color: '#94a3b8', fontSize: 11, padding: [0, 0, 0, -10] },
+      name: '单位：亿元',
+      nameTextStyle: { color: '#94a3b8', fontSize: 11, align: 'left', padding: [0, 0, 4, -24] },
       axisLine: { show: false },
       axisTick: { show: false },
-      axisLabel: { color: '#64748b', fontSize: 11 },
+      axisLabel: { color: '#94a3b8', fontSize: 11 },
       splitLine: { lineStyle: { color: '#f1f5f9', type: 'dashed' } },
     },
     series: [
       {
         name: '营业收入',
         type: 'bar',
-        barMaxWidth: 22,
-        barGap: '22%',
+        barMaxWidth: 24,
+        barMinHeight: 5,
+        barGap: '18%',
+        barCategoryGap: '38%',
         data: items.map((i) => i.revenue_yi),
         itemStyle: { color: '#334155', borderRadius: [5, 5, 0, 0] },
       },
       {
         name: '净利润',
         type: 'bar',
-        barMaxWidth: 22,
+        barMaxWidth: 24,
+        barMinHeight: 4,
         data: items.map((i) => i.net_profit_yi),
         itemStyle: { color: '#6b9080', borderRadius: [5, 5, 0, 0] },
       },
@@ -583,7 +620,9 @@ const darkRoeOption = computed(() => {
     yAxis: {
       type: 'category',
       inverse: true,
-      data: items.map((i) => shortName(i.name, 12)),
+      triggerEvent: true,
+      data: items.map((i) => shortName(i.name, i.code, 10)),
+      _fullLabels: items.map((i) => ({ title: i.name, sub: i.code ? `股票代码：${i.code}` : '' })),
       axisLine: { show: false },
       axisTick: { show: false },
       axisLabel: { color: '#cbd5e1', fontSize: 11 },
@@ -620,10 +659,12 @@ const darkRevOption = computed(() => {
     grid: { left: 10, right: 14, top: 32, bottom: 12, containLabel: true },
     xAxis: {
       type: 'category',
-      data: items.map((i) => shortName(i.name, 9)),
+      triggerEvent: true,
+      data: items.map((i) => shortName(i.name, i.code, 8)),
+      _fullLabels: items.map((i) => ({ title: i.name, sub: i.code ? `股票代码：${i.code}` : '' })),
       axisLine: { lineStyle: { color: 'rgba(148,163,184,0.2)' } },
       axisTick: { show: false },
-      axisLabel: { color: '#cbd5e1', fontSize: 11, interval: 0, rotate: 18 },
+      axisLabel: { color: '#cbd5e1', fontSize: 11, interval: 0, rotate: 0 },
     },
     yAxis: {
       type: 'value',
@@ -633,8 +674,8 @@ const darkRevOption = computed(() => {
       splitLine: { lineStyle: { color: 'rgba(148,163,184,0.12)', type: 'dashed' } },
     },
     series: [
-      { name: '营收', type: 'bar', barMaxWidth: 18, data: items.map((i) => i.revenue_yi), itemStyle: { color: '#7fa3c9', borderRadius: [4, 4, 0, 0] } },
-      { name: '净利润', type: 'bar', barMaxWidth: 18, data: items.map((i) => i.net_profit_yi), itemStyle: { color: '#76a897', borderRadius: [4, 4, 0, 0] } },
+      { name: '营收', type: 'bar', barMaxWidth: 18, barMinHeight: 4, data: items.map((i) => i.revenue_yi), itemStyle: { color: '#7fa3c9', borderRadius: [4, 4, 0, 0] } },
+      { name: '净利润', type: 'bar', barMaxWidth: 18, barMinHeight: 3, data: items.map((i) => i.net_profit_yi), itemStyle: { color: '#76a897', borderRadius: [4, 4, 0, 0] } },
     ],
   }
 })

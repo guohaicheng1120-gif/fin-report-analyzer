@@ -1,9 +1,21 @@
 <template>
-  <div ref="el" :style="{ width: '100%', height: responsiveHeight }"></div>
+  <div class="echart-wrap" ref="wrap" @mousemove="onWrapMouseMove" @mouseleave="hideAxisTip">
+    <div ref="el" :style="{ width: '100%', height: responsiveHeight }"></div>
+    <transition name="axis-tip-fade">
+      <div
+        v-if="axisTip.visible"
+        class="axis-hover-tip"
+        :style="{ left: `${axisTip.x}px`, top: `${axisTip.y}px` }"
+      >
+        <div class="axis-tip-title">{{ axisTip.title }}</div>
+        <div v-if="axisTip.sub" class="axis-tip-sub">{{ axisTip.sub }}</div>
+      </div>
+    </transition>
+  </div>
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import * as echarts from 'echarts/core'
 import { BarChart, LineChart, RadarChart, TreeChart } from 'echarts/charts'
 import {
@@ -35,10 +47,20 @@ const props = defineProps({
   height: { type: String, default: '320px' },
 })
 
+const wrap = ref(null)
 const el = ref(null)
 const isMobile = ref(typeof window !== 'undefined' && window.innerWidth <= 640)
 let chart = null
 let observer = null
+let axisMetaMap = { xAxis: { labels: [], meta: [] }, yAxis: { labels: [], meta: [] } }
+
+const axisTip = reactive({
+  visible: false,
+  x: 0,
+  y: 0,
+  title: '',
+  sub: '',
+})
 
 const responsiveHeight = computed(() => {
   if (!isMobile.value) return props.height
@@ -55,8 +77,25 @@ const EDITORIAL_PALETTE = [
   '#7c8696', // 静谧灰蓝
 ]
 
+function stripAxisMeta(axisCfg) {
+  if (!axisCfg || Array.isArray(axisCfg)) return { clean: axisCfg, labels: [], meta: [] }
+  const { _fullLabels, ...rest } = axisCfg
+  return {
+    clean: rest,
+    labels: Array.isArray(rest.data) ? rest.data : [],
+    meta: Array.isArray(_fullLabels) ? _fullLabels : [],
+  }
+}
+
 function buildOption(raw) {
   if (!raw) return {}
+  const xParsed = stripAxisMeta(raw.xAxis)
+  const yParsed = stripAxisMeta(raw.yAxis)
+  axisMetaMap = {
+    xAxis: { labels: xParsed.labels, meta: xParsed.meta },
+    yAxis: { labels: yParsed.labels, meta: yParsed.meta },
+  }
+
   return {
     color: EDITORIAL_PALETTE,
     animationDuration: 460,
@@ -66,6 +105,8 @@ function buildOption(raw) {
       color: '#64748b',
     },
     ...raw,
+    ...(raw.xAxis !== undefined ? { xAxis: xParsed.clean } : {}),
+    ...(raw.yAxis !== undefined ? { yAxis: yParsed.clean } : {}),
     tooltip: {
       confine: true,
       backgroundColor: 'rgba(255, 255, 255, 0.96)',
@@ -79,6 +120,25 @@ function buildOption(raw) {
   }
 }
 
+function positionAxisTip(clientX, clientY) {
+  if (!wrap.value) return
+  const rect = wrap.value.getBoundingClientRect()
+  const rawX = clientX - rect.left
+  const rawY = clientY - rect.top
+  axisTip.x = Math.max(80, Math.min(rect.width - 80, rawX))
+  axisTip.y = Math.max(36, rawY - 14)
+}
+
+function onWrapMouseMove(e) {
+  if (axisTip.visible) {
+    positionAxisTip(e.clientX, e.clientY)
+  }
+}
+
+function hideAxisTip() {
+  axisTip.visible = false
+}
+
 function onResize() {
   isMobile.value = window.innerWidth <= 640
   if (chart) chart.resize()
@@ -87,6 +147,34 @@ function onResize() {
 onMounted(() => {
   chart = echarts.init(el.value)
   chart.setOption(buildOption(props.option), true)
+
+  chart.on('mouseover', (params) => {
+    if (params.componentType !== 'xAxis' && params.componentType !== 'yAxis') return
+    const entry = axisMetaMap[params.componentType]
+    if (!entry?.meta?.length) return
+    const idx =
+      typeof params.dataIndex === 'number' && params.dataIndex >= 0
+        ? params.dataIndex
+        : entry.labels.indexOf(params.value)
+    const item = idx >= 0 ? entry.meta[idx] : null
+    const title = typeof item === 'string' ? item : item?.title || params.value || ''
+    const sub = typeof item === 'object' ? item?.sub || '' : ''
+    if (!title) return
+    axisTip.title = title
+    axisTip.sub = sub
+    axisTip.visible = true
+    const ev = params.event?.event
+    if (ev && typeof ev.clientX === 'number') {
+      positionAxisTip(ev.clientX, ev.clientY)
+    }
+  })
+
+  chart.on('mouseout', (params) => {
+    if (params.componentType === 'xAxis' || params.componentType === 'yAxis') {
+      hideAxisTip()
+    }
+  })
+
   observer = new ResizeObserver(() => chart && chart.resize())
   observer.observe(el.value)
   window.addEventListener('resize', onResize)
@@ -95,6 +183,7 @@ onMounted(() => {
 watch(
   () => props.option,
   (opt) => {
+    hideAxisTip()
     if (chart && opt) chart.setOption(buildOption(opt), true)
   },
   { deep: true }
@@ -106,3 +195,45 @@ onBeforeUnmount(() => {
   if (chart) chart.dispose()
 })
 </script>
+
+<style scoped>
+.echart-wrap {
+  position: relative;
+  width: 100%;
+}
+.axis-hover-tip {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  z-index: 30;
+  pointer-events: none;
+  background: rgba(15, 23, 42, 0.92);
+  backdrop-filter: blur(8px);
+  color: #f8fafc;
+  padding: 6px 11px;
+  border-radius: 8px;
+  box-shadow: 0 8px 24px -6px rgba(15, 23, 42, 0.28);
+  white-space: nowrap;
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.axis-tip-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.axis-tip-sub {
+  font-size: 11px;
+  color: #cbd5e1;
+  margin-top: 1px;
+}
+.axis-tip-fade-enter-active,
+.axis-tip-fade-leave-active {
+  transition: opacity 0.16s cubic-bezier(0.22, 1, 0.36, 1), transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.axis-tip-fade-enter-from,
+.axis-tip-fade-leave-to {
+  opacity: 0;
+  transform: translate(-50%, calc(-100% + 4px));
+}
+</style>
