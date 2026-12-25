@@ -8,8 +8,9 @@
       <button class="tab-btn" :class="{ active: mode === 'peer' }" @click="mode = 'peer'">多公司横向对比</button>
     </div>
 
+    <Transition name="tab-soft" mode="out-in">
     <!-- 模式一：单公司多年度纵向趋势 -->
-    <template v-if="mode === 'trend'">
+    <div v-if="mode === 'trend'" key="trend">
       <div class="card">
         <div class="card-title">
           <span>多年度财务趋势分析</span>
@@ -47,10 +48,10 @@
           </div>
         </div>
       </template>
-    </template>
+    </div>
 
     <!-- 模式二：多公司横向对比 -->
-    <template v-else>
+    <div v-else key="peer">
       <div class="card">
         <div class="card-title" style="flex-wrap:wrap">
           <div>
@@ -200,7 +201,8 @@
           </form>
         </div>
       </template>
-    </template>
+    </div>
+    </Transition>
 
     <PdfCitationDrawer
       :visible="citeDrawer.visible"

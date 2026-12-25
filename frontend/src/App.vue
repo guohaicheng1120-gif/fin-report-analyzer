@@ -1,9 +1,10 @@
 <template>
-  <div v-if="isAuthPage">
-    <router-view />
-  </div>
-  <div v-else>
-    <header class="navbar">
+  <Transition name="page-soft" mode="out-in">
+    <div v-if="isAuthPage" key="auth-shell">
+      <router-view />
+    </div>
+    <div v-else key="app-shell">
+      <header class="navbar">
       <router-link to="/" class="navbar-brand">
         <span class="nav-brand-mark" aria-hidden="true">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
@@ -43,8 +44,9 @@
     </header>
 
     <!-- 个人中心弹窗 -->
-    <div v-if="showProfile && currentUser" class="modal-mask" @click.self="showProfile = false">
-      <div class="card modal-card">
+    <Transition name="modal-soft">
+      <div v-if="showProfile && currentUser" class="modal-mask" @click.self="showProfile = false">
+        <div class="card modal-card">
         <div class="card-title">
           <span>个人中心</span>
           <button class="btn btn-sm" @click="showProfile = false">关闭</button>
@@ -117,10 +119,15 @@
           </form>
         </template>
       </div>
-    </div>
+      </div>
+    </Transition>
 
     <main class="container">
-      <router-view />
+      <router-view v-slot="{ Component }">
+        <Transition name="page-soft" mode="out-in">
+          <component :is="Component" :key="route.path" />
+        </Transition>
+      </router-view>
     </main>
 
     <!-- 移动端毛玻璃底部导航栏（极简线性 SVG 图标） -->
@@ -155,7 +162,8 @@
         <span class="mtab-label">我的</span>
       </button>
     </nav>
-  </div>
+    </div>
+  </Transition>
 </template>
 
 <script setup>

@@ -18,11 +18,15 @@
   --warning-soft: rgba(217, 119, 6, 0.1);
   --danger: #b91c1c;
   --danger-soft: rgba(220, 38, 38, 0.08);
-  --radius: 14px;
-  --radius-sm: 9px;
-  --shadow: 0 1px 2px rgba(15, 23, 42, 0.03), 0 6px 20px -8px rgba(15, 23, 42, 0.05);
-  --shadow-hover: 0 4px 12px rgba(15, 23, 42, 0.05), 0 14px 28px -12px rgba(15, 23, 42, 0.08);
-  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --radius: 16px;
+  --radius-sm: 10px;
+  --shadow: 0 2px 8px -2px rgba(15, 23, 42, 0.03), 0 12px 30px -12px rgba(15, 23, 42, 0.055);
+  --shadow-hover: 0 6px 18px -4px rgba(15, 23, 42, 0.055), 0 18px 36px -14px rgba(15, 23, 42, 0.085);
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html {
+  scroll-behavior: smooth;
 }
 
 * {
@@ -677,5 +681,77 @@ textarea:focus {
     box-shadow: none;
     border: 1px solid #e2e8f0;
     break-inside: avoid;
+  }
+}
+
+/* ---------------- 全局柔和过渡动效（Apple / Linear 顺滑曲线） ---------------- */
+.page-soft-enter-active {
+  transition: opacity 0.3s cubic-bezier(0.22, 1, 0.36, 1), transform 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.page-soft-leave-active {
+  transition: opacity 0.18s cubic-bezier(0.4, 0, 1, 1), transform 0.18s cubic-bezier(0.4, 0, 1, 1);
+}
+.page-soft-enter-from {
+  opacity: 0;
+  transform: translateY(10px);
+}
+.page-soft-leave-to {
+  opacity: 0;
+  transform: translateY(-5px);
+}
+
+.tab-soft-enter-active {
+  transition: opacity 0.24s cubic-bezier(0.22, 1, 0.36, 1), transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.tab-soft-leave-active {
+  transition: opacity 0.14s cubic-bezier(0.4, 0, 1, 1), transform 0.14s cubic-bezier(0.4, 0, 1, 1);
+}
+.tab-soft-enter-from {
+  opacity: 0;
+  transform: translateY(7px);
+}
+.tab-soft-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
+}
+
+.soft-fade-enter-active,
+.soft-fade-leave-active {
+  transition: opacity 0.22s cubic-bezier(0.22, 1, 0.36, 1), transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.soft-fade-enter-from,
+.soft-fade-leave-to {
+  opacity: 0;
+  transform: translateY(4px);
+}
+
+.modal-soft-enter-active,
+.modal-soft-leave-active {
+  transition: opacity 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.modal-soft-enter-active .modal-card,
+.modal-soft-leave-active .modal-card {
+  transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.modal-soft-enter-from,
+.modal-soft-leave-to {
+  opacity: 0;
+}
+.modal-soft-enter-from .modal-card,
+.modal-soft-leave-to .modal-card {
+  opacity: 0;
+  transform: translateY(12px) scale(0.975);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page-soft-enter-active,
+  .page-soft-leave-active,
+  .tab-soft-enter-active,
+  .tab-soft-leave-active,
+  .soft-fade-enter-active,
+  .soft-fade-leave-active,
+  .modal-soft-enter-active,
+  .modal-soft-leave-active {
+    transition-duration: 0.01ms !important;
   }
 }

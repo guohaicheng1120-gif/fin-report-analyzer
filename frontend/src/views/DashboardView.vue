@@ -2,8 +2,9 @@
   <div>
     <div v-if="error" class="alert alert-error">{{ error }}</div>
 
+    <Transition name="page-soft" mode="out-in">
     <!-- 普通仪表盘模式 -->
-    <div v-if="!screenMode">
+    <div v-if="!screenMode" key="dash-normal">
       <div class="card">
         <div class="card-title" style="flex-wrap:wrap;margin-bottom:0">
           <div>
@@ -270,7 +271,7 @@
     </div>
 
     <!-- 全屏深色科技感数据大屏模式 -->
-    <div v-else class="screen-root">
+    <div v-else key="dash-screen" class="screen-root">
       <div class="screen-header">
         <div class="screen-title">FinSight · 智能财报实时数据大屏</div>
         <div class="screen-controls">
@@ -372,6 +373,7 @@
         </div>
       </div>
     </div>
+    </Transition>
   </div>
 </template>
 

@@ -1,7 +1,8 @@
 <template>
   <Teleport to="body">
-    <div v-if="visible" class="pdf-drawer-backdrop" @click.self="close">
-      <aside class="pdf-drawer" role="dialog" aria-label="PDF 原文溯源预览">
+    <Transition name="drawer-soft">
+      <div v-if="visible" class="pdf-drawer-backdrop" @click.self="close">
+        <aside class="pdf-drawer" role="dialog" aria-label="PDF 原文溯源预览">
         <div class="pdf-drawer-header">
           <div>
             <div class="pdf-drawer-title">
@@ -82,7 +83,8 @@
           </template>
         </div>
       </aside>
-    </div>
+      </div>
+    </Transition>
   </Teleport>
 </template>
 
@@ -202,6 +204,30 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   z-index: 1200;
   display: flex;
   justify-content: flex-end;
+}
+.drawer-soft-enter-active,
+.drawer-soft-leave-active {
+  transition: opacity 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.drawer-soft-enter-active .pdf-drawer,
+.drawer-soft-leave-active .pdf-drawer {
+  transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.drawer-soft-enter-from,
+.drawer-soft-leave-to {
+  opacity: 0;
+}
+.drawer-soft-enter-from .pdf-drawer,
+.drawer-soft-leave-to .pdf-drawer {
+  transform: translateX(36px);
+  opacity: 0.6;
+}
+@media (max-width: 768px) {
+  .drawer-soft-enter-from .pdf-drawer,
+  .drawer-soft-leave-to .pdf-drawer {
+    transform: translateY(36px);
+    opacity: 0.6;
+  }
 }
 .pdf-drawer {
   width: min(680px, 100vw);

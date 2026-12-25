@@ -102,15 +102,18 @@
           <span>FinSight · 智能财报</span>
         </div>
 
-        <div class="auth-head">
-          <h2 class="auth-title">{{ mode === 'login' ? '欢迎回来' : '创建研究账号' }}</h2>
-          <p class="auth-sub">
-            {{ mode === 'login' ? '登录你的专属工作台，继续研读与对比财报' : '每位用户拥有独立隔离的财报库与分析记录' }}
-          </p>
-        </div>
+        <Transition name="soft-fade" mode="out-in">
+          <div :key="mode" class="auth-head">
+            <h2 class="auth-title">{{ mode === 'login' ? '欢迎回来' : '创建研究账号' }}</h2>
+            <p class="auth-sub">
+              {{ mode === 'login' ? '登录你的专属工作台，继续研读与对比财报' : '每位用户拥有独立隔离的财报库与分析记录' }}
+            </p>
+          </div>
+        </Transition>
 
-        <!-- 极简分段切换器 -->
+        <!-- 极简分段切换器（柔和滑动高亮块） -->
         <div class="seg-switch" role="tablist">
+          <span class="seg-thumb" :class="{ right: mode === 'register' }" aria-hidden="true"></span>
           <button
             type="button"
             role="tab"
@@ -176,17 +179,19 @@
             </div>
           </div>
 
-          <div v-if="mode === 'register'" class="field">
-            <label for="auth-confirm">确认密码</label>
-            <input
-              id="auth-confirm"
-              v-model="confirmPassword"
-              :type="showPwd ? 'text' : 'password'"
-              placeholder="再次输入密码以确认"
-              autocomplete="new-password"
-              required
-            />
-          </div>
+          <Transition name="soft-fade">
+            <div v-if="mode === 'register'" class="field">
+              <label for="auth-confirm">确认密码</label>
+              <input
+                id="auth-confirm"
+                v-model="confirmPassword"
+                :type="showPwd ? 'text' : 'password'"
+                placeholder="再次输入密码以确认"
+                autocomplete="new-password"
+                required
+              />
+            </div>
+          </Transition>
 
           <button type="submit" class="auth-submit" :disabled="loading">
             <span v-if="loading" class="btn-spinner"></span>
@@ -527,15 +532,35 @@ async function onSubmit() {
 }
 
 .seg-switch {
+  position: relative;
   display: grid;
   grid-template-columns: 1fr 1fr;
   background: #f1f5f9;
   padding: 4px;
-  border-radius: 11px;
+  border-radius: 12px;
   margin-bottom: 24px;
 }
 
+.seg-thumb {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  width: calc(50% - 4px);
+  height: calc(100% - 8px);
+  background: #ffffff;
+  border-radius: 8.5px;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08), 0 1px 1px rgba(15, 23, 42, 0.04);
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
+.seg-thumb.right {
+  transform: translateX(100%);
+}
+
 .seg-item {
+  position: relative;
+  z-index: 1;
   border: none;
   background: transparent;
   padding: 8px 12px;
@@ -544,14 +569,12 @@ async function onSubmit() {
   font-weight: 500;
   color: var(--muted);
   cursor: pointer;
-  transition: all 0.18s var(--ease);
+  transition: color 0.22s var(--ease);
 }
 
 .seg-item.active {
-  background: #ffffff;
   color: var(--text);
   font-weight: 600;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08), 0 1px 1px rgba(15, 23, 42, 0.04);
 }
 
 .field {

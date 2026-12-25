@@ -41,8 +41,9 @@
         </button>
       </div>
 
+      <Transition name="tab-soft" mode="out-in">
       <!-- 模式 1：巨潮资讯自动获取 -->
-      <div v-if="importMode === 'cninfo'">
+      <div v-if="importMode === 'cninfo'" key="cninfo">
         <form @submit.prevent="onCninfoSearch(false)" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px">
           <input
             v-model.trim="cnQuery"
@@ -116,7 +117,7 @@
       </div>
 
       <!-- 模式 2：美国证监会 SEC EDGAR 英文年报自动获取 -->
-      <div v-else-if="importMode === 'sec'">
+      <div v-else-if="importMode === 'sec'" key="sec">
         <form @submit.prevent="onSecSearch(false)" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px">
           <input
             v-model.trim="secQuery"
@@ -190,7 +191,7 @@
       </div>
 
       <!-- 模式 3：本地手动上传 -->
-      <div v-else>
+      <div v-else key="upload">
         <div
           class="dropzone"
           :class="{ active: dragging }"
@@ -217,6 +218,7 @@
           </div>
         </div>
       </div>
+      </Transition>
     </div>
 
     <!-- 列表区 -->
@@ -299,6 +301,7 @@
       </div>
 
       <!-- 批量操作栏（有勾选项时展开） -->
+      <Transition name="soft-fade">
       <div v-if="selectedIds.length" class="batch-bar">
         <span>已选择 <strong>{{ selectedIds.length }}</strong> 份财报</span>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -326,6 +329,7 @@
           <button class="btn btn-sm" @click="selectedIds = []">取消选择</button>
         </div>
       </div>
+      </Transition>
 
       <div v-if="!filteredReports.length" class="muted" style="text-align:center;padding:36px 0">
         {{ reports.length ? '没有符合筛选条件的财报。' : '暂无财报记录，请在上方从巨潮资讯网一键获取或手动上传 PDF。' }}

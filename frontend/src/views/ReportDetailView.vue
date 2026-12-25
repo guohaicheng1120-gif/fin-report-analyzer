@@ -65,6 +65,7 @@
           </div>
         </div>
         <!-- 财报全文关键词检索折叠面板 -->
+        <Transition name="soft-fade">
         <div v-if="showFullSearch && report.status === 'done'" class="full-search-panel no-print">
           <form @submit.prevent="runFullSearch" style="display:flex;gap:8px;flex-wrap:wrap">
             <input
@@ -98,6 +99,7 @@
             </div>
           </div>
         </div>
+        </Transition>
       </div>
 
       <div v-if="report.status !== 'done'" class="alert alert-info">
@@ -118,8 +120,9 @@
           </button>
         </div>
 
+        <Transition name="tab-soft" mode="out-in">
         <!-- Tab 1: 概览与风险 -->
-        <div v-if="activeTab === 'overview'">
+        <div v-if="activeTab === 'overview'" key="overview">
           <!-- 核心投资决策红绿灯速览卡（直击任务书核心：能否持续赚钱？股价是否偏贵？财务是否安全？） -->
           <div class="decision-strip" v-if="report.stock_code">
             <div class="decision-card" @click="switchTab('sustainability')">
@@ -230,7 +233,7 @@
         </div>
 
         <!-- Tab 2: 公司业务、主营产品与关联交易方 -->
-        <div v-if="activeTab === 'business'">
+        <div v-else-if="activeTab === 'business'" key="business">
           <div v-if="bizLoading" class="card muted">
             正在从年报原文检索并提炼主营业务、核心产品与关联交易方信息（约 5～10 秒）…
           </div>
@@ -346,7 +349,7 @@
         </div>
 
         <!-- Tab 3: 财务数据（含原文页码引用） -->
-        <div v-if="activeTab === 'financials'">
+        <div v-else-if="activeTab === 'financials'" key="financials">
           <div class="card" v-for="st in statements" :key="st.key">
             <div class="card-title">
               <span>{{ st.label }}</span>
@@ -404,7 +407,7 @@
         </div>
 
         <!-- Tab 3: 财务指标与杜邦分解 -->
-        <div v-if="activeTab === 'indicators'">
+        <div v-else-if="activeTab === 'indicators'" key="indicators">
           <!-- 杜邦分析分解 -->
           <div class="card" v-if="dupont">
             <div class="card-title">
@@ -537,7 +540,7 @@
         </div>
 
         <!-- Tab 4: 估值分析（近5年分位 + 同业对比 + 合理价格区间 + 两阶段 DCF） -->
-        <div v-if="activeTab === 'valuation'">
+        <div v-else-if="activeTab === 'valuation'" key="valuation">
           <div v-if="!report.stock_code" class="card muted">该财报未识别到股票代码，无法自动拉取估值行情。</div>
           <div v-else-if="valLoading" class="card muted">正在拉取实时行情、近 5 年历史估值分位、同业对照及 DCF 折现数据…</div>
           <template v-else-if="valuation">
@@ -807,7 +810,7 @@
         </div>
 
         <!-- Tab 5: 近三年盈利可持续性判定 -->
-        <div v-if="activeTab === 'sustainability'">
+        <div v-else-if="activeTab === 'sustainability'" key="sustainability">
           <div v-if="!report.stock_code" class="card muted">该财报未识别到股票代码，无法汇总多年度数据进行盈利可持续性判定。</div>
           <div v-else-if="susLoading" class="card muted">正在汇总近三年及以上财报数据并计算盈利可持续性…</div>
           <template v-else-if="sustainability">
@@ -902,7 +905,7 @@
         </div>
 
         <!-- Tab 6: 智能分析报告（多视角 + 流式生成 + 防幻觉核验 + 可点击页码溯源） -->
-        <div v-if="activeTab === 'analysis'" class="card">
+        <div v-else-if="activeTab === 'analysis'" key="analysis" class="card">
           <div class="analysis-toolbar no-print">
             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
               <span class="muted" style="font-size:13px">分析视角：</span>
@@ -971,7 +974,7 @@
         </div>
 
         <!-- Tab 7: 财报问答 (Hybrid RAG 混合检索 + 历史持久化 + 流式输出) -->
-        <div v-if="activeTab === 'chat'" class="card">
+        <div v-else-if="activeTab === 'chat'" key="chat" class="card">
           <div class="card-title" style="flex-wrap:wrap">
             <span>财报智能问答（BM25 + 语义向量混合检索 · 历史自动保存）</span>
             <div style="display:flex;gap:8px;align-items:center">
@@ -1029,6 +1032,7 @@
             </button>
           </form>
         </div>
+        </Transition>
       </template>
     </template>
 
