@@ -135,9 +135,9 @@ INDICATORS: List[Indicator] = [
               lambda c, p: _growth(c, p, "total_assets"), True),
     Indicator("equity_growth", "净资产增长率", "growth", "%", "(期末所有者权益 - 期初) / |期初| × 100%",
               lambda c, p: _growth(c, p, "total_equity"), True),
-    Indicator("revenue_cagr_3y", "营业收入三年复合增速(CAGR)", "growth", "%", "(本期营收 / 三年前营收)^(1/3) - 1",
+    Indicator("revenue_cagr_3y", "营业收入三年复合增速(CAGR)", "growth", "%", "[(本期营收 ÷ 三年前营收)¹⁄³ − 1] × 100%",
               lambda c, p: c.get("_revenue_cagr_3y"), True),
-    Indicator("net_profit_cagr_3y", "净利润三年复合增速(CAGR)", "growth", "%", "(本期净利润 / 三年前净利润)^(1/3) - 1",
+    Indicator("net_profit_cagr_3y", "净利润三年复合增速(CAGR)", "growth", "%", "[(本期净利润 ÷ 三年前净利润)¹⁄³ − 1] × 100%",
               lambda c, p: c.get("_net_profit_cagr_3y"), True),
     # ---------------- 偿债能力（7 项） ----------------
     Indicator("debt_ratio", "资产负债率", "solvency", "%", "负债合计 / 资产总计 × 100%",
@@ -332,7 +332,7 @@ def compute_altman_z(cur: Values, is_financial: bool = False) -> dict:
             "score": None,
             "zone": "不适用",
             "level": "na",
-            "reason": "银行、保险、证券等金融企业资本结构特殊，不适用 Altman Z'' 模型。",
+            "reason": "银行、保险、证券等金融企业资本结构特殊，不适用 Altman Z″ 模型。",
         }
 
     ta = cur.get("total_assets")
@@ -348,7 +348,7 @@ def compute_altman_z(cur: Values, is_financial: bool = False) -> dict:
             "score": None,
             "zone": "数据不足",
             "level": "na",
-            "reason": "缺少资产总计、流动资产/负债、所有者权益或利润总额等关键科目，暂无法计算 Z'' 值。",
+            "reason": "缺少资产总计、流动资产/负债、所有者权益或利润总额等关键科目，暂无法计算 Z″ 值。",
         }
 
     # X1 = 营运资本 / 总资产

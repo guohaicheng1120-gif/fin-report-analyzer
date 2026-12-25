@@ -398,7 +398,7 @@
                       <span v-if="row.applicable === false" class="muted">—</span>
                       <span v-else>{{ fmtNum(row.previous, row.unit) }}</span>
                     </td>
-                    <td class="muted">{{ row.formula }}</td>
+                    <td class="muted" v-html="formatFormulaHtml(row.formula)"></td>
                   </tr>
                 </tbody>
               </table>
@@ -908,6 +908,20 @@ function openPage(page, query = '') {
 function linkifyPages(html) {
   if (!html) return ''
   return html.replace(/第\s*(\d{1,4})\s*页/g, '<a href="javascript:void(0)" class="page-cite-link" data-page="$1">第$1页</a>')
+}
+
+function formatFormulaHtml(formula) {
+  if (!formula) return '—'
+  const escaped = String(formula)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+  return escaped
+    .replace(/\^\(([^)]+)\)/g, '<sup>$1</sup>')
+    .replace(/¹⁄³/g, '<sup>1/3</sup>')
+    .replace(/Z''|Z″/g, '<em>Z″</em>')
+    .replace(/\bX([1-4])\b/g, '<em>X</em><sub>$1</sub>')
+    .replace(/ - /g, ' − ')
 }
 
 function onMarkdownClick(e) {

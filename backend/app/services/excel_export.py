@@ -111,7 +111,7 @@ def build_report_xlsx(report: Report) -> bytes:
     z_info = (report.indicators or {}).get("altman_z") or {}
     if z_info:
         row += 1
-        ws1.cell(row, 1, "Altman Z'' 财务安全评分").font = _BOLD_FONT
+        ws1.cell(row, 1, "Altman Z″ 财务安全评分").font = _BOLD_FONT
         ws1.cell(row, 2, z_info.get("score") if z_info.get("score") is not None else "不适用").font = _BOLD_FONT
         ws1.cell(row, 3, f"{z_info.get('zone', '')} {z_info.get('summary') or z_info.get('reason') or ''}".strip()).font = _BODY_FONT
         for c in range(1, 4):
