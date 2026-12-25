@@ -39,8 +39,42 @@ def _extract_keywords(query: str) -> List[str]:
     return out[:6]
 
 
+def _clean_text(s: str) -> str:
+    return re.sub(r"\s+", "", s or "").lower()
+
+
+def _match_words_in_group(group_words: List[dict], kw_low: str) -> List[Tuple[float, float, float, float]]:
+    """在一组按顺序排列的词块内精确匹配连续子串 kw_low，只返回命中子串覆盖的词块坐标。"""
+    spans: List[Tuple[int, int, dict]] = []
+    joined_parts: List[str] = []
+    pos = 0
+    for w in group_words:
+        t = _clean_text(w.get("text") or "")
+        if not t:
+            continue
+        spans.append((pos, pos + len(t), w))
+        joined_parts.append(t)
+        pos += len(t)
+    joined = "".join(joined_parts)
+    if not joined or kw_low not in joined:
+        return []
+
+    boxes: List[Tuple[float, float, float, float]] = []
+    start = 0
+    while True:
+        idx = joined.find(kw_low, start)
+        if idx == -1:
+            break
+        end = idx + len(kw_low)
+        for s0, s1, w in spans:
+            if s1 > idx and s0 < end:
+                boxes.append((float(w["x0"]), float(w["top"]), float(w["x1"]), float(w["bottom"])))
+        start = end
+    return boxes
+
+
 def _find_highlight_boxes(pdf_bytes: bytes, page_no: int, keywords: List[str]) -> Tuple[str, List[Tuple[float, float, float, float]], Tuple[float, float]]:
-    """使用 pdfplumber 提取该页纯文本与关键词边界框（PDF 坐标）。"""
+    """使用 pdfplumber 精准定位关键词边界框（支持表格跨行折行单元格，杜绝 2 字泛词误标）。"""
     text = ""
     boxes: List[Tuple[float, float, float, float]] = []
     page_dims = (595.0, 842.0)
@@ -51,22 +85,72 @@ def _find_highlight_boxes(pdf_bytes: bytes, page_no: int, keywords: List[str]) -
             page = pdf.pages[page_no - 1]
             page_dims = (float(page.width or 595.0), float(page.height or 842.0))
             text = (page.extract_text() or "").strip()
-            if keywords:
-                words = page.extract_words(keep_blank_chars=False, use_text_flow=True) or []
-                for kw in keywords:
-                    kw_low = kw.lower()
-                    for w in words:
-                        wtext = (w.get("text") or "").lower()
-                        if kw_low in wtext or (len(kw_low) >= 4 and wtext and wtext in kw_low and len(wtext) >= 2):
-                            boxes.append((float(w["x0"]), float(w["top"]), float(w["x1"]), float(w["bottom"])))
-                # 若整词未命中（如中文无空格连续排布），按行文本回退定位
-                if not boxes:
-                    lines = page.extract_text_lines() or []
-                    for kw in keywords:
-                        kw_low = kw.lower()
-                        for ln in lines:
-                            if kw_low in (ln.get("text") or "").lower():
-                                boxes.append((float(ln["x0"]), float(ln["top"]), float(ln["x1"]), float(ln["bottom"])))
+            if not keywords:
+                return text, boxes, page_dims
+
+            words = page.extract_words(keep_blank_chars=False, use_text_flow=True) or []
+            lines = page.extract_text_lines() or []
+
+            # 预先识别页面表格单元格，解决窄列内多行折行（如“互联网应/用渠道服/务收入”）
+            cell_word_groups: List[List[dict]] = []
+            try:
+                for tbl in page.find_tables() or []:
+                    for cell in tbl.cells or []:
+                        cx0, ctop, cx1, cbot = cell
+                        in_cell = [
+                            w for w in words
+                            if ((float(w["x0"]) + float(w["x1"])) / 2.0) >= cx0 - 2
+                            and ((float(w["x0"]) + float(w["x1"])) / 2.0) <= cx1 + 2
+                            and ((float(w["top"]) + float(w["bottom"])) / 2.0) >= ctop - 2
+                            and ((float(w["top"]) + float(w["bottom"])) / 2.0) <= cbot + 2
+                        ]
+                        if in_cell:
+                            in_cell.sort(key=lambda w: (round(float(w["top"]) / 4), float(w["x0"])))
+                            cell_word_groups.append(in_cell)
+            except Exception:
+                pass
+
+            seen_boxes = set()
+
+            def _add_box(b: Tuple[float, float, float, float]):
+                key = (round(b[0], 1), round(b[1], 1), round(b[2], 1), round(b[3], 1))
+                if key not in seen_boxes:
+                    seen_boxes.add(key)
+                    boxes.append(b)
+
+            for kw in keywords:
+                kw_low = _clean_text(kw)
+                if len(kw_low) < 2:
+                    continue
+                matched_this_kw = False
+
+                # 1. 单词精确包含匹配（最快）
+                for w in words:
+                    if kw_low in _clean_text(w.get("text") or ""):
+                        _add_box((float(w["x0"]), float(w["top"]), float(w["x1"]), float(w["bottom"])))
+                        matched_this_kw = True
+
+                # 2. 表格单元格内跨行拼接精确匹配（解决窄单元格文字折行，不误标其它行的“服务”等短词）
+                if not matched_this_kw and cell_word_groups:
+                    for grp in cell_word_groups:
+                        cell_boxes = _match_words_in_group(grp, kw_low)
+                        if cell_boxes:
+                            for b in cell_boxes:
+                                _add_box(b)
+                            matched_this_kw = True
+
+                # 3. 整行文本精确匹配（正文段落或无框线表格）
+                if not matched_this_kw:
+                    for ln in lines:
+                        if kw_low in _clean_text(ln.get("text") or ""):
+                            _add_box((float(ln["x0"]), float(ln["top"]), float(ln["x1"]), float(ln["bottom"])))
+                            matched_this_kw = True
+
+                # 4. 跨行正文连续词流精确匹配（不跨页、不拆碎为泛用短词）
+                if not matched_this_kw and words:
+                    flow_boxes = _match_words_in_group(words, kw_low)
+                    for b in flow_boxes:
+                        _add_box(b)
     except Exception as e:
         logger.warning("pdfplumber 提取单页坐标失败（第 %s 页）：%s", page_no, e)
     return text, boxes[:30], page_dims

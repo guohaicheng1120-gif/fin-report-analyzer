@@ -118,3 +118,19 @@ def test_analysis_citation_verifier():
     res_bad = verify_analysis_citations(md_bad, fin, inds, page_count=150)
     assert res_bad["status"] == "warning"
     assert 999 in res_bad["invalid_pages"]
+
+
+def test_pdf_highlight_wrapped_cell_no_false_positive():
+    from app.services.pdf_preview import _match_words_in_group
+
+    cell_match = [
+        {"text": "互联网应", "x0": 10, "top": 10, "x1": 50, "bottom": 20},
+        {"text": "用渠道服", "x0": 10, "top": 22, "x1": 50, "bottom": 32},
+        {"text": "务收入", "x0": 10, "top": 34, "x1": 40, "bottom": 44},
+    ]
+    cell_unrelated = [
+        {"text": "融资租赁", "x0": 10, "top": 100, "x1": 50, "bottom": 110},
+        {"text": "服务", "x0": 10, "top": 112, "x1": 30, "bottom": 122},
+    ]
+    assert len(_match_words_in_group(cell_match, "互联网应用渠道服务")) == 3
+    assert _match_words_in_group(cell_unrelated, "互联网应用渠道服务") == []
