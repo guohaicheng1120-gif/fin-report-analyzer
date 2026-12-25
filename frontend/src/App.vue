@@ -1,11 +1,22 @@
 <template>
-  <div>
+  <div v-if="isAuthPage">
+    <router-view />
+  </div>
+  <div v-else>
     <header class="navbar">
       <router-link to="/" class="navbar-brand">
-        <span>📊</span>
-        <span class="brand-full">智能财报分析系统</span>
-        <span class="brand-short">智能财报</span>
+        <span class="nav-brand-mark" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 19h16" />
+            <path d="M7 15v-4" />
+            <path d="M12 15V7" />
+            <path d="M17 15v-6" />
+          </svg>
+        </span>
+        <span class="brand-full">FinSight <span class="brand-sub">智能财报</span></span>
+        <span class="brand-short">FinSight</span>
       </router-link>
+
       <nav v-if="currentUser" class="navbar-links">
         <router-link to="/" class="nav-link" exact-active-class="router-link-active">财报管理</router-link>
         <router-link to="/dashboard" class="nav-link">数据大屏</router-link>
@@ -14,27 +25,24 @@
       <div v-else style="flex:1"></div>
 
       <div class="nav-right">
-        <template v-if="sysInfo">
-          <span class="badge desktop-only" :class="sysInfo.llm_configured ? 'badge-done' : 'badge-medium'">
-            {{ sysInfo.llm_configured ? `LLM: ${sysInfo.llm_model}` : 'LLM 未配置' }}
-          </span>
-          <span class="muted desktop-only">队列: {{ sysInfo.task_mode }}</span>
-          <span class="muted desktop-only">存储: {{ sysInfo.storage_backend.toUpperCase() }}</span>
-        </template>
+        <span v-if="sysInfo" class="status-pill desktop-only" :title="`队列: ${sysInfo.task_mode} · 存储: ${sysInfo.storage_backend.toUpperCase()}`">
+          <i class="status-dot" :class="sysInfo.llm_configured ? 'dot-ok' : 'dot-warn'"></i>
+          <span>{{ sysInfo.llm_configured ? sysInfo.llm_model : '规则模式' }}</span>
+        </span>
 
         <template v-if="currentUser">
-          <button class="user-pill" @click="openProfile" title="点击查看 ID 与更换头像">
+          <button class="user-pill" @click="openProfile" title="个人中心 · ID 与头像">
             <img v-if="currentUser.avatar_url" :src="currentUser.avatar_url" alt="头像" class="avatar-sm" />
             <span v-else class="avatar-sm avatar-fallback">{{ avatarInitial }}</span>
             <span class="user-name">{{ currentUser.username }}</span>
-            <span class="uid-tag desktop-only">ID #{{ currentUser.id }}</span>
+            <span class="uid-tag desktop-only">#{{ currentUser.id }}</span>
           </button>
           <button class="btn btn-sm desktop-only" @click="onLogout">退出</button>
         </template>
       </div>
     </header>
 
-    <!-- 个人中心弹窗：基本资料/头像 + 修改密码 -->
+    <!-- 个人中心弹窗 -->
     <div v-if="showProfile && currentUser" class="modal-mask" @click.self="showProfile = false">
       <div class="card modal-card">
         <div class="card-title">
@@ -42,9 +50,9 @@
           <button class="btn btn-sm" @click="showProfile = false">关闭</button>
         </div>
 
-        <div class="tabs" style="margin-bottom:14px">
+        <div class="tabs" style="margin-bottom:16px">
           <button class="tab-btn" :class="{ active: profileTab === 'info' }" @click="profileTab = 'info'">资料与头像</button>
-          <button class="tab-btn" :class="{ active: profileTab === 'password' }" @click="profileTab = 'password'">修改密码</button>
+          <button class="tab-btn" :class="{ active: profileTab === 'password' }" @click="profileTab = 'password'">安全与密码</button>
         </div>
 
         <template v-if="profileTab === 'info'">
@@ -54,13 +62,13 @@
           <div class="profile-head">
             <div class="avatar-wrap" @click="avatarInput && avatarInput.click()" title="点击上传或更换头像">
               <img v-if="currentUser.avatar_url" :src="currentUser.avatar_url" alt="用户头像" class="avatar-lg" />
-              <div v-else class="avatar-lg avatar-fallback" style="font-size:30px">{{ avatarInitial }}</div>
-              <div class="avatar-edit-hint">{{ avatarUploading ? '上传中…' : '更换头像' }}</div>
+              <div v-else class="avatar-lg avatar-fallback" style="font-size:28px">{{ avatarInitial }}</div>
+              <div class="avatar-edit-hint">{{ avatarUploading ? '上传中…' : '更换' }}</div>
             </div>
             <input ref="avatarInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden @change="onAvatarSelect" />
 
             <div style="flex:1">
-              <div style="font-size:18px;font-weight:700">{{ currentUser.username }}</div>
+              <div style="font-size:18px;font-weight:600;letter-spacing:-0.02em">{{ currentUser.username }}</div>
               <div class="muted" style="margin-top:4px">
                 用户 ID：<code class="uid-code">#{{ currentUser.id }}</code>
               </div>
@@ -69,13 +77,13 @@
               </div>
               <button
                 class="btn btn-primary btn-sm"
-                style="margin-top:10px"
+                style="margin-top:12px"
                 :disabled="avatarUploading"
                 @click="avatarInput && avatarInput.click()"
               >
                 {{ avatarUploading ? '正在上传…' : '上传 / 更换头像' }}
               </button>
-              <div class="muted" style="font-size:11px;margin-top:4px">支持 PNG / JPG / WEBP / GIF，不超过 2MB</div>
+              <div class="muted" style="font-size:11.5px;margin-top:5px">支持 PNG / JPG / WEBP / GIF，不超过 2MB</div>
             </div>
           </div>
 
@@ -84,7 +92,7 @@
             <div>队列：<strong>{{ sysInfo.task_mode }}</strong></div>
             <div>存储：<strong>{{ sysInfo.storage_backend.toUpperCase() }}</strong></div>
           </div>
-          <button class="btn btn-danger" style="width:100%;margin-top:16px" @click="onLogout">退出登录</button>
+          <button class="btn btn-danger" style="width:100%;margin-top:18px" @click="onLogout">退出登录</button>
         </template>
 
         <template v-else>
@@ -103,7 +111,7 @@
               <label>确认新密码</label>
               <input v-model="pwdForm.confirm" type="password" required minlength="6" autocomplete="new-password" />
             </div>
-            <button type="submit" class="btn btn-primary" style="width:100%" :disabled="pwdSaving">
+            <button type="submit" class="btn btn-primary" style="width:100%;margin-top:4px" :disabled="pwdSaving">
               {{ pwdSaving ? '提交中…' : '确认修改密码' }}
             </button>
           </form>
@@ -115,22 +123,35 @@
       <router-view />
     </main>
 
-    <!-- 移动端原生风格底部 TabBar -->
+    <!-- 移动端毛玻璃底部导航栏（极简线性 SVG 图标） -->
     <nav v-if="currentUser" class="mobile-tabbar mobile-only no-print" aria-label="底部导航">
       <router-link to="/" class="mtab-item" exact-active-class="mtab-active">
-        <span class="mtab-icon">📁</span>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9L9.6 3.9A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z" />
+        </svg>
         <span class="mtab-label">财报</span>
       </router-link>
       <router-link to="/dashboard" class="mtab-item" active-class="mtab-active">
-        <span class="mtab-icon">📊</span>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="3" width="7" height="9" rx="1.5" />
+          <rect x="14" y="3" width="7" height="5" rx="1.5" />
+          <rect x="14" y="12" width="7" height="9" rx="1.5" />
+          <rect x="3" y="16" width="7" height="5" rx="1.5" />
+        </svg>
         <span class="mtab-label">大屏</span>
       </router-link>
       <router-link to="/compare" class="mtab-item" active-class="mtab-active">
-        <span class="mtab-icon">⚖️</span>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 3v18h18" />
+          <path d="m19 9-5 5-4-4-3 3" />
+        </svg>
         <span class="mtab-label">对比</span>
       </router-link>
       <button type="button" class="mtab-item" :class="{ 'mtab-active': showProfile }" @click="openProfile">
-        <span class="mtab-icon">👤</span>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="8" r="4" />
+          <path d="M20 21a8 8 0 0 0-16 0" />
+        </svg>
         <span class="mtab-label">我的</span>
       </button>
     </nav>
@@ -139,12 +160,14 @@
 
 <script setup>
 import { computed, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { changePassword, getMe, getSystemInfo, uploadAvatar } from './api/client'
 import { authToken, clearAuth, currentUser, updateUser } from './utils/auth'
 import { fmtTime } from './utils/format'
 
+const route = useRoute()
 const router = useRouter()
+const isAuthPage = computed(() => route.name === 'login')
 const sysInfo = ref(null)
 const showProfile = ref(false)
 const profileTab = ref('info')
@@ -183,7 +206,7 @@ async function onChangePassword() {
   pwdSaving.value = true
   try {
     await changePassword(pwdForm.value.old, pwdForm.value.next)
-    pwdSuccess.value = '密码修改成功，下次登录请使用新密码！'
+    pwdSuccess.value = '密码修改成功，下次登录请使用新密码。'
     pwdForm.value = { old: '', next: '', confirm: '' }
   } catch (err) {
     pwdError.value = err.message
@@ -205,7 +228,7 @@ async function onAvatarSelect(e) {
   try {
     const updated = await uploadAvatar(file)
     updateUser(updated)
-    avatarSuccess.value = '头像更新成功！'
+    avatarSuccess.value = '头像更新成功。'
   } catch (err) {
     avatarError.value = err.message
   } finally {
@@ -238,22 +261,60 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+.nav-brand-mark {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: #0f172a;
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.16);
+}
+.brand-sub {
+  font-weight: 400;
+  color: var(--muted);
+  font-size: 13.5px;
+  margin-left: 6px;
+  padding-left: 8px;
+  border-left: 1px solid var(--border-strong);
+}
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--muted);
+}
+.status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+.dot-ok { background: #10b981; }
+.dot-warn { background: #f59e0b; }
+
 .user-pill {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  padding: 3px 10px 3px 4px;
+  gap: 8px;
+  padding: 3px 11px 3px 4px;
   border-radius: 999px;
   border: 1px solid var(--border);
-  background: #f8fafc;
+  background: var(--surface);
   color: var(--text);
   cursor: pointer;
   font-size: 13px;
-  transition: all 0.15s;
+  transition: all 0.16s var(--ease);
 }
 .user-pill:hover {
-  border-color: var(--primary);
-  background: var(--primary-soft);
+  border-color: var(--border-strong);
+  background: var(--surface-subtle);
 }
 .avatar-sm {
   width: 26px;
@@ -264,7 +325,7 @@ onMounted(async () => {
   align-items: center;
   justify-content: center;
   font-size: 12px;
-  font-weight: 700;
+  font-weight: 600;
 }
 .avatar-lg {
   width: 84px;
@@ -274,36 +335,36 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-weight: 700;
-  border: 2px solid var(--border);
+  font-weight: 600;
+  border: 1px solid var(--border-strong);
 }
 .avatar-fallback {
-  background: linear-gradient(135deg, #2563eb, #0d9488);
-  color: #fff;
+  background: #0f172a;
+  color: #ffffff;
 }
 .user-name {
-  font-weight: 600;
+  font-weight: 500;
 }
 .uid-tag {
   font-size: 11px;
-  color: var(--primary);
-  background: var(--primary-soft);
-  padding: 1px 6px;
-  border-radius: 999px;
-  font-weight: 600;
+  color: var(--muted);
+  font-family: "JetBrains Mono", monospace;
 }
 .uid-code {
-  background: var(--primary-soft);
-  color: var(--primary);
-  padding: 1px 6px;
-  border-radius: 4px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  color: var(--text);
+  padding: 1px 7px;
+  border-radius: 5px;
   font-weight: 600;
 }
 .modal-mask {
   position: fixed;
   inset: 0;
-  z-index: 50;
-  background: rgba(15, 23, 42, 0.45);
+  z-index: 60;
+  background: rgba(9, 13, 22, 0.42);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -313,6 +374,8 @@ onMounted(async () => {
   width: 100%;
   max-width: 440px;
   margin: 0;
+  border-radius: 18px;
+  box-shadow: 0 24px 48px -12px rgba(15, 23, 42, 0.22);
 }
 .profile-head {
   display: flex;
@@ -327,7 +390,7 @@ onMounted(async () => {
 .avatar-edit-hint {
   position: absolute;
   inset: auto 0 0 0;
-  background: rgba(15, 23, 42, 0.65);
+  background: rgba(15, 23, 42, 0.72);
   color: #fff;
   font-size: 11px;
   text-align: center;
@@ -336,35 +399,37 @@ onMounted(async () => {
 }
 .nav-right {
   display: flex;
-  gap: 8px;
+  gap: 10px;
   align-items: center;
   font-size: 12px;
   margin-left: auto;
 }
 .sys-meta-box {
-  margin-top: 16px;
-  padding-top: 12px;
+  margin-top: 18px;
+  padding-top: 14px;
   border-top: 1px solid var(--border);
   display: flex;
-  gap: 12px;
+  gap: 14px;
   flex-wrap: wrap;
   font-size: 12px;
   color: var(--muted);
 }
 .pwd-field {
-  margin-bottom: 12px;
+  margin-bottom: 14px;
 }
 .pwd-field label {
   display: block;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 500;
-  margin-bottom: 5px;
+  color: var(--text-secondary);
+  margin-bottom: 6px;
 }
 .pwd-field input {
   width: 100%;
-  padding: 9px 12px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
   font-size: 14px;
 }
 .brand-short {
@@ -378,11 +443,10 @@ onMounted(async () => {
   z-index: 40;
   height: calc(58px + env(safe-area-inset-bottom, 0px));
   padding-bottom: env(safe-area-inset-bottom, 0px);
-  background: rgba(255, 255, 255, 0.96);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(18px) saturate(180%);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
   border-top: 1px solid var(--border);
-  box-shadow: 0 -2px 10px rgba(15, 23, 42, 0.05);
   justify-content: space-around;
   align-items: center;
 }
@@ -392,7 +456,7 @@ onMounted(async () => {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2px;
+  gap: 3px;
   height: 54px;
   border: none;
   background: transparent;
@@ -402,13 +466,9 @@ onMounted(async () => {
   cursor: pointer;
   text-decoration: none;
 }
-.mtab-icon {
-  font-size: 18px;
-  line-height: 1;
-}
 .mtab-active {
-  color: var(--primary);
-  font-weight: 700;
+  color: var(--text);
+  font-weight: 600;
 }
 @media (max-width: 960px) {
   .desktop-only {
@@ -428,8 +488,8 @@ onMounted(async () => {
   }
   .modal-card {
     max-width: 100%;
-    border-radius: 16px 16px 0 0;
-    padding: 18px 16px calc(20px + env(safe-area-inset-bottom, 0px));
+    border-radius: 20px 20px 0 0;
+    padding: 20px 18px calc(22px + env(safe-area-inset-bottom, 0px));
     max-height: 88vh;
     overflow-y: auto;
   }

@@ -5,7 +5,7 @@
         <div class="pdf-drawer-header">
           <div>
             <div class="pdf-drawer-title">
-              📄 原文溯源核验
+              原文溯源核验
               <span v-if="title" class="muted" style="font-weight:400;font-size:13px"> · {{ title }}</span>
             </div>
             <div class="muted" style="font-size:12px;margin-top:2px">
@@ -196,7 +196,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 .pdf-drawer-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(15, 23, 42, 0.45);
+  background: rgba(9, 13, 22, 0.42);
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
   z-index: 1200;
   display: flex;
   justify-content: flex-end;

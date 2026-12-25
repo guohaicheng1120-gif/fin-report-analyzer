@@ -29,15 +29,15 @@
 
     <!-- 财报导入区：巨潮资讯自动获取 / 手动上传 PDF -->
     <div class="card">
-      <div class="tabs" style="margin-bottom:16px">
+      <div class="tabs" style="margin-bottom:18px">
         <button class="tab-btn" :class="{ active: importMode === 'cninfo' }" @click="importMode = 'cninfo'">
-          🌐 巨潮 A 股年报
+          巨潮 A 股年报
         </button>
         <button class="tab-btn" :class="{ active: importMode === 'sec' }" @click="importMode = 'sec'">
-          🇺🇸 美股 SEC 英文年报
+          美股 SEC 年报
         </button>
         <button class="tab-btn" :class="{ active: importMode === 'upload' }" @click="importMode = 'upload'">
-          📄 本地上传 PDF（中/英）
+          本地上传 PDF（中 / 英）
         </button>
       </div>
 
@@ -200,7 +200,13 @@
           @click="fileInput && fileInput.click()"
         >
           <input ref="fileInput" type="file" accept=".pdf" multiple hidden @change="onFileSelect" />
-          <div style="font-size:30px;margin-bottom:6px">📄</div>
+          <div class="dropzone-icon" aria-hidden="true">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="17 8 12 3 7 8" />
+              <line x1="12" y1="3" x2="12" y2="15" />
+            </svg>
+          </div>
           <div v-if="!uploading">
             <strong>点击选择或拖拽 PDF 财报到此处</strong>
             <div class="muted" style="margin-top:4px">支持 A 股中文年报/季报及美股/港股英文 PDF 财报，单文件 ≤ 50MB，支持多选批量上传</div>
@@ -1189,108 +1195,118 @@ onBeforeUnmount(() => {
 .cn-input {
   flex: 1;
   min-width: 240px;
-  padding: 9px 14px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  font-size: 14px;
-}
-.cn-input:focus {
-  outline: none;
-  border-color: var(--primary);
+  height: 40px;
+  padding: 0 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  font-size: 13.5px;
 }
 .fuzzy-chip {
-  border: 1px dashed #cbd5e1;
-  background: #f8fafc;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
   color: var(--muted);
   border-radius: 999px;
-  padding: 2px 10px;
+  padding: 3px 11px;
   font-size: 12px;
   cursor: pointer;
-  transition: all 0.15s;
+  transition: all 0.16s var(--ease);
 }
 .fuzzy-chip:hover {
-  border-color: var(--primary);
-  color: var(--primary);
-  background: var(--primary-soft);
+  border-color: var(--border-strong);
+  color: var(--text);
+  background: var(--surface);
 }
 .match-hint-tag {
   font-size: 10px;
-  padding: 1px 5px;
+  padding: 1px 6px;
   border-radius: 4px;
-  background: var(--primary-soft);
-  color: var(--primary);
+  background: rgba(15, 23, 42, 0.06);
+  color: var(--muted);
   margin-left: 4px;
 }
 .match-hint-active {
-  background: rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.18);
   color: #fff;
 }
 .cn-anns-box {
-  background: #f8fafc;
+  background: var(--surface-subtle);
   border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 14px;
+  border-radius: 12px;
+  padding: 16px;
 }
 .ann-row {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  background: #fff;
+  gap: 10px;
+  padding: 9px 12px;
+  background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: 9px;
   font-size: 13px;
   cursor: pointer;
+  transition: border-color 0.15s var(--ease);
+}
+.ann-row:hover {
+  border-color: var(--border-strong);
 }
 .dropzone {
-  border: 2px dashed #cbd5e1;
-  border-radius: 12px;
-  padding: 34px 20px;
+  border: 1.5px dashed rgba(15, 23, 42, 0.18);
+  border-radius: 14px;
+  padding: 38px 20px;
   text-align: center;
   cursor: pointer;
-  transition: all 0.2s;
-  background: linear-gradient(180deg, #fafcff 0%, #f4f7fd 100%);
+  transition: all 0.18s var(--ease);
+  background: var(--surface-subtle);
+}
+.dropzone-icon {
+  width: 44px;
+  height: 44px;
+  margin: 0 auto 12px;
+  border-radius: 11px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
 }
 .dropzone:hover,
 .dropzone.active {
-  border-color: var(--primary);
-  background: var(--primary-soft);
+  border-color: var(--ink);
+  background: #ffffff;
 }
 .progress-bar {
   max-width: 320px;
-  height: 6px;
-  background: #e2e8f0;
+  height: 5px;
+  background: rgba(15, 23, 42, 0.08);
   border-radius: 999px;
-  margin: 10px auto 0;
+  margin: 12px auto 0;
   overflow: hidden;
 }
 .progress-fill {
   height: 100%;
-  background: var(--primary);
+  background: var(--ink);
   transition: width 0.2s;
 }
 .search-input,
 .sort-select {
-  padding: 6px 10px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  height: 34px;
+  padding: 0 11px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
   font-size: 13px;
-  background: #fff;
+  background: var(--surface);
 }
 .search-input {
-  width: 190px;
-}
-.search-input:focus,
-.sort-select:focus {
-  outline: none;
-  border-color: var(--primary);
+  width: 210px;
 }
 .company-bar {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
-  margin-bottom: 14px;
-  padding-bottom: 12px;
+  margin-bottom: 16px;
+  padding-bottom: 14px;
   border-bottom: 1px solid var(--border);
 }
 .company-chip {
@@ -1300,23 +1316,31 @@ onBeforeUnmount(() => {
   padding: 5px 12px;
   border-radius: 999px;
   border: 1px solid var(--border);
-  background: #f8fafc;
-  color: var(--text);
-  font-size: 13px;
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: 12.5px;
   cursor: pointer;
-  transition: all 0.15s;
+  transition: all 0.15s var(--ease);
 }
 .company-chip:hover {
-  border-color: #cbd5e1;
+  border-color: var(--border-strong);
+  color: var(--text);
 }
 .company-chip.active {
-  background: var(--primary-soft);
-  border-color: var(--primary);
-  color: var(--primary);
-  font-weight: 600;
+  background: var(--ink);
+  border-color: var(--ink);
+  color: #ffffff;
+  font-weight: 500;
+}
+.company-chip.active .muted {
+  color: rgba(255, 255, 255, 0.72);
+}
+.company-chip.active .chip-count {
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
 }
 .chip-count {
-  background: rgba(15, 23, 42, 0.08);
+  background: rgba(15, 23, 42, 0.06);
   padding: 0 6px;
   border-radius: 999px;
   font-size: 11px;
@@ -1327,11 +1351,11 @@ onBeforeUnmount(() => {
   align-items: center;
   flex-wrap: wrap;
   gap: 10px;
-  padding: 10px 14px;
-  margin-bottom: 14px;
-  border-radius: 8px;
-  background: var(--primary-soft);
-  border: 1px solid #bfdbfe;
+  padding: 10px 15px;
+  margin-bottom: 16px;
+  border-radius: 11px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-strong);
   font-size: 13px;
 }
 .group-list {
@@ -1341,8 +1365,9 @@ onBeforeUnmount(() => {
 }
 .company-group {
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: 12px;
   overflow: hidden;
+  background: var(--surface);
 }
 .group-header {
   display: flex;
@@ -1350,8 +1375,8 @@ onBeforeUnmount(() => {
   align-items: center;
   flex-wrap: wrap;
   gap: 10px;
-  padding: 10px 14px;
-  background: #f8fafc;
+  padding: 12px 16px;
+  background: var(--surface-subtle);
   border-bottom: 1px solid var(--border);
 }
 .collapse-btn {

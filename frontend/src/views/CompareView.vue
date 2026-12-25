@@ -124,7 +124,7 @@
         <div class="card">
           <div class="card-title" style="flex-wrap:wrap">
             <span>核心财务指标横向对比表</span>
-            <button class="btn btn-sm" @click="onExportCompareXlsx">📊 导出对比表 (.xlsx)</button>
+            <button class="btn btn-sm" @click="onExportCompareXlsx">导出对比表 (.xlsx)</button>
           </div>
           <div class="table-wrap">
             <table>
@@ -149,7 +149,7 @@
         <!-- 多财报联合 RAG 问答 -->
         <div class="card">
           <div class="card-title" style="flex-wrap:wrap">
-            <span>🤖 多财报联合 AI 问答（跨公司 / 跨年度混合 RAG）</span>
+            <span>多财报联合 AI 问答（跨公司 / 跨年度混合 RAG）</span>
             <button v-if="cmpMessages.length" class="btn btn-sm" @click="cmpMessages = []">清空对话</button>
           </div>
           <div class="mobile-scroll-row" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
@@ -590,21 +590,21 @@ onMounted(async () => {
 }
 .year-pill {
   padding: 5px 12px;
-  border-radius: 6px;
-  border: 1px solid var(--border);
-  background: #fff;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
   color: var(--text);
   font-size: 13px;
   cursor: pointer;
-  transition: all 0.15s;
+  transition: all 0.15s var(--ease);
 }
 .year-pill:hover:not(:disabled) {
-  border-color: var(--primary);
-  color: var(--primary);
+  border-color: var(--ink);
+  color: var(--ink);
 }
 .year-pill.checked {
-  background: var(--primary);
-  border-color: var(--primary);
+  background: var(--ink);
+  border-color: var(--ink);
   color: #fff;
   font-weight: 500;
 }
@@ -650,15 +650,16 @@ onMounted(async () => {
   font-size: 14px;
 }
 .cmp-msg.user .cmp-bubble {
-  background: var(--primary);
+  background: var(--ink);
   color: #fff;
-  border-color: var(--primary);
+  border-color: var(--ink);
 }
 .cmp-chat-input {
   flex: 1;
-  padding: 10px 14px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  height: 42px;
+  padding: 0 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
   font-size: 14px;
 }
 .cmp-sources {

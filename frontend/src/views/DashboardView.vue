@@ -12,7 +12,7 @@
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
             <button class="btn btn-sm" @click="load">刷新数据</button>
-            <button class="btn btn-primary btn-sm" @click="enterFullscreen">🖥️ 进入全屏数据大屏</button>
+            <button class="btn btn-primary btn-sm" @click="enterFullscreen">进入全屏大屏</button>
           </div>
         </div>
       </div>
@@ -166,7 +166,7 @@
         <!-- 云原生组件实时健康与可观测性 -->
         <div class="card" v-if="health">
           <div class="card-title" style="flex-wrap:wrap">
-            <span>☁️ 云原生运行状态与可观测性监控</span>
+            <span>云原生运行状态与可观测性监控</span>
             <span class="badge" :class="health.status === 'healthy' ? 'badge-done' : 'badge-high'">
               {{ health.status === 'healthy' ? '全部组件运行正常' : '部分组件降级' }} · 已运行 {{ formatUptime(health.uptime_seconds) }}
             </span>
@@ -272,7 +272,7 @@
     <!-- 全屏深色科技感数据大屏模式 -->
     <div v-else class="screen-root">
       <div class="screen-header">
-        <div class="screen-title">📊 智能财报分析系统 · 实时数据大屏</div>
+        <div class="screen-title">FinSight · 智能财报实时数据大屏</div>
         <div class="screen-controls">
           <span class="screen-clock">{{ clockText }}</span>
           <button class="screen-btn" @click="autoPlay = !autoPlay">{{ autoPlay ? '⏸ 暂停轮播' : '▶ 自动轮播' }}</button>
@@ -603,9 +603,9 @@ onBeforeUnmount(() => {
   position: fixed;
   inset: 0;
   z-index: 100;
-  background: radial-gradient(circle at top, #172554 0%, #0b1120 60%);
+  background: radial-gradient(ellipse 80% 50% at 50% -10%, rgba(37, 99, 235, 0.16) 0%, #070b14 60%);
   color: #e2e8f0;
-  padding: 16px 22px;
+  padding: 20px 26px;
   overflow-y: auto;
 }
 .screen-header {
@@ -614,14 +614,14 @@ onBeforeUnmount(() => {
   align-items: center;
   flex-wrap: wrap;
   gap: 12px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+  padding-bottom: 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
 .screen-title {
-  font-size: 20px;
-  font-weight: 700;
-  letter-spacing: 1px;
-  color: #f8fafc;
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: #ffffff;
 }
 .screen-controls {
   display: flex;
@@ -631,47 +631,52 @@ onBeforeUnmount(() => {
 }
 .screen-clock {
   font-variant-numeric: tabular-nums;
-  font-size: 13px;
-  color: #93c5fd;
+  font-size: 12.5px;
+  color: rgba(203, 213, 225, 0.72);
 }
 .screen-btn {
   padding: 5px 12px;
-  border-radius: 6px;
-  border: 1px solid rgba(148, 163, 184, 0.35);
-  background: rgba(30, 41, 59, 0.7);
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
   color: #e2e8f0;
   font-size: 12px;
   cursor: pointer;
+  transition: all 0.15s;
 }
 .screen-btn:hover {
-  border-color: #38bdf8;
+  border-color: rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.08);
   color: #fff;
 }
 .screen-kpis {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 12px;
-  margin: 14px 0;
+  margin: 16px 0;
 }
 .screen-kpi {
-  background: rgba(15, 23, 42, 0.75);
-  border: 1px solid rgba(56, 189, 248, 0.25);
-  border-radius: 10px;
-  padding: 12px 14px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+  padding: 14px 16px;
 }
 .sk-label {
-  font-size: 12px;
-  color: #94a3b8;
+  font-size: 11.5px;
+  color: rgba(203, 213, 225, 0.62);
 }
 .sk-val {
   font-size: 24px;
-  font-weight: 700;
-  color: #38bdf8;
-  margin-top: 2px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  font-variant-numeric: tabular-nums;
+  color: #ffffff;
+  margin-top: 4px;
 }
 .sk-val small {
-  font-size: 13px;
-  color: #94a3b8;
+  font-size: 12.5px;
+  font-weight: 400;
+  color: rgba(203, 213, 225, 0.62);
 }
 .screen-grid {
   display: grid;
@@ -679,10 +684,10 @@ onBeforeUnmount(() => {
   gap: 14px;
 }
 .m-dash-card {
-  background: #f8fafc;
+  background: var(--surface-subtle);
   border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 12px;
+  border-radius: 12px;
+  padding: 13px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -691,31 +696,35 @@ onBeforeUnmount(() => {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
-  margin-bottom: 12px;
-  padding-bottom: 10px;
+  margin-bottom: 14px;
+  padding-bottom: 12px;
   border-bottom: 1px solid var(--border);
 }
 .dash-chip {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 5px 11px;
+  padding: 5px 12px;
   border-radius: 999px;
   border: 1px solid var(--border);
-  background: #f8fafc;
-  color: var(--text);
+  background: var(--surface);
+  color: var(--text-secondary);
   font-size: 12.5px;
   cursor: pointer;
-  transition: all 0.15s;
+  transition: all 0.15s var(--ease);
 }
 .dash-chip:hover {
-  border-color: #cbd5e1;
+  border-color: var(--border-strong);
+  color: var(--text);
 }
 .dash-chip.active {
-  background: var(--primary-soft);
-  border-color: var(--primary);
-  color: var(--primary);
-  font-weight: 600;
+  background: var(--ink);
+  border-color: var(--ink);
+  color: #ffffff;
+  font-weight: 500;
+}
+.dash-chip.active .muted {
+  color: rgba(255, 255, 255, 0.72);
 }
 .m-dash-metrics {
   display: grid;
@@ -748,16 +757,16 @@ onBeforeUnmount(() => {
   }
 }
 .screen-panel {
-  background: rgba(15, 23, 42, 0.72);
-  border: 1px solid rgba(148, 163, 184, 0.18);
-  border-radius: 12px;
-  padding: 14px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 14px;
+  padding: 16px;
 }
 .sp-title {
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 600;
-  color: #93c5fd;
-  margin-bottom: 8px;
+  color: rgba(248, 250, 252, 0.9);
+  margin-bottom: 10px;
 }
 .dark-dupont {
   margin-top: 10px;

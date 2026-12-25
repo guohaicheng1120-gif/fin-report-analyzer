@@ -40,7 +40,7 @@
           </div>
           <div class="detail-actions mobile-scroll-row no-print">
             <button v-if="report.status === 'done'" class="btn" @click="toggleFullSearch">
-              🔍 {{ showFullSearch ? '收起全文检索' : '全文搜原文' }}
+              {{ showFullSearch ? '收起全文检索' : '全文检索' }}
             </button>
             <button class="btn btn-primary" :disabled="report.status !== 'done' || reanalyzing" @click="onStartStreamReanalyze">
               {{ reanalyzing ? 'AI 流式生成中…' : '流式生成分析报告' }}
@@ -599,7 +599,7 @@
             <div class="grid-2" style="margin-bottom:20px" v-if="valuation.fair_value?.available || valuation.dcf">
               <div class="card" v-if="valuation.fair_value?.available" style="margin-bottom:0">
                 <div class="card-title">
-                  <span>🎯 相对估值合理价格区间（{{ valuation.fair_value.anchor }} 锚定）</span>
+                  <span>相对估值合理价格区间（{{ valuation.fair_value.anchor }} 锚定）</span>
                   <span
                     v-if="valuation.fair_value.margin_of_safety_pct != null"
                     class="badge"
@@ -644,7 +644,7 @@
 
               <div class="card" v-if="valuation.dcf" style="margin-bottom:0">
                 <div class="card-title">
-                  <span>📐 两阶段自由现金流折现模型（DCF）</span>
+                  <span>两阶段自由现金流折现模型（DCF）</span>
                   <span
                     v-if="valuation.dcf.applicable && valuation.dcf.margin_of_safety_pct != null"
                     class="badge"
@@ -1837,33 +1837,35 @@ onBeforeUnmount(() => {
   margin-bottom: 18px;
 }
 .decision-card {
-  background: linear-gradient(135deg, #ffffff 0%, #f8fbff 100%);
-  border: 1px solid #dbeafe;
-  border-radius: 12px;
-  padding: 14px 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  padding: 16px 18px;
   cursor: pointer;
-  transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.02);
+  transition: transform 0.16s var(--ease), box-shadow 0.16s var(--ease), border-color 0.16s var(--ease);
 }
 .decision-card:hover {
-  transform: translateY(-2px);
-  border-color: var(--primary);
-  box-shadow: 0 8px 20px rgba(37, 99, 235, 0.08);
+  transform: translateY(-1px);
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-hover);
 }
 .decision-head {
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 8px;
-  margin-bottom: 6px;
+  margin-bottom: 8px;
 }
 .decision-q {
-  font-size: 12.5px;
-  font-weight: 600;
+  font-size: 12px;
+  font-weight: 500;
   color: var(--muted);
 }
 .decision-verdict {
-  font-size: 16px;
-  font-weight: 700;
+  font-size: 16.5px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
   color: var(--text);
   margin-bottom: 4px;
 }
@@ -1877,15 +1879,15 @@ onBeforeUnmount(() => {
   gap: 10px;
 }
 .fv-cell {
-  background: #f8fafc;
+  background: var(--surface-subtle);
   border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 10px;
+  border-radius: 10px;
+  padding: 12px 10px;
   text-align: center;
 }
 .fv-mid {
-  background: #eff6ff;
-  border-color: #bfdbfe;
+  background: var(--primary-soft);
+  border-color: rgba(29, 78, 216, 0.18);
 }
 .fv-bar-wrap {
   margin-top: 22px;
@@ -1968,8 +1970,8 @@ onBeforeUnmount(() => {
   color: var(--primary);
 }
 .year-switch-pill.active {
-  background: var(--primary);
-  border-color: var(--primary);
+  background: var(--ink);
+  border-color: var(--ink);
   color: #fff;
 }
 .full-search-panel {
@@ -2119,15 +2121,16 @@ onBeforeUnmount(() => {
   font-size: 14px;
 }
 .chat-msg.user .chat-bubble {
-  background: var(--primary);
+  background: var(--ink);
   color: #fff;
-  border-color: var(--primary);
+  border-color: var(--ink);
 }
 .chat-input {
   flex: 1;
-  padding: 10px 14px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  height: 42px;
+  padding: 0 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
   font-size: 14px;
 }
 .source-item {
