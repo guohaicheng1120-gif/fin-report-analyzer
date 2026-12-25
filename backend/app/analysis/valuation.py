@@ -350,7 +350,7 @@ def _compute_fair_value_and_dcf(
         st_debt = fin.get("short_term_loans") or 0.0
         equity_val = max(0.0, enterprise_val + cash - st_debt)
         intrinsic_price = round(equity_val / total_shares, 2)
-        dcf_mos = round((intrinsic_price - price) / intrinsic_price * 100, 1) if (price and intrinsic_price > 0) else None
+        dcf_mos = round((intrinsic_price - price) / price * 100, 1) if (price and price > 0) else None
         dcf = {
             "applicable": True,
             "fcf_yi": round(fcf / 1e8, 2),

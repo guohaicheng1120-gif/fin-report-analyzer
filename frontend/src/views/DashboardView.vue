@@ -439,42 +439,164 @@ function stepCompany(delta) {
   activeIdx.value = (activeIdx.value + delta + n) % n
 }
 
+function shortName(name, maxLen = 12) {
+  if (!name) return ''
+  const cleaned = String(name)
+    .replace(/,?\s*(Inc\.?|Corp\.?|Corporation|Ltd\.?|Limited|PLC|N\.V\.|Co\.?,?\s*Ltd\.?)$/i, '')
+    .trim()
+  if (cleaned.length <= maxLen) return cleaned
+  return `${cleaned.slice(0, maxLen - 1)}…`
+}
+
 const roeBarOption = computed(() => {
   const items = dash.value?.roe_ranking || []
   return {
-    tooltip: { trigger: 'axis' },
-    grid: { left: 84, right: 24, top: 16, bottom: 24 },
-    xAxis: { type: 'value', axisLabel: { formatter: '{value}%' } },
-    yAxis: { type: 'category', inverse: true, data: items.map((i) => i.name) },
-    series: [{ name: 'ROE', type: 'bar', data: items.map((i) => i.value), itemStyle: { color: '#2563eb', borderRadius: [0, 4, 4, 0] } }],
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: { type: 'shadow', shadowStyle: { color: 'rgba(15,23,42,0.035)' } },
+      formatter: (params) => {
+        const p = params?.[0]
+        if (!p) return ''
+        const full = items[p.dataIndex]?.name || p.name
+        return `<div style="font-weight:600;margin-bottom:4px;color:#0f172a">${full}</div><div style="color:#475569">ROE：<strong style="color:#0f172a">${p.value}%</strong></div>`
+      },
+    },
+    grid: { left: 12, right: 28, top: 14, bottom: 20, containLabel: true },
+    xAxis: {
+      type: 'value',
+      axisLine: { show: false },
+      axisTick: { show: false },
+      axisLabel: { color: '#64748b', fontSize: 11, formatter: '{value}%' },
+      splitLine: { lineStyle: { color: '#f1f5f9', type: 'dashed' } },
+    },
+    yAxis: {
+      type: 'category',
+      inverse: true,
+      data: items.map((i) => shortName(i.name, 13)),
+      axisLine: { show: false },
+      axisTick: { show: false },
+      axisLabel: { color: '#334155', fontSize: 12 },
+    },
+    series: [
+      {
+        name: 'ROE',
+        type: 'bar',
+        barMaxWidth: 22,
+        data: items.map((i, idx) => ({
+          value: i.value,
+          itemStyle: {
+            color: idx === 0 ? '#1e293b' : idx === 1 ? '#334155' : '#5b7699',
+            borderRadius: [0, 6, 6, 0],
+          },
+        })),
+      },
+    ],
   }
 })
 
 const revBarOption = computed(() => {
   const items = dash.value?.revenue_ranking || []
   return {
-    tooltip: { trigger: 'axis' },
-    legend: { data: ['营业收入', '净利润'] },
-    grid: { left: 56, right: 16, top: 32, bottom: 44 },
-    xAxis: { type: 'category', data: items.map((i) => i.name), axisLabel: { rotate: items.length > 5 ? 20 : 0 } },
-    yAxis: { type: 'value', name: '亿元' },
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: { type: 'shadow', shadowStyle: { color: 'rgba(15,23,42,0.035)' } },
+      formatter: (params) => {
+        if (!params?.length) return ''
+        const idx = params[0].dataIndex
+        const full = items[idx]?.name || params[0].axisValue
+        const lines = params.map(
+          (p) => `<div style="display:flex;align-items:center;gap:6px;margin-top:3px"><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${p.color}"></span><span style="color:#475569">${p.seriesName}：</span><strong style="color:#0f172a">${p.value ?? '—'} 亿</strong></div>`
+        )
+        return `<div style="font-weight:600;margin-bottom:4px;color:#0f172a">${full}</div>${lines.join('')}`
+      },
+    },
+    legend: {
+      data: ['营业收入', '净利润'],
+      top: 0,
+      icon: 'roundRect',
+      itemWidth: 10,
+      itemHeight: 10,
+      itemGap: 16,
+      textStyle: { color: '#64748b', fontSize: 12 },
+    },
+    grid: { left: 12, right: 16, top: 38, bottom: 14, containLabel: true },
+    xAxis: {
+      type: 'category',
+      data: items.map((i) => shortName(i.name, 10)),
+      axisLine: { lineStyle: { color: '#e2e8f0' } },
+      axisTick: { show: false },
+      axisLabel: {
+        interval: 0,
+        rotate: items.length > 4 ? 18 : 0,
+        color: '#475569',
+        fontSize: 11,
+      },
+    },
+    yAxis: {
+      type: 'value',
+      name: '亿元',
+      nameTextStyle: { color: '#94a3b8', fontSize: 11, padding: [0, 0, 0, -10] },
+      axisLine: { show: false },
+      axisTick: { show: false },
+      axisLabel: { color: '#64748b', fontSize: 11 },
+      splitLine: { lineStyle: { color: '#f1f5f9', type: 'dashed' } },
+    },
     series: [
-      { name: '营业收入', type: 'bar', data: items.map((i) => i.revenue_yi), itemStyle: { color: '#3b82f6' } },
-      { name: '净利润', type: 'bar', data: items.map((i) => i.net_profit_yi), itemStyle: { color: '#10b981' } },
+      {
+        name: '营业收入',
+        type: 'bar',
+        barMaxWidth: 22,
+        barGap: '22%',
+        data: items.map((i) => i.revenue_yi),
+        itemStyle: { color: '#334155', borderRadius: [5, 5, 0, 0] },
+      },
+      {
+        name: '净利润',
+        type: 'bar',
+        barMaxWidth: 22,
+        data: items.map((i) => i.net_profit_yi),
+        itemStyle: { color: '#6b9080', borderRadius: [5, 5, 0, 0] },
+      },
     ],
   }
 })
 
-// 深色大屏主题图表
+// 深色大屏主题图表（柔和低饱和高级暗色）
 const darkRoeOption = computed(() => {
   const items = (dash.value?.roe_ranking || []).slice(0, 7)
   return {
     backgroundColor: 'transparent',
-    tooltip: { trigger: 'axis' },
-    grid: { left: 80, right: 20, top: 10, bottom: 22 },
-    xAxis: { type: 'value', axisLabel: { color: '#94a3b8', formatter: '{value}%' }, splitLine: { lineStyle: { color: '#1e293b' } } },
-    yAxis: { type: 'category', inverse: true, data: items.map((i) => i.name), axisLabel: { color: '#e2e8f0' } },
-    series: [{ name: 'ROE', type: 'bar', data: items.map((i) => i.value), itemStyle: { color: '#38bdf8', borderRadius: [0, 4, 4, 0] } }],
+    tooltip: {
+      trigger: 'axis',
+      backgroundColor: 'rgba(15, 23, 42, 0.92)',
+      borderColor: 'rgba(148, 163, 184, 0.25)',
+      textStyle: { color: '#f1f5f9', fontSize: 12 },
+    },
+    grid: { left: 10, right: 20, top: 10, bottom: 16, containLabel: true },
+    xAxis: {
+      type: 'value',
+      axisLine: { show: false },
+      axisTick: { show: false },
+      axisLabel: { color: '#94a3b8', fontSize: 11, formatter: '{value}%' },
+      splitLine: { lineStyle: { color: 'rgba(148,163,184,0.12)', type: 'dashed' } },
+    },
+    yAxis: {
+      type: 'category',
+      inverse: true,
+      data: items.map((i) => shortName(i.name, 12)),
+      axisLine: { show: false },
+      axisTick: { show: false },
+      axisLabel: { color: '#cbd5e1', fontSize: 11 },
+    },
+    series: [
+      {
+        name: 'ROE',
+        type: 'bar',
+        barMaxWidth: 16,
+        data: items.map((i) => i.value),
+        itemStyle: { color: '#7fa3c9', borderRadius: [0, 5, 5, 0] },
+      },
+    ],
   }
 })
 
@@ -482,14 +604,37 @@ const darkRevOption = computed(() => {
   const items = (dash.value?.revenue_ranking || []).slice(0, 7)
   return {
     backgroundColor: 'transparent',
-    tooltip: { trigger: 'axis' },
-    legend: { data: ['营收', '净利润'], textStyle: { color: '#cbd5e1' } },
-    grid: { left: 54, right: 14, top: 30, bottom: 38 },
-    xAxis: { type: 'category', data: items.map((i) => i.name), axisLabel: { color: '#e2e8f0', rotate: 18 } },
-    yAxis: { type: 'value', axisLabel: { color: '#94a3b8' }, splitLine: { lineStyle: { color: '#1e293b' } } },
+    tooltip: {
+      trigger: 'axis',
+      backgroundColor: 'rgba(15, 23, 42, 0.92)',
+      borderColor: 'rgba(148, 163, 184, 0.25)',
+      textStyle: { color: '#f1f5f9', fontSize: 12 },
+    },
+    legend: {
+      data: ['营收', '净利润'],
+      icon: 'roundRect',
+      itemWidth: 10,
+      itemHeight: 10,
+      textStyle: { color: '#cbd5e1', fontSize: 11 },
+    },
+    grid: { left: 10, right: 14, top: 32, bottom: 12, containLabel: true },
+    xAxis: {
+      type: 'category',
+      data: items.map((i) => shortName(i.name, 9)),
+      axisLine: { lineStyle: { color: 'rgba(148,163,184,0.2)' } },
+      axisTick: { show: false },
+      axisLabel: { color: '#cbd5e1', fontSize: 11, interval: 0, rotate: 18 },
+    },
+    yAxis: {
+      type: 'value',
+      axisLine: { show: false },
+      axisTick: { show: false },
+      axisLabel: { color: '#94a3b8', fontSize: 11 },
+      splitLine: { lineStyle: { color: 'rgba(148,163,184,0.12)', type: 'dashed' } },
+    },
     series: [
-      { name: '营收', type: 'bar', data: items.map((i) => i.revenue_yi), itemStyle: { color: '#60a5fa' } },
-      { name: '净利润', type: 'bar', data: items.map((i) => i.net_profit_yi), itemStyle: { color: '#34d399' } },
+      { name: '营收', type: 'bar', barMaxWidth: 18, data: items.map((i) => i.revenue_yi), itemStyle: { color: '#7fa3c9', borderRadius: [4, 4, 0, 0] } },
+      { name: '净利润', type: 'bar', barMaxWidth: 18, data: items.map((i) => i.net_profit_yi), itemStyle: { color: '#76a897', borderRadius: [4, 4, 0, 0] } },
     ],
   }
 })
@@ -498,11 +643,16 @@ const darkRadarOption = computed(() => {
   const s = activeCompany.value?.scores || {}
   return {
     backgroundColor: 'transparent',
-    tooltip: {},
+    tooltip: {
+      backgroundColor: 'rgba(15, 23, 42, 0.92)',
+      borderColor: 'rgba(148, 163, 184, 0.25)',
+      textStyle: { color: '#f1f5f9', fontSize: 12 },
+    },
     radar: {
-      axisName: { color: '#cbd5e1' },
-      splitLine: { lineStyle: { color: '#334155' } },
-      splitArea: { areaStyle: { color: ['rgba(30,41,59,0.4)', 'rgba(15,23,42,0.4)'] } },
+      axisName: { color: '#cbd5e1', fontSize: 11 },
+      splitLine: { lineStyle: { color: 'rgba(148,163,184,0.2)' } },
+      axisLine: { lineStyle: { color: 'rgba(148,163,184,0.16)' } },
+      splitArea: { areaStyle: { color: ['rgba(30,41,59,0.35)', 'rgba(15,23,42,0.35)'] } },
       indicator: [
         { name: '偿债能力', max: 100 },
         { name: '盈利能力', max: 100 },
@@ -518,9 +668,9 @@ const darkRadarOption = computed(() => {
           {
             name: activeCompany.value?.company_name || '',
             value: [s.solvency ?? 0, s.profitability ?? 0, s.operation ?? 0, s.growth ?? 0, s.cashflow ?? 0],
-            areaStyle: { color: 'rgba(56, 189, 248, 0.28)' },
-            lineStyle: { color: '#38bdf8', width: 2 },
-            itemStyle: { color: '#38bdf8' },
+            areaStyle: { color: 'rgba(127, 163, 201, 0.24)' },
+            lineStyle: { color: '#93b4d8', width: 2 },
+            itemStyle: { color: '#93b4d8' },
           },
         ],
       },

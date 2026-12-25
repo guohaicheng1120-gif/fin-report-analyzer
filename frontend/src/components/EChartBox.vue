@@ -46,12 +46,34 @@ const responsiveHeight = computed(() => {
   return Number.isFinite(num) ? `${Math.min(num, 270)}px` : props.height
 })
 
+const EDITORIAL_PALETTE = [
+  '#1e293b', // 深墨石板
+  '#5b7699', // 雾霭钢蓝
+  '#5b8e7d', // 莫兰迪鼠尾草绿
+  '#b58b5a', // 暖沙金棕
+  '#9c6f78', // 灰调豆沙红
+  '#7c8696', // 静谧灰蓝
+]
+
 function buildOption(raw) {
   if (!raw) return {}
   return {
+    color: EDITORIAL_PALETTE,
+    animationDuration: 460,
+    animationEasing: 'cubicOut',
+    textStyle: {
+      fontFamily: '"Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif',
+      color: '#64748b',
+    },
     ...raw,
     tooltip: {
       confine: true,
+      backgroundColor: 'rgba(255, 255, 255, 0.96)',
+      borderColor: 'rgba(15, 23, 42, 0.09)',
+      borderWidth: 1,
+      padding: [10, 14],
+      textStyle: { color: '#0f172a', fontSize: 12.5 },
+      extraCssText: 'border-radius: 10px; box-shadow: 0 10px 28px -8px rgba(15, 23, 42, 0.14);',
       ...(raw.tooltip || {}),
     },
   }

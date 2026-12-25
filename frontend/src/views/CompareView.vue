@@ -298,98 +298,150 @@ const peerCurrencies = computed(() => Array.from(new Set((peerData.value?.items 
 const peerHasMixedCurrency = computed(() => peerCurrencies.value.length > 1)
 const peerSingleYiUnit = computed(() => currencyYiUnit(peerCurrencies.value[0] || 'CNY'))
 
+const shortLabel = (str, maxLen = 14) => {
+  if (!str) return ''
+  const s = String(str).replace(/,?\s*(Inc\.?|Corp\.?|Corporation|Ltd\.?|Limited|PLC|N\.V\.)/gi, '').trim()
+  return s.length <= maxLen ? s : `${s.slice(0, maxLen - 1)}…`
+}
+
+const cleanXAxis = (data, extra = {}) => ({
+  type: 'category',
+  data,
+  axisLine: { lineStyle: { color: '#e2e8f0' } },
+  axisTick: { show: false },
+  axisLabel: { color: '#475569', fontSize: 12, ...(extra.axisLabel || {}) },
+  ...extra,
+})
+
+const cleanYAxis = (extra = {}) => ({
+  type: 'value',
+  axisLine: { show: false },
+  axisTick: { show: false },
+  nameTextStyle: { color: '#94a3b8', fontSize: 11 },
+  axisLabel: { color: '#64748b', fontSize: 11, ...(extra.axisLabel || {}) },
+  splitLine: { lineStyle: { color: '#f1f5f9', type: 'dashed' } },
+  ...extra,
+})
+
+const cleanLegend = (data, extra = {}) => ({
+  data,
+  icon: 'roundRect',
+  itemWidth: 10,
+  itemHeight: 10,
+  itemGap: 16,
+  textStyle: { color: '#64748b', fontSize: 12 },
+  ...extra,
+})
+
 const revenueOption = computed(() => ({
-  tooltip: { trigger: 'axis' },
-  legend: { data: ['营业收入', '净利润', '经营现金流净额'] },
-  xAxis: { type: 'category', data: trend.value?.years || [] },
-  yAxis: { type: 'value', name: trendYiUnit.value },
+  tooltip: { trigger: 'axis', axisPointer: { type: 'shadow', shadowStyle: { color: 'rgba(15,23,42,0.035)' } } },
+  legend: cleanLegend(['营业收入', '净利润', '经营现金流净额']),
+  grid: { left: 14, right: 16, top: 42, bottom: 16, containLabel: true },
+  xAxis: cleanXAxis(trend.value?.years || []),
+  yAxis: cleanYAxis({ name: trendYiUnit.value }),
   series: [
-    { name: '营业收入', type: 'bar', data: toYi(trend.value?.financials?.revenue?.values) },
-    { name: '净利润', type: 'bar', data: toYi(trend.value?.financials?.net_profit?.values) },
-    { name: '经营现金流净额', type: 'line', smooth: true, data: toYi(trend.value?.financials?.operating_cash_flow?.values) },
+    { name: '营业收入', type: 'bar', barMaxWidth: 24, data: toYi(trend.value?.financials?.revenue?.values), itemStyle: { color: '#334155', borderRadius: [5, 5, 0, 0] } },
+    { name: '净利润', type: 'bar', barMaxWidth: 24, data: toYi(trend.value?.financials?.net_profit?.values), itemStyle: { color: '#6b9080', borderRadius: [5, 5, 0, 0] } },
+    { name: '经营现金流净额', type: 'line', smooth: true, symbolSize: 6, data: toYi(trend.value?.financials?.operating_cash_flow?.values), lineStyle: { width: 2.2, color: '#b58b5a' }, itemStyle: { color: '#b58b5a' } },
   ],
 }))
 
 const marginOption = computed(() => ({
   tooltip: { trigger: 'axis' },
-  legend: { data: ['毛利率', '销售净利率', 'ROE'] },
-  xAxis: { type: 'category', data: trend.value?.years || [] },
-  yAxis: { type: 'value', axisLabel: { formatter: '{value}%' } },
+  legend: cleanLegend(['毛利率', '销售净利率', 'ROE']),
+  grid: { left: 14, right: 16, top: 42, bottom: 16, containLabel: true },
+  xAxis: cleanXAxis(trend.value?.years || []),
+  yAxis: cleanYAxis({ axisLabel: { color: '#64748b', fontSize: 11, formatter: '{value}%' } }),
   series: [
-    { name: '毛利率', type: 'line', smooth: true, data: trend.value?.indicators?.gross_margin?.values || [] },
-    { name: '销售净利率', type: 'line', smooth: true, data: trend.value?.indicators?.net_margin?.values || [] },
-    { name: 'ROE', type: 'line', smooth: true, data: trend.value?.indicators?.roe?.values || [] },
+    { name: '毛利率', type: 'line', smooth: true, symbolSize: 6, data: trend.value?.indicators?.gross_margin?.values || [], lineStyle: { width: 2.2, color: '#1e293b' }, itemStyle: { color: '#1e293b' } },
+    { name: '销售净利率', type: 'line', smooth: true, symbolSize: 6, data: trend.value?.indicators?.net_margin?.values || [], lineStyle: { width: 2.2, color: '#5b7699' }, itemStyle: { color: '#5b7699' } },
+    { name: 'ROE', type: 'line', smooth: true, symbolSize: 6, data: trend.value?.indicators?.roe?.values || [], lineStyle: { width: 2.2, color: '#6b9080' }, itemStyle: { color: '#6b9080' } },
   ],
 }))
 
 const balanceOption = computed(() => ({
-  tooltip: { trigger: 'axis' },
-  legend: { data: ['资产总计', '负债合计', '所有者权益合计'] },
-  xAxis: { type: 'category', data: trend.value?.years || [] },
-  yAxis: { type: 'value', name: trendYiUnit.value },
+  tooltip: { trigger: 'axis', axisPointer: { type: 'shadow', shadowStyle: { color: 'rgba(15,23,42,0.035)' } } },
+  legend: cleanLegend(['资产总计', '负债合计', '所有者权益合计']),
+  grid: { left: 14, right: 16, top: 42, bottom: 16, containLabel: true },
+  xAxis: cleanXAxis(trend.value?.years || []),
+  yAxis: cleanYAxis({ name: trendYiUnit.value }),
   series: [
-    { name: '资产总计', type: 'bar', data: toYi(trend.value?.financials?.total_assets?.values) },
-    { name: '负债合计', type: 'bar', data: toYi(trend.value?.financials?.total_liabilities?.values) },
-    { name: '所有者权益合计', type: 'bar', data: toYi(trend.value?.financials?.total_equity?.values) },
+    { name: '资产总计', type: 'bar', barMaxWidth: 22, data: toYi(trend.value?.financials?.total_assets?.values), itemStyle: { color: '#334155', borderRadius: [5, 5, 0, 0] } },
+    { name: '负债合计', type: 'bar', barMaxWidth: 22, data: toYi(trend.value?.financials?.total_liabilities?.values), itemStyle: { color: '#9c6f78', borderRadius: [5, 5, 0, 0] } },
+    { name: '所有者权益合计', type: 'bar', barMaxWidth: 22, data: toYi(trend.value?.financials?.total_equity?.values), itemStyle: { color: '#6b9080', borderRadius: [5, 5, 0, 0] } },
   ],
 }))
 
 const solvencyOption = computed(() => ({
   tooltip: { trigger: 'axis' },
-  legend: { data: ['资产负债率(%)', '流动比率(倍)'] },
-  xAxis: { type: 'category', data: trend.value?.years || [] },
+  legend: cleanLegend(['资产负债率(%)', '流动比率(倍)']),
+  grid: { left: 14, right: 16, top: 42, bottom: 16, containLabel: true },
+  xAxis: cleanXAxis(trend.value?.years || []),
   yAxis: [
-    { type: 'value', name: '%' },
-    { type: 'value', name: '倍' },
+    cleanYAxis({ name: '%' }),
+    cleanYAxis({ name: '倍', splitLine: { show: false } }),
   ],
   series: [
-    { name: '资产负债率(%)', type: 'line', yAxisIndex: 0, data: trend.value?.indicators?.debt_ratio?.values || [] },
-    { name: '流动比率(倍)', type: 'bar', yAxisIndex: 1, data: trend.value?.indicators?.current_ratio?.values || [] },
+    { name: '资产负债率(%)', type: 'line', smooth: true, symbolSize: 6, yAxisIndex: 0, data: trend.value?.indicators?.debt_ratio?.values || [], lineStyle: { width: 2.2, color: '#9c6f78' }, itemStyle: { color: '#9c6f78' } },
+    { name: '流动比率(倍)', type: 'bar', barMaxWidth: 24, yAxisIndex: 1, data: trend.value?.indicators?.current_ratio?.values || [], itemStyle: { color: '#5b7699', borderRadius: [5, 5, 0, 0] } },
   ],
 }))
 
-const peerRadarOption = computed(() => ({
-  tooltip: {},
-  legend: { data: (peerData.value?.items || []).map((i) => i.label), bottom: 0 },
-  radar: {
-    center: ['50%', '45%'],
-    radius: '62%',
-    indicator: [
-      { name: '偿债能力', max: 100 },
-      { name: '盈利能力', max: 100 },
-      { name: '营运能力', max: 100 },
-      { name: '成长能力', max: 100 },
-      { name: '现金流量', max: 100 },
-    ],
-  },
-  series: [
-    {
-      type: 'radar',
-      data: (peerData.value?.items || []).map((i) => ({
-        name: i.label,
-        value: [
-          i.scores.solvency ?? 0,
-          i.scores.profitability ?? 0,
-          i.scores.operation ?? 0,
-          i.scores.growth ?? 0,
-          i.scores.cashflow ?? 0,
-        ],
-      })),
+const peerRadarOption = computed(() => {
+  const palette = ['#1e293b', '#5b7699', '#6b9080', '#b58b5a', '#9c6f78']
+  return {
+    tooltip: {},
+    legend: cleanLegend((peerData.value?.items || []).map((i) => shortLabel(i.label, 16)), { bottom: 0 }),
+    radar: {
+      center: ['50%', '45%'],
+      radius: '60%',
+      axisName: { color: '#475569', fontSize: 12 },
+      splitLine: { lineStyle: { color: '#e2e8f0' } },
+      axisLine: { lineStyle: { color: '#e2e8f0' } },
+      splitArea: { areaStyle: { color: ['#ffffff', '#f8fafc'] } },
+      indicator: [
+        { name: '偿债能力', max: 100 },
+        { name: '盈利能力', max: 100 },
+        { name: '营运能力', max: 100 },
+        { name: '成长能力', max: 100 },
+        { name: '现金流量', max: 100 },
+      ],
     },
-  ],
-}))
+    series: [
+      {
+        type: 'radar',
+        data: (peerData.value?.items || []).map((i, idx) => ({
+          name: shortLabel(i.label, 16),
+          value: [
+            i.scores.solvency ?? 0,
+            i.scores.profitability ?? 0,
+            i.scores.operation ?? 0,
+            i.scores.growth ?? 0,
+            i.scores.cashflow ?? 0,
+          ],
+          lineStyle: { width: 2, color: palette[idx % palette.length] },
+          itemStyle: { color: palette[idx % palette.length] },
+          areaStyle: { opacity: 0.08, color: palette[idx % palette.length] },
+        })),
+      },
+    ],
+  }
+})
 
 const peerScaleOption = computed(() => {
   const items = peerData.value?.items || []
   return {
-    tooltip: { trigger: 'axis' },
-    legend: { data: ['营业收入', '净利润', '经营现金流'] },
-    xAxis: { type: 'category', data: items.map((i) => i.label) },
-    yAxis: { type: 'value', name: peerHasMixedCurrency.value ? '原币种(亿)' : peerSingleYiUnit.value },
+    tooltip: { trigger: 'axis', axisPointer: { type: 'shadow', shadowStyle: { color: 'rgba(15,23,42,0.035)' } } },
+    legend: cleanLegend(['营业收入', '净利润', '经营现金流']),
+    grid: { left: 14, right: 16, top: 42, bottom: 16, containLabel: true },
+    xAxis: cleanXAxis(items.map((i) => shortLabel(i.label, 12)), {
+      axisLabel: { color: '#475569', fontSize: 11, interval: 0, rotate: items.length > 3 ? 16 : 0 },
+    }),
+    yAxis: cleanYAxis({ name: peerHasMixedCurrency.value ? '原币种(亿)' : peerSingleYiUnit.value }),
     series: [
-      { name: '营业收入', type: 'bar', data: toYi(items.map((i) => i.financials.revenue)) },
-      { name: '净利润', type: 'bar', data: toYi(items.map((i) => i.financials.net_profit)) },
-      { name: '经营现金流', type: 'bar', data: toYi(items.map((i) => i.financials.operating_cash_flow)) },
+      { name: '营业收入', type: 'bar', barMaxWidth: 22, data: toYi(items.map((i) => i.financials.revenue)), itemStyle: { color: '#334155', borderRadius: [5, 5, 0, 0] } },
+      { name: '净利润', type: 'bar', barMaxWidth: 22, data: toYi(items.map((i) => i.financials.net_profit)), itemStyle: { color: '#6b9080', borderRadius: [5, 5, 0, 0] } },
+      { name: '经营现金流', type: 'bar', barMaxWidth: 22, data: toYi(items.map((i) => i.financials.operating_cash_flow)), itemStyle: { color: '#b58b5a', borderRadius: [5, 5, 0, 0] } },
     ],
   }
 })

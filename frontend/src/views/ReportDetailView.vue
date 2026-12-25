@@ -652,15 +652,15 @@
                 <div class="fv-grid">
                   <div class="fv-cell">
                     <div class="muted" style="font-size:12px">近5年 20% 低估线</div>
-                    <strong style="color:#059669">{{ fmtNum(valuation.fair_value.hist_p20_price, ` ${valBaseUnit}`) }}</strong>
+                    <strong style="color:#3b6e5c">{{ fmtNum(valuation.fair_value.hist_p20_price, ` ${valBaseUnit}`) }}</strong>
                   </div>
                   <div class="fv-cell fv-mid">
                     <div class="muted" style="font-size:12px">历史/行业合理中枢</div>
-                    <strong style="color:#1d4ed8">{{ fmtNum(valuation.fair_value.fair_mid_price, ` ${valBaseUnit}`) }}</strong>
+                    <strong style="color:#1e293b">{{ fmtNum(valuation.fair_value.fair_mid_price, ` ${valBaseUnit}`) }}</strong>
                   </div>
                   <div class="fv-cell">
                     <div class="muted" style="font-size:12px">近5年 80% 高估线</div>
-                    <strong style="color:#dc2626">{{ fmtNum(valuation.fair_value.hist_p80_price, ` ${valBaseUnit}`) }}</strong>
+                    <strong style="color:#9c4b55">{{ fmtNum(valuation.fair_value.hist_p80_price, ` ${valBaseUnit}`) }}</strong>
                   </div>
                 </div>
                 <div v-if="fairPricePinPct != null" class="fv-bar-wrap">
@@ -698,7 +698,7 @@
                   <div class="fv-grid" style="margin-bottom:10px">
                     <div class="fv-cell fv-mid">
                       <div class="muted" style="font-size:12px">DCF 每股内在价值</div>
-                      <strong style="color:#1d4ed8;font-size:18px">{{ fmtNum(valuation.dcf.intrinsic_price, ` ${valBaseUnit}`) }}</strong>
+                      <strong style="color:#1e293b;font-size:18px">{{ fmtNum(valuation.dcf.intrinsic_price, ` ${valBaseUnit}`) }}</strong>
                     </div>
                     <div class="fv-cell">
                       <div class="muted" style="font-size:12px">内在股权总价值</div>
@@ -1319,12 +1319,12 @@ const waterfallOption = computed(() => {
           },
         },
         data: [
-          { value: revY, itemStyle: { color: '#2563eb', borderRadius: [4, 4, 0, 0] } },
-          { value: Math.abs(costY), itemStyle: { color: '#f97316', borderRadius: [4, 4, 4, 4] } },
-          { value: grossY, itemStyle: { color: '#0ea5e9', borderRadius: [4, 4, 0, 0] } },
-          { value: Math.abs(expY), itemStyle: { color: '#f59e0b', borderRadius: [4, 4, 4, 4] } },
-          { value: Math.abs(otherY), itemStyle: { color: otherY >= 0 ? '#94a3b8' : '#10b981', borderRadius: [4, 4, 4, 4] } },
-          { value: npY, itemStyle: { color: npY >= 0 ? '#059669' : '#dc2626', borderRadius: [4, 4, 0, 0] } },
+          { value: revY, itemStyle: { color: '#1e293b', borderRadius: [5, 5, 0, 0] } },
+          { value: Math.abs(costY), itemStyle: { color: '#c28b7b', borderRadius: [5, 5, 5, 5] } },
+          { value: grossY, itemStyle: { color: '#5b7699', borderRadius: [5, 5, 0, 0] } },
+          { value: Math.abs(expY), itemStyle: { color: '#c9a97c', borderRadius: [5, 5, 5, 5] } },
+          { value: Math.abs(otherY), itemStyle: { color: otherY >= 0 ? '#94a3b8' : '#6b9080', borderRadius: [5, 5, 5, 5] } },
+          { value: npY, itemStyle: { color: npY >= 0 ? '#4e7f6d' : '#a65d57', borderRadius: [5, 5, 0, 0] } },
         ],
       },
     ],
@@ -1353,7 +1353,7 @@ const dupontTreeOption = computed(() => {
         data: [
           {
             name: `ROE\n${fmtNum(dp.roe, '%')}`,
-            itemStyle: { color: '#2563eb' },
+            itemStyle: { color: '#1e293b', borderColor: '#1e293b' },
             children: [
               {
                 name: `销售净利率\n${fmtNum(dp.net_margin, '%')}`,
@@ -1455,8 +1455,9 @@ const radarOption = computed(() => ({
             scores.value.growth ?? 0,
             scores.value.cashflow ?? 0,
           ],
-          areaStyle: { color: 'rgba(37, 99, 235, 0.2)' },
-          lineStyle: { color: '#2563eb' },
+          areaStyle: { color: 'rgba(30, 41, 59, 0.14)' },
+          lineStyle: { color: '#1e293b', width: 2 },
+          itemStyle: { color: '#1e293b' },
         },
       ],
     },
@@ -1468,13 +1469,14 @@ const indicatorBarOption = computed(() => {
   const byKey = Object.fromEntries(indicatorRows.value.map((r) => [r.key, r]))
   const picked = keys.map((k) => byKey[k]).filter(Boolean)
   return {
-    tooltip: { trigger: 'axis' },
-    legend: { data: ['本期 (%)', '上期 (%)'] },
-    xAxis: { type: 'category', data: picked.map((r) => r.name) },
-    yAxis: { type: 'value', axisLabel: { formatter: '{value}%' } },
+    tooltip: { trigger: 'axis', axisPointer: { type: 'shadow', shadowStyle: { color: 'rgba(15,23,42,0.03)' } } },
+    legend: { data: ['本期 (%)', '上期 (%)'], icon: 'roundRect', itemWidth: 10, itemHeight: 10, textStyle: { color: '#64748b' } },
+    grid: { left: 16, right: 16, top: 38, bottom: 20, containLabel: true },
+    xAxis: { type: 'category', axisLine: { lineStyle: { color: '#e2e8f0' } }, axisTick: { show: false }, axisLabel: { color: '#475569' }, data: picked.map((r) => r.name) },
+    yAxis: { type: 'value', axisLine: { show: false }, axisTick: { show: false }, axisLabel: { color: '#94a3b8', formatter: '{value}%' }, splitLine: { lineStyle: { color: '#f1f5f9', type: 'dashed' } } },
     series: [
-      { name: '本期 (%)', type: 'bar', data: picked.map((r) => r.value), itemStyle: { color: '#2563eb', borderRadius: [4, 4, 0, 0] } },
-      { name: '上期 (%)', type: 'bar', data: picked.map((r) => r.previous), itemStyle: { color: '#93c5fd', borderRadius: [4, 4, 0, 0] } },
+      { name: '本期 (%)', type: 'bar', barMaxWidth: 26, data: picked.map((r) => r.value), itemStyle: { color: '#1e293b', borderRadius: [5, 5, 0, 0] } },
+      { name: '上期 (%)', type: 'bar', barMaxWidth: 26, data: picked.map((r) => r.previous), itemStyle: { color: '#cbd5e1', borderRadius: [5, 5, 0, 0] } },
     ],
   }
 })
@@ -1485,20 +1487,23 @@ const valHistoryOption = computed(() => {
   const series = valuation.value?.history_5y?.series || []
   const stat = valuation.value?.history_5y?.[m] || {}
   const markLines = []
-  if (stat.p20 != null) markLines.push({ yAxis: stat.p20, name: '20%分位', lineStyle: { color: '#059669', type: 'dashed' } })
-  if (stat.median != null) markLines.push({ yAxis: stat.median, name: '中位数', lineStyle: { color: '#d97706', type: 'dashed' } })
-  if (stat.p80 != null) markLines.push({ yAxis: stat.p80, name: '80%分位', lineStyle: { color: '#dc2626', type: 'dashed' } })
+  if (stat.p20 != null) markLines.push({ yAxis: stat.p20, name: '20%分位', lineStyle: { color: '#5b8e7d', type: 'dashed' } })
+  if (stat.median != null) markLines.push({ yAxis: stat.median, name: '中位数', lineStyle: { color: '#b58b5a', type: 'dashed' } })
+  if (stat.p80 != null) markLines.push({ yAxis: stat.p80, name: '80%分位', lineStyle: { color: '#b86b6b', type: 'dashed' } })
   return {
     tooltip: { trigger: 'axis' },
-    xAxis: { type: 'category', data: series.map((s) => s.date) },
-    yAxis: { type: 'value', scale: true },
+    grid: { left: 14, right: 20, top: 20, bottom: 20, containLabel: true },
+    xAxis: { type: 'category', axisLine: { lineStyle: { color: '#e2e8f0' } }, axisTick: { show: false }, axisLabel: { color: '#94a3b8' }, data: series.map((s) => s.date) },
+    yAxis: { type: 'value', scale: true, axisLine: { show: false }, axisTick: { show: false }, axisLabel: { color: '#94a3b8' }, splitLine: { lineStyle: { color: '#f1f5f9', type: 'dashed' } } },
     series: [
       {
         name: m.toUpperCase(),
         type: 'line',
         showSymbol: false,
+        smooth: true,
         data: series.map((s) => s[m]),
-        lineStyle: { color: '#2563eb', width: 2 },
+        lineStyle: { color: '#1e293b', width: 2 },
+        areaStyle: { color: 'rgba(30, 41, 59, 0.06)' },
         markLine: { silent: true, symbol: 'none', data: markLines },
       },
     ],
@@ -1509,14 +1514,15 @@ const valIndustryOption = computed(() => {
   const v = valuation.value
   if (!v) return {}
   return {
-    tooltip: { trigger: 'axis' },
-    legend: { data: ['本公司', '行业中位数', '行业均值'] },
-    xAxis: { type: 'category', data: ['PE(TTM)', 'PB', 'PS'] },
-    yAxis: { type: 'value' },
+    tooltip: { trigger: 'axis', axisPointer: { type: 'shadow', shadowStyle: { color: 'rgba(15,23,42,0.03)' } } },
+    legend: { data: ['本公司', '行业中位数', '行业均值'], icon: 'roundRect', itemWidth: 10, itemHeight: 10, textStyle: { color: '#64748b' } },
+    grid: { left: 14, right: 16, top: 38, bottom: 20, containLabel: true },
+    xAxis: { type: 'category', axisLine: { lineStyle: { color: '#e2e8f0' } }, axisTick: { show: false }, axisLabel: { color: '#475569' }, data: ['PE(TTM)', 'PB', 'PS'] },
+    yAxis: { type: 'value', axisLine: { show: false }, axisTick: { show: false }, axisLabel: { color: '#94a3b8' }, splitLine: { lineStyle: { color: '#f1f5f9', type: 'dashed' } } },
     series: [
-      { name: '本公司', type: 'bar', data: [v.metrics.pe_ttm, v.metrics.pb, v.metrics.ps], itemStyle: { color: '#2563eb' } },
-      { name: '行业中位数', type: 'bar', data: [v.industry.pe.median, v.industry.pb.median, v.industry.ps.median], itemStyle: { color: '#10b981' } },
-      { name: '行业均值', type: 'bar', data: [v.industry.pe.mean, v.industry.pb.mean, v.industry.ps.mean], itemStyle: { color: '#f59e0b' } },
+      { name: '本公司', type: 'bar', barMaxWidth: 24, data: [v.metrics.pe_ttm, v.metrics.pb, v.metrics.ps], itemStyle: { color: '#1e293b', borderRadius: [5, 5, 0, 0] } },
+      { name: '行业中位数', type: 'bar', barMaxWidth: 24, data: [v.industry.pe.median, v.industry.pb.median, v.industry.ps.median], itemStyle: { color: '#6b9080', borderRadius: [5, 5, 0, 0] } },
+      { name: '行业均值', type: 'bar', barMaxWidth: 24, data: [v.industry.pe.mean, v.industry.pb.mean, v.industry.ps.mean], itemStyle: { color: '#cbd5e1', borderRadius: [5, 5, 0, 0] } },
     ],
   }
 })
@@ -1537,13 +1543,14 @@ const susChartOption = computed(() => {
   const toYi = (v) => (v == null ? null : Number((v / 1e8).toFixed(2)))
   return {
     tooltip: { trigger: 'axis' },
-    legend: { data: ['营业收入', '净利润', '经营现金流净额'] },
-    xAxis: { type: 'category', data: rows.map((r) => r.year) },
-    yAxis: { type: 'value', name: susYiUnit.value },
+    legend: { data: ['营业收入', '净利润', '经营现金流净额'], icon: 'roundRect', itemWidth: 10, itemHeight: 10, textStyle: { color: '#64748b' } },
+    grid: { left: 16, right: 16, top: 38, bottom: 20, containLabel: true },
+    xAxis: { type: 'category', axisLine: { lineStyle: { color: '#e2e8f0' } }, axisTick: { show: false }, axisLabel: { color: '#475569' }, data: rows.map((r) => r.year) },
+    yAxis: { type: 'value', name: susYiUnit.value, nameTextStyle: { color: '#94a3b8' }, axisLine: { show: false }, axisTick: { show: false }, axisLabel: { color: '#94a3b8' }, splitLine: { lineStyle: { color: '#f1f5f9', type: 'dashed' } } },
     series: [
-      { name: '营业收入', type: 'bar', data: rows.map((r) => toYi(r.revenue)), itemStyle: { color: '#3b82f6' } },
-      { name: '净利润', type: 'line', smooth: true, data: rows.map((r) => toYi(r.net_profit)), lineStyle: { width: 3, color: '#10b981' } },
-      { name: '经营现金流净额', type: 'line', smooth: true, data: rows.map((r) => toYi(r.operating_cash_flow)), lineStyle: { width: 3, type: 'dashed', color: '#f59e0b' } },
+      { name: '营业收入', type: 'bar', barMaxWidth: 32, data: rows.map((r) => toYi(r.revenue)), itemStyle: { color: '#cbd5e1', borderRadius: [5, 5, 0, 0] } },
+      { name: '净利润', type: 'line', smooth: true, symbolSize: 7, data: rows.map((r) => toYi(r.net_profit)), lineStyle: { width: 2.5, color: '#1e293b' }, itemStyle: { color: '#1e293b' } },
+      { name: '经营现金流净额', type: 'line', smooth: true, symbolSize: 7, data: rows.map((r) => toYi(r.operating_cash_flow)), lineStyle: { width: 2.5, type: 'dashed', color: '#5b8e7d' }, itemStyle: { color: '#5b8e7d' } },
     ],
   }
 })
@@ -1942,9 +1949,9 @@ onBeforeUnmount(() => {
   overflow: visible;
   margin-bottom: 6px;
 }
-.fv-zone-low { flex: 1; background: #a7f3d0; border-radius: 999px 0 0 999px; }
-.fv-zone-fair { flex: 1.4; background: #bfdbfe; }
-.fv-zone-high { flex: 1; background: #fecaca; border-radius: 0 999px 999px 0; }
+.fv-zone-low { flex: 1; background: #d5e5de; border-radius: 999px 0 0 999px; }
+.fv-zone-fair { flex: 1.4; background: #dbe3ec; }
+.fv-zone-high { flex: 1; background: #edd5d8; border-radius: 0 999px 999px 0; }
 .fv-pin {
   position: absolute;
   top: -4px;
@@ -1952,9 +1959,9 @@ onBeforeUnmount(() => {
   height: 18px;
   margin-left: -9px;
   border-radius: 50%;
-  background: #1d4ed8;
+  background: #1e293b;
   border: 3px solid #fff;
-  box-shadow: 0 2px 6px rgba(29, 78, 216, 0.45);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.3);
 }
 .fv-pin-tag {
   position: absolute;
@@ -1964,9 +1971,9 @@ onBeforeUnmount(() => {
   white-space: nowrap;
   font-size: 11px;
   font-weight: 600;
-  color: #1d4ed8;
-  background: #eff6ff;
-  border: 1px solid #bfdbfe;
+  color: #1e293b;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
   border-radius: 6px;
   padding: 1px 6px;
 }
@@ -2133,10 +2140,10 @@ onBeforeUnmount(() => {
   border-radius: 10px;
   color: #fff;
 }
-.rating-undervalued, .sus-high { background: #059669; }
-.rating-fair, .sus-medium { background: #2563eb; }
-.rating-overvalued, .sus-low { background: #dc2626; }
-.rating-unknown { background: #6b7280; }
+.rating-undervalued, .sus-high { background: #265949; }
+.rating-fair, .sus-medium { background: #1e293b; }
+.rating-overvalued, .sus-low { background: #8c3b3b; }
+.rating-unknown { background: #64748b; }
 
 .chat-box {
   border: 1px solid var(--border);
@@ -2355,9 +2362,9 @@ onBeforeUnmount(() => {
   font-size: 11.5px;
   opacity: 0.88;
 }
-.altman-safe { background: #047857; }
-.altman-warning { background: #b45309; }
-.altman-danger { background: #b91c1c; }
+.altman-safe { background: #265949; }
+.altman-warning { background: #8c6230; }
+.altman-danger { background: #8c3b3b; }
 @media (max-width: 768px) {
   .altman-factors {
     grid-template-columns: repeat(2, minmax(0, 1fr));
