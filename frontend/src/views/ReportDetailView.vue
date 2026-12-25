@@ -320,20 +320,30 @@
             </div>
           </div>
 
-          <!-- Altman Z''-Score 财务困境预警模型 -->
+          <!-- Altman Z″-Score 财务困境预警模型 -->
           <div class="card" v-if="altmanZ">
             <div class="card-title">
-              <span>Altman Z''-Score 财务安全预警模型</span>
+              <span>Altman Z″-Score 财务安全预警模型</span>
               <span class="badge" :class="altmanBadgeClass">{{ altmanZ.zone }}</span>
             </div>
             <div v-if="altmanZ.applicable" style="display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap">
               <div style="flex:1;min-width:260px">
                 <div style="font-size:14px;margin-bottom:6px">{{ altmanZ.summary }}</div>
-                <div class="muted" style="font-size:12px">{{ altmanZ.formula }}</div>
-                <div v-if="altmanZ.note" class="muted" style="font-size:12px;margin-top:4px">{{ altmanZ.note }}</div>
+                <div class="muted" style="font-size:12px">
+                  <em>Z″</em> = 6.56<em>X</em><sub>1</sub>(营运资本/总资产) + 3.26<em>X</em><sub>2</sub>(留存收益/总资产) + 6.72<em>X</em><sub>3</sub>(EBIT/总资产) + 1.05<em>X</em><sub>4</sub>(净资产/总负债)
+                </div>
+                <div v-if="altmanZ.components" class="muted" style="font-size:12px;margin-top:6px;display:flex;gap:12px;flex-wrap:wrap">
+                  <span><em>X</em><sub>1</sub> = <strong>{{ altmanZ.components.x1_wc_ta }}</strong></span>
+                  <span><em>X</em><sub>2</sub> = <strong>{{ altmanZ.components.x2_re_ta }}</strong></span>
+                  <span><em>X</em><sub>3</sub> = <strong>{{ altmanZ.components.x3_ebit_ta }}</strong></span>
+                  <span><em>X</em><sub>4</sub> = <strong>{{ altmanZ.components.x4_eq_tl }}</strong></span>
+                </div>
+                <div v-if="altmanZ.note" class="muted" style="font-size:12px;margin-top:4px">
+                  注：<em>X</em><sub>2</sub> 采用净资产留存代理估算，仅供参考。
+                </div>
               </div>
               <div class="altman-score-box" :class="`altman-${altmanZ.level}`">
-                <div style="font-size:11px;opacity:.85">Z'' 综合得分</div>
+                <div style="font-size:11px;opacity:.85"><em>Z″</em> 综合得分</div>
                 <div style="font-size:26px;font-weight:700">{{ altmanZ.score }}</div>
                 <div style="font-size:11px;opacity:.9">安全线 &gt; 2.60</div>
               </div>

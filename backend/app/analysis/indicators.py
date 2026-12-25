@@ -371,13 +371,13 @@ def compute_altman_z(cur: Values, is_financial: bool = False) -> dict:
     z = round(6.56 * x1 + 3.26 * x2 + 6.72 * x3 + 1.05 * x4, 2)
     if z > 2.60:
         zone, level = "安全区", "safe"
-        summary = f"Z'' = {z:.2f}（> 2.60），处于财务安全区，偿债缓冲充足、财务困境风险较低。"
+        summary = f"Z″ = {z:.2f}（> 2.60），处于财务安全区，偿债缓冲充足、财务困境风险较低。"
     elif z >= 1.10:
         zone, level = "灰色预警区", "warning"
-        summary = f"Z'' = {z:.2f}（1.10 ~ 2.60），处于灰色预警区，需关注营运资本与杠杆变动。"
+        summary = f"Z″ = {z:.2f}（1.10 ~ 2.60），处于灰色预警区，需关注营运资本与杠杆变动。"
     else:
         zone, level = "高风险区", "danger"
-        summary = f"Z'' = {z:.2f}（< 1.10），处于财务困境高风险区，建议重点核查偿债与现金流压力。"
+        summary = f"Z″ = {z:.2f}（< 1.10），处于财务困境高风险区，建议重点核查偿债与现金流压力。"
 
     return {
         "applicable": True,
@@ -385,12 +385,12 @@ def compute_altman_z(cur: Values, is_financial: bool = False) -> dict:
         "zone": zone,
         "level": level,
         "summary": summary,
-        "formula": "Z'' = 6.56×X1(营运资本/总资产) + 3.26×X2(留存收益/总资产) + 6.72×X3(EBIT/总资产) + 1.05×X4(净资产/总负债)",
+        "formula": "Z″ = 6.56×X₁(营运资本/总资产) + 3.26×X₂(留存收益/总资产) + 6.72×X₃(EBIT/总资产) + 1.05×X₄(净资产/总负债)",
         "components": {
             "x1_wc_ta": round(x1, 4),
             "x2_re_ta": round(x2, 4),
             "x3_ebit_ta": round(x3, 4),
             "x4_eq_tl": round(x4, 4),
         },
-        "note": "注：X2 采用净资产留存代理估算，仅供参考。" if used_proxy else None,
+        "note": "注：X₂ 采用净资产留存代理估算，仅供参考。" if used_proxy else None,
     }
