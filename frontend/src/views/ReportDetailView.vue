@@ -107,10 +107,100 @@
       </div>
 
       <template v-else>
+        <!-- 非专业模式下的角色专属速读卡（专业模式默认纯净原样呈现） -->
+        <Transition name="soft-fade" mode="out-in">
+          <!-- 1. 大众选股模式：一分钟白话读懂 -->
+          <div v-if="isRetail" key="rd-retail" class="card persona-brief-card no-print">
+            <div class="card-title" style="flex-wrap:wrap;margin-bottom:10px">
+              <span>一分钟白话读懂 · {{ report.company_name }}</span>
+              <span class="badge" :class="retailBrief.badgeClass">{{ retailBrief.verdictTag }}</span>
+            </div>
+            <div class="persona-brief-grid">
+              <div class="persona-brief-box">
+                <div class="muted" style="font-size:12px">赚钱能力</div>
+                <div class="persona-brief-text">{{ retailBrief.profitText }}</div>
+              </div>
+              <div class="persona-brief-box">
+                <div class="muted" style="font-size:12px">真金白银（现金流）</div>
+                <div class="persona-brief-text">{{ retailBrief.cashText }}</div>
+              </div>
+              <div class="persona-brief-box">
+                <div class="muted" style="font-size:12px">债务安不安全</div>
+                <div class="persona-brief-text">{{ retailBrief.debtText }}</div>
+              </div>
+              <div class="persona-brief-box">
+                <div class="muted" style="font-size:12px">排雷提示</div>
+                <div class="persona-brief-text">{{ retailBrief.riskText }}</div>
+              </div>
+            </div>
+            <div class="muted" style="font-size:11.5px;margin-top:10px">
+              已为你优先保留通俗解读、估值与问答页签；原始三大表与公式明细可随时点顶部「返回专业全量模式」查看。本内容仅基于公开财报量化分析，不构成投资建议。
+            </div>
+          </div>
+
+          <!-- 2. 机构尽调模式：商业模式与战略寻标速览 -->
+          <div v-else-if="isInvestor" key="rd-investor" class="card persona-brief-card no-print">
+            <div class="card-title" style="flex-wrap:wrap;margin-bottom:10px">
+              <span>机构尽调摘要 · 商业模式与长期护城河</span>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                <router-link :to="{ path: '/compare', query: { ids: String(report.id) } }" class="btn btn-sm">去同业横向对比 →</router-link>
+                <button type="button" class="btn btn-primary btn-sm" @click="switchTab('business')">看产业链与关联方</button>
+              </div>
+            </div>
+            <p class="persona-brief-lead">{{ investorBrief.moatSummary }}</p>
+            <div class="persona-brief-grid">
+              <div class="persona-brief-box">
+                <div class="muted" style="font-size:12px">核心盈利护城河</div>
+                <div class="persona-brief-text">{{ investorBrief.marginLine }}</div>
+              </div>
+              <div class="persona-brief-box">
+                <div class="muted" style="font-size:12px">持续盈利能力</div>
+                <div class="persona-brief-text">{{ investorBrief.susLine }}</div>
+              </div>
+              <div class="persona-brief-box">
+                <div class="muted" style="font-size:12px">估值安全边际</div>
+                <div class="persona-brief-text">{{ investorBrief.valLine }}</div>
+              </div>
+              <div class="persona-brief-box">
+                <div class="muted" style="font-size:12px">关联交易与治理</div>
+                <div class="persona-brief-text">{{ investorBrief.relLine }}</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 3. 风控信贷模式：偿债与信用排雷审查卡 -->
+          <div v-else-if="isRisk" key="rd-risk" class="card persona-brief-card no-print">
+            <div class="card-title" style="flex-wrap:wrap;margin-bottom:10px">
+              <span>信贷风控安全审查卡</span>
+              <span class="badge" :class="altmanBadgeClass">
+                {{ altmanZ?.applicable ? `Altman Z″ = ${altmanZ.score} · ${altmanZ.zone}` : (isFinancialCompany ? '金融业适用资本监管框架' : '偿债核查') }}
+              </span>
+            </div>
+            <div class="persona-brief-grid">
+              <div class="persona-brief-box">
+                <div class="muted" style="font-size:12px">资产负债率</div>
+                <div class="persona-brief-text">{{ riskBrief.debtLine }}</div>
+              </div>
+              <div class="persona-brief-box">
+                <div class="muted" style="font-size:12px">短期偿债安全垫</div>
+                <div class="persona-brief-text">{{ riskBrief.liqLine }}</div>
+              </div>
+              <div class="persona-brief-box">
+                <div class="muted" style="font-size:12px">现金流还本付息力</div>
+                <div class="persona-brief-text">{{ riskBrief.ocfLine }}</div>
+              </div>
+              <div class="persona-brief-box">
+                <div class="muted" style="font-size:12px">异常风控信号</div>
+                <div class="persona-brief-text">{{ riskBrief.alertLine }}</div>
+              </div>
+            </div>
+          </div>
+        </Transition>
+
         <!-- 标签栏（移动端吸顶横向滑动） -->
         <div class="tabs sticky-tabs no-print">
           <button
-            v-for="t in tabs"
+            v-for="t in visibleTabs"
             :key="t.key"
             class="tab-btn"
             :class="{ active: activeTab === t.key }"
@@ -146,7 +236,7 @@
               </div>
             </div>
 
-            <div class="decision-card" @click="switchTab('valuation')">
+            <div v-if="!isRisk" class="decision-card" @click="switchTab('valuation')">
               <div class="decision-head">
                 <span class="decision-q">② 股价是否偏贵？</span>
                 <span
@@ -168,6 +258,20 @@
                   <span v-if="valuation.fair_value?.fair_mid_price"> · 合理中枢 {{ fmtNum(valuation.fair_value.fair_mid_price, ` ${valBaseUnit}`) }}</span>
                 </template>
                 <template v-else>查看相对估值区间与两阶段 DCF →</template>
+              </div>
+            </div>
+            <div v-else class="decision-card" @click="switchTab('indicators')">
+              <div class="decision-head">
+                <span class="decision-q">② 现金流造血质量？</span>
+                <span class="badge" :class="(indVal('cash_to_profit') ?? 0) >= 0.8 ? 'badge-done' : 'badge-medium'">
+                  净现比 {{ fmtNum(indVal('cash_to_profit'), ' 倍') }}
+                </span>
+              </div>
+              <div class="decision-verdict">
+                {{ riskBrief.ocfLine }}
+              </div>
+              <div class="decision-sub">
+                资产负债率 {{ fmtNum(indVal('debt_ratio'), '%') }} · 查看偿债与现金流指标 →
               </div>
             </div>
 
@@ -1106,11 +1210,13 @@ import {
 import EChartBox from '../components/EChartBox.vue'
 import PdfCitationDrawer from '../components/PdfCitationDrawer.vue'
 import { currencyBaseUnit, currencyYiUnit, fmtAmount, fmtNum, fmtYoY } from '../utils/format'
+import { useViewMode } from '../composables/useViewMode'
 
 const route = useRoute()
+const { viewMode, modeInfo, isRetail, isInvestor, isRisk } = useViewMode()
 const report = ref(null)
 const error = ref('')
-const activeTab = ref('overview')
+const activeTab = ref(modeInfo.value.defaultTab || 'overview')
 const categoryFilter = ref('all')
 const chatBoxEl = ref(null)
 let timer = null
@@ -1162,6 +1268,120 @@ const tabs = [
   { key: 'analysis', label: '智能分析报告' },
   { key: 'chat', label: '财报问答 (RAG)' },
 ]
+
+const visibleTabs = computed(() => {
+  const byKey = Object.fromEntries(tabs.map((t) => [t.key, t]))
+  if (isRetail.value) {
+    return ['overview', 'valuation', 'sustainability', 'business', 'analysis', 'chat'].map((k) => byKey[k])
+  }
+  if (isInvestor.value) {
+    return ['business', 'sustainability', 'valuation', 'overview', 'indicators', 'analysis', 'chat', 'financials'].map((k) => byKey[k])
+  }
+  if (isRisk.value) {
+    return ['overview', 'indicators', 'business', 'financials', 'analysis', 'chat'].map((k) => byKey[k])
+  }
+  return tabs
+})
+
+const indVal = (key) => indicatorRows.value.find((i) => i.key === key)?.value
+
+const retailBrief = computed(() => {
+  const roe = indVal('roe')
+  const nm = indVal('net_margin')
+  const ctp = indVal('cash_to_profit')
+  const dr = indVal('debt_ratio')
+  const riskList = risks.value || []
+  const highCnt = riskList.filter((r) => r.level === 'high').length
+
+  const profitText =
+    roe == null
+      ? '暂缺 ROE 数据，建议结合利润表查看。'
+      : roe >= 15
+        ? `很会赚钱：净资产收益率 ${fmtNum(roe, '%')}（净利率 ${fmtNum(nm, '%')}），属于高盈利水平。`
+        : roe >= 8
+          ? `赚钱稳健：净资产收益率 ${fmtNum(roe, '%')}（净利率 ${fmtNum(nm, '%')}），处于行业中等偏上。`
+          : `盈利偏弱：净资产收益率 ${fmtNum(roe, '%')}（净利率 ${fmtNum(nm, '%')}），需关注增长拐点。`
+
+  const cashText =
+    ctp == null
+      ? '经营现金流数据待补充。'
+      : ctp >= 1
+        ? `真金白银落袋：净现比 ${fmtNum(ctp, ' 倍')}，赚到的利润大多变成了真实回款。`
+        : ctp >= 0.6
+          ? `回款尚可：净现比 ${fmtNum(ctp, ' 倍')}，部分利润体现在应收或存货里。`
+          : `现金偏紧：净现比仅 ${fmtNum(ctp, ' 倍')}，需留意账面利润与实际回款的差距。`
+
+  const debtText = isFinancialCompany.value
+    ? '金融类企业天然高杠杆，需重点看核心资本充足率而非普通负债率。'
+    : dr == null
+      ? '负债率数据待补充。'
+      : dr <= 45
+        ? `财务很宽松：资产负债率仅 ${fmtNum(dr, '%')}，债务压力很小。`
+        : dr <= 65
+          ? `杠杆适中：资产负债率 ${fmtNum(dr, '%')}，处于正常经营区间。`
+          : `债担偏重：资产负债率达 ${fmtNum(dr, '%')}，需结合现金流关注偿债节奏。`
+
+  const riskText =
+    riskList.length === 0
+      ? '未检出明显财务异常规则，整体较为干净。'
+      : highCnt > 0
+        ? `触发 ${riskList.length} 条风险提示（含 ${highCnt} 条高风险），建议先看下方风险清单排雷。`
+        : `触发 ${riskList.length} 条中低风险提示，无高危红灯。`
+
+  let verdictTag = '黄灯 · 中性观察'
+  let badgeClass = 'badge-low'
+  if (highCnt > 0 || (roe != null && roe < 5)) {
+    verdictTag = '红灯 · 谨慎排雷'
+    badgeClass = 'badge-high'
+  } else if ((roe ?? 0) >= 15 && (ctp ?? 1) >= 0.8) {
+    verdictTag = '绿灯 · 基本面扎实'
+    badgeClass = 'badge-done'
+  }
+  return { profitText, cashText, debtText, riskText, verdictTag, badgeClass }
+})
+
+const investorBrief = computed(() => {
+  const roe = indVal('roe')
+  const gm = indVal('gross_margin')
+  const nm = indVal('net_margin')
+  const bp = businessProfile.value
+  const moatSummary =
+    bp?.summary ||
+    bp?.business_model ||
+    `${report.value?.company_name || ''} 尚未提取主营业务画像，可点击「看产业链与关联方」一键生成商业模式与上下游图谱。`
+  const marginLine = `毛利率 ${fmtNum(gm, '%')} · 净利率 ${fmtNum(nm, '%')} · ROE ${fmtNum(roe, '%')}`
+  const susLine = sustainability.value
+    ? `${sustainability.value.score}/100（${sustainability.value.verdict}）`
+    : '点击「盈利可持续性」查看 3~5 年盈利质量与现金匹配度'
+  const valLine = valuation.value?.assessment
+    ? `${valuation.value.assessment.rating}（PE ${fmtNum(valuation.value.metrics?.pe_ttm, 'x')} · 近5年 ${fmtNum(valuation.value.assessment.hist_percentile, '%')} 分位）`
+    : '点击「估值与行业对比」拉取实时估值与 DCF 安全边际'
+  const relCnt = bp?.related_parties?.length ?? 0
+  const prodCnt = bp?.products?.length ?? 0
+  const relLine = bp ? `已识别 ${prodCnt} 类主营产品与 ${relCnt} 项关联方线索，可点原文页码溯源核查。` : '等待提取主营产品、上下游与关联交易线索。'
+  return { moatSummary, marginLine, susLine, valLine, relLine }
+})
+
+const riskBrief = computed(() => {
+  const dr = indVal('debt_ratio')
+  const cr = indVal('current_ratio')
+  const ic = indVal('interest_coverage')
+  const ctp = indVal('cash_to_profit')
+  const riskList = risks.value || []
+  const highCnt = riskList.filter((r) => r.level === 'high').length
+  const medCnt = riskList.filter((r) => r.level === 'medium').length
+
+  return {
+    debtLine: isFinancialCompany.value
+      ? `金融主体（负债率 ${fmtNum(dr, '%')} 不作为风险判据）`
+      : `${fmtNum(dr, '%')}（${dr != null && dr > 70 ? '杠杆偏高' : dr != null && dr <= 50 ? '杠杆安全' : '杠杆可控'}）`,
+    liqLine: isFinancialCompany.value
+      ? '金融企业不适用流动比率'
+      : `流动比率 ${fmtNum(cr, ' 倍')} · 利息保障 ${fmtNum(ic, ' 倍')}`,
+    ocfLine: `净利润现金含量 ${fmtNum(ctp, ' 倍')}（${ctp != null && ctp >= 0.8 ? '造血覆盖良好' : '建议核查经营现金流'}）`,
+    alertLine: `共 ${riskList.length} 条（高风险 ${highCnt} · 中风险 ${medCnt}），请重点复核风险明细与关联方往来。`,
+  }
+})
 
 const categoryFilters = [
   { key: 'all', label: '全部' },
@@ -1644,9 +1864,21 @@ const perspectives = [
   { key: 'credit', label: '信贷风控审计' },
   { key: 'growth', label: '成长股研究员' },
 ]
-const perspective = ref('investor')
+const perspective = ref(modeInfo.value.perspective || 'investor')
 const reanalyzing = ref(false)
 const streamStats = ref(null)
+
+watch(viewMode, (m) => {
+  if (modeInfo.value.perspective) {
+    perspective.value = modeInfo.value.perspective
+  }
+  const allowed = visibleTabs.value.map((t) => t.key)
+  if (!allowed.includes(activeTab.value)) {
+    switchTab(modeInfo.value.defaultTab || allowed[0] || 'overview')
+  } else if (m === 'investor' && activeTab.value === 'overview') {
+    switchTab('business')
+  }
+})
 
 async function onStartStreamReanalyze() {
   if (!report.value || reanalyzing.value) return
@@ -1833,6 +2065,10 @@ async function load() {
       clearInterval(timer)
       timer = null
     }
+    // 若当前默认落点在“业务与关联方”页签且尚未加载画像，自动触发拉取
+    if (report.value.status === 'done' && activeTab.value === 'business' && !report.value.business_profile) {
+      loadBusinessProfile(false)
+    }
     // 报告已完成且有股票代码时，静默预加载盈利可持续性、估值摘要与同公司历年列表
     if (report.value.status === 'done' && report.value.stock_code && preloadedCode !== report.value.stock_code) {
       preloadedCode = report.value.stock_code
@@ -1884,6 +2120,43 @@ onBeforeUnmount(() => {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 14px;
   margin-bottom: 18px;
+}
+.persona-brief-card {
+  border-color: var(--border-strong);
+  background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+}
+.persona-brief-lead {
+  margin: 0 0 12px;
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: var(--text);
+}
+.persona-brief-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.persona-brief-box {
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 11px 13px;
+}
+.persona-brief-text {
+  font-size: 12.8px;
+  line-height: 1.55;
+  color: var(--text);
+  margin-top: 4px;
+}
+@media (max-width: 900px) {
+  .persona-brief-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 560px) {
+  .persona-brief-grid {
+    grid-template-columns: 1fr;
+  }
 }
 .decision-card {
   background: var(--surface);

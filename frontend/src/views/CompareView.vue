@@ -223,8 +223,10 @@ import { compareReports, downloadCompareXlsx, getCompanyTrend, listCompanies, li
 import EChartBox from '../components/EChartBox.vue'
 import PdfCitationDrawer from '../components/PdfCitationDrawer.vue'
 import { currencyYiUnit, fmtAmount, fmtNum } from '../utils/format'
+import { useViewMode } from '../composables/useViewMode'
 
 const route = useRoute()
+const { isInvestor } = useViewMode()
 const mode = ref('trend')
 const companies = ref([])
 const selectedCode = ref('')
@@ -588,6 +590,22 @@ onMounted(async () => {
           await runPeerCompare()
           return
         }
+        if (wanted.length === 1) {
+          mode.value = 'peer'
+          const anchor = doneReports.value.find((r) => r.id === wanted[0])
+          const peers = latestCrossCompanyIds.value.filter((id) => {
+            const rep = doneReports.value.find((r) => r.id === id)
+            return id !== wanted[0] && (!anchor?.stock_code || rep?.stock_code !== anchor.stock_code)
+          })
+          const fallback = doneReports.value.map((r) => r.id).filter((id) => id !== wanted[0])
+          const merged = [wanted[0], ...(peers.length ? peers : fallback)].slice(0, 4)
+          pickedIds.value = merged
+          if (pickedIds.value.length >= 2) await runPeerCompare()
+          return
+        }
+      }
+      if (isInvestor.value && !route.query.code) {
+        mode.value = 'peer'
       }
       // 默认智能勾选不同公司的最新一份财报，若只有一家公司则取最新 2~3 年
       pickedIds.value =

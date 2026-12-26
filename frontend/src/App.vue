@@ -26,6 +26,23 @@
       <div v-else style="flex:1"></div>
 
       <div class="nav-right">
+        <!-- 多角色自适应模式切换器（默认：专业投研） -->
+        <div v-if="currentUser" class="mode-switcher" role="tablist" aria-label="系统视角模式">
+          <button
+            v-for="m in viewModes"
+            :key="m.key"
+            type="button"
+            role="tab"
+            :aria-selected="viewMode === m.key"
+            class="mode-pill"
+            :class="{ active: viewMode === m.key }"
+            :title="`${m.label}：${m.tagline}`"
+            @click="setViewMode(m.key)"
+          >
+            {{ m.short }}
+          </button>
+        </div>
+
         <span v-if="sysInfo" class="status-pill desktop-only" :title="`队列: ${sysInfo.task_mode} · 存储: ${sysInfo.storage_backend.toUpperCase()}`">
           <i class="status-dot" :class="sysInfo.llm_configured ? 'dot-ok' : 'dot-warn'"></i>
           <span>{{ sysInfo.llm_configured ? sysInfo.llm_model : '规则模式' }}</span>
@@ -123,6 +140,31 @@
     </Transition>
 
     <main class="container">
+      <!-- 窄屏/移动端紧凑模式切换条（与顶部 .mode-switcher 在 960px 断点无缝互补） -->
+      <div v-if="currentUser" class="mobile-mode-strip no-print">
+        <button
+          v-for="m in viewModes"
+          :key="m.key"
+          type="button"
+          class="mode-pill"
+          :class="{ active: viewMode === m.key }"
+          @click="setViewMode(m.key)"
+        >
+          {{ m.short }}
+        </button>
+      </div>
+
+      <!-- 非专业模式下的轻提示条（专业模式默认纯净无干扰） -->
+      <Transition name="soft-fade">
+        <div v-if="currentUser && !isPro" class="mode-context-bar no-print">
+          <div class="mode-context-left">
+            <span class="mode-context-tag">{{ modeInfo.label }}</span>
+            <span class="mode-context-desc">{{ modeInfo.tagline }}</span>
+          </div>
+          <button type="button" class="mode-reset-btn" @click="setViewMode('pro')">返回专业全量模式</button>
+        </div>
+      </Transition>
+
       <router-view v-slot="{ Component }">
         <Transition name="page-soft" mode="out-in">
           <component v-if="Component" :is="Component" :key="route.path" />
@@ -172,9 +214,11 @@ import { useRoute, useRouter } from 'vue-router'
 import { changePassword, getMe, getSystemInfo, uploadAvatar } from './api/client'
 import { authToken, clearAuth, currentUser, updateUser } from './utils/auth'
 import { fmtTime } from './utils/format'
+import { useViewMode } from './composables/useViewMode'
 
 const route = useRoute()
 const router = useRouter()
+const { viewMode, modeInfo, viewModes, setViewMode, isPro } = useViewMode()
 const isAuthPage = computed(() => route.name === 'login')
 const sysInfo = ref(null)
 const showProfile = ref(false)
@@ -303,6 +347,99 @@ onMounted(async () => {
   width: 6px;
   height: 6px;
   border-radius: 50%;
+}
+.mode-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+}
+.mode-pill {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 4px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.mode-pill:hover {
+  color: var(--text);
+}
+.mode-pill.active {
+  background: #0f172a;
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.16);
+}
+.mobile-mode-strip {
+  display: none;
+  gap: 4px;
+  padding: 4px;
+  margin-bottom: 12px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  justify-content: space-between;
+}
+.mobile-mode-strip .mode-pill {
+  flex: 1;
+  text-align: center;
+  padding: 6px 4px;
+  border-radius: 7px;
+}
+.mode-context-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 16px;
+  margin-bottom: 16px;
+  border-radius: 12px;
+  background: #ffffff;
+  border: 1px solid var(--border);
+  box-shadow: 0 2px 10px -4px rgba(15, 23, 42, 0.05);
+}
+.mode-context-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.mode-context-tag {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 6px;
+  background: #0f172a;
+  color: #ffffff;
+  letter-spacing: 0.02em;
+}
+.mode-context-desc {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.mode-reset-btn {
+  border: 1px solid var(--border-strong);
+  background: var(--surface-subtle);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 4px 11px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+.mode-reset-btn:hover {
+  background: #0f172a;
+  color: #ffffff;
+  border-color: #0f172a;
 }
 .dot-ok { background: #10b981; }
 .dot-warn { background: #f59e0b; }
@@ -481,6 +618,12 @@ onMounted(async () => {
 @media (max-width: 960px) {
   .desktop-only {
     display: none !important;
+  }
+  .mode-switcher {
+    display: none;
+  }
+  .mobile-mode-strip {
+    display: flex;
   }
 }
 @media (max-width: 768px) {

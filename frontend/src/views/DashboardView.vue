@@ -52,6 +52,163 @@
         </div>
 
         <template v-else>
+          <!-- 非专业模式：角色专属智能筛选 / 寻标 / 风控排雷面板（专业模式保持原样纯净） -->
+          <Transition name="soft-fade" mode="out-in">
+            <!-- 1. 大众选股模式：多因子基本面筛选 + 白话排雷卡片 -->
+            <div v-if="isRetail" key="mode-retail" class="card persona-panel">
+              <div class="card-title" style="flex-wrap:wrap">
+                <div>
+                  <span>基本面智能选股筛选</span>
+                  <span class="muted" style="margin-left:8px;font-weight:400;font-size:12.5px">按白马盈利、低负债与风险状况一键筛出优质标的</span>
+                </div>
+                <span class="badge badge-low">共筛选出 {{ retailRanked.length }} / {{ dash.companies.length }} 家</span>
+              </div>
+              <div class="persona-filter-row">
+                <button
+                  v-for="f in retailFilters"
+                  :key="f.key"
+                  type="button"
+                  class="dash-chip"
+                  :class="{ active: retailFilter === f.key }"
+                  @click="retailFilter = f.key"
+                >
+                  {{ f.label }}
+                </button>
+              </div>
+              <div v-if="!retailRanked.length" class="muted" style="padding:18px 0;text-align:center">
+                当前筛选条件下暂无符合标的，可点击「全部标的」放宽条件。
+              </div>
+              <div v-else class="persona-card-grid">
+                <div v-for="c in retailRanked" :key="c.report_id" class="persona-item-card">
+                  <div class="persona-item-head">
+                    <div>
+                      <strong class="persona-name">{{ c.company_name }}</strong>
+                      <code class="persona-code">{{ c.stock_code }}</code>
+                    </div>
+                    <span class="badge" :class="c._lightClass">{{ c._lightLabel }}</span>
+                  </div>
+                  <div class="persona-score-line">
+                    <span class="persona-score-num">{{ c._overallScore }}</span>
+                    <span class="muted" style="font-size:12px">/ 100 综合基本面分 · {{ c.year || '最新' }}年报</span>
+                  </div>
+                  <p class="persona-verdict">{{ c._plainSummary }}</p>
+                  <div class="persona-metrics-mini">
+                    <span>ROE <strong>{{ fmtNum(c.roe, '%') }}</strong></span>
+                    <span>净利率 <strong>{{ fmtNum(c.net_margin, '%') }}</strong></span>
+                    <span>负债率 <strong>{{ fmtNum(c.debt_ratio, '%') }}</strong></span>
+                    <span>风险 <strong>{{ c.risk_count }} 条</strong></span>
+                  </div>
+                  <div class="persona-item-foot">
+                    <router-link :to="`/reports/${c.report_id}`" class="btn btn-primary btn-sm">白话拆解 →</router-link>
+                  </div>
+                </div>
+              </div>
+              <div class="persona-disclaimer">
+                合规提示：以上基本面筛选与评分仅基于已入库上市公司公开年报的客观量化指标计算，不构成任何证券投资或买卖建议。
+              </div>
+            </div>
+
+            <!-- 2. 机构尽调模式：战略寻标矩阵 + 一键横向尽调对比 -->
+            <div v-else-if="isInvestor" key="mode-investor" class="card persona-panel">
+              <div class="card-title" style="flex-wrap:wrap">
+                <div>
+                  <span>战略投资与并购寻标优选</span>
+                  <span class="muted" style="margin-left:8px;font-weight:400;font-size:12.5px">按投资风格对标的池加权排序，勾选 2~5 家即可一键发起横向尽调</span>
+                </div>
+                <div style="display:flex;gap:8px;align-items:center">
+                  <button
+                    v-if="selectedCompanyCodes.length >= 2 && selectedCompanyCodes.length <= 5"
+                    class="btn btn-primary btn-sm"
+                    @click="goCompareSelected"
+                  >
+                    发起 {{ selectedCompanyCodes.length }} 家标的横向尽调 →
+                  </button>
+                  <span v-else class="muted" style="font-size:12px">已选 {{ selectedCompanyCodes.length }} 家（勾选 2~5 家可对比）</span>
+                </div>
+              </div>
+              <div class="persona-filter-row">
+                <button
+                  v-for="m in investorMandates"
+                  :key="m.key"
+                  type="button"
+                  class="dash-chip"
+                  :class="{ active: investorMandate === m.key }"
+                  @click="investorMandate = m.key"
+                >
+                  {{ m.label }}
+                </button>
+              </div>
+              <div class="persona-card-grid">
+                <div
+                  v-for="(c, idx) in investorRanked"
+                  :key="c.report_id"
+                  class="persona-item-card"
+                  :class="{ 'persona-picked': selectedCompanyCodes.includes(c.report_id) }"
+                >
+                  <div class="persona-item-head">
+                    <div>
+                      <span class="rank-index">#{{ idx + 1 }}</span>
+                      <strong class="persona-name">{{ c.company_name }}</strong>
+                      <code class="persona-code">{{ c.stock_code }}</code>
+                    </div>
+                    <span class="badge badge-low">匹配度 {{ c._fitScore }}</span>
+                  </div>
+                  <p class="persona-verdict">{{ c._fitReason }}</p>
+                  <div class="persona-metrics-mini">
+                    <span>营收 <strong>{{ fmtNum(c.revenue_yi, ` ${currencyYiUnit(c.currency)}`) }}</strong></span>
+                    <span>ROE <strong>{{ fmtNum(c.roe, '%') }}</strong></span>
+                    <span>盈利分 <strong>{{ c.scores?.profitability ?? '—' }}</strong></span>
+                    <span>成长分 <strong>{{ c.scores?.growth ?? '—' }}</strong></span>
+                  </div>
+                  <div class="persona-item-foot">
+                    <button
+                      type="button"
+                      class="btn btn-sm"
+                      :class="{ 'btn-primary': selectedCompanyCodes.includes(c.report_id) }"
+                      :disabled="!selectedCompanyCodes.includes(c.report_id) && selectedCompanyCodes.length >= 5"
+                      @click="toggleCompanyPick(c.report_id)"
+                    >
+                      {{ selectedCompanyCodes.includes(c.report_id) ? '✓ 已入对比池' : '+ 加入对比池' }}
+                    </button>
+                    <router-link :to="`/reports/${c.report_id}`" class="btn btn-sm">尽调档案 →</router-link>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 3. 风控信贷模式：风险优先排序 + 授信安全垫审查 -->
+            <div v-else-if="isRisk" key="mode-risk" class="card persona-panel">
+              <div class="card-title" style="flex-wrap:wrap">
+                <div>
+                  <span>信贷与信用风控排雷看板</span>
+                  <span class="muted" style="margin-left:8px;font-weight:400;font-size:12.5px">按风险暴露从高到低排序，优先核查高杠杆与异常信号主体</span>
+                </div>
+                <span class="badge badge-medium">高风险信号合计 {{ dash.summary.high_risks }} 条</span>
+              </div>
+              <div class="persona-card-grid">
+                <div v-for="c in riskRanked" :key="c.report_id" class="persona-item-card">
+                  <div class="persona-item-head">
+                    <div>
+                      <strong class="persona-name">{{ c.company_name }}</strong>
+                      <code class="persona-code">{{ c.stock_code }}</code>
+                    </div>
+                    <span class="badge" :class="c._creditClass">{{ c._creditLabel }}</span>
+                  </div>
+                  <p class="persona-verdict">{{ c._creditNote }}</p>
+                  <div class="persona-metrics-mini">
+                    <span>负债率 <strong>{{ fmtNum(c.debt_ratio, '%') }}</strong></span>
+                    <span>偿债分 <strong>{{ c.scores?.solvency ?? '—' }}</strong></span>
+                    <span>现金流分 <strong>{{ c.scores?.cashflow ?? '—' }}</strong></span>
+                    <span>风险信号 <strong>{{ c.risk_count }} 条</strong></span>
+                  </div>
+                  <div class="persona-item-foot">
+                    <router-link :to="`/reports/${c.report_id}`" class="btn btn-primary btn-sm">进入风控核查 →</router-link>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </Transition>
+
           <!-- 排行榜图表 -->
           <div class="grid-2">
             <div class="card">
@@ -383,12 +540,134 @@ import { useRouter } from 'vue-router'
 import { getDashboard, getSystemHealthDetail, getTaskLogs } from '../api/client'
 import EChartBox from '../components/EChartBox.vue'
 import { currencyYiUnit, fmtNum, fmtTime } from '../utils/format'
+import { useViewMode } from '../composables/useViewMode'
 
 const router = useRouter()
+const { isRetail, isInvestor, isRisk } = useViewMode()
 const dash = ref(null)
 const logs = ref([])
 const health = ref(null)
 const selectedCompanyCodes = ref([])
+
+// 多角色筛选器状态
+const retailFilter = ref('all')
+const retailFilters = [
+  { key: 'all', label: '全部标的' },
+  { key: 'high_roe', label: '高盈利白马 (ROE ≥ 15%)' },
+  { key: 'high_margin', label: '高净利现金牛 (净利率 ≥ 15%)' },
+  { key: 'low_debt', label: '低负债稳健 (负债率 ≤ 45%)' },
+  { key: 'zero_risk', label: '零风险排雷 (风险 = 0)' },
+]
+
+const investorMandate = ref('balanced')
+const investorMandates = [
+  { key: 'balanced', label: '综合优选' },
+  { key: 'moat', label: '高盈利护城河' },
+  { key: 'growth', label: '成长扩张型' },
+  { key: 'safe_value', label: '稳健现金流' },
+]
+
+function avgFiveScores(c) {
+  const s = c?.scores || {}
+  const vals = [s.solvency, s.profitability, s.operation, s.growth, s.cashflow].filter((v) => typeof v === 'number')
+  return vals.length ? Math.round(vals.reduce((a, b) => a + b, 0) / vals.length) : 60
+}
+
+const retailRanked = computed(() => {
+  const list = dash.value?.companies || []
+  const filtered = list.filter((c) => {
+    if (retailFilter.value === 'high_roe') return (c.roe ?? -999) >= 15
+    if (retailFilter.value === 'high_margin') return (c.net_margin ?? -999) >= 15
+    if (retailFilter.value === 'low_debt') return c.debt_ratio != null && c.debt_ratio <= 45
+    if (retailFilter.value === 'zero_risk') return (c.risk_count ?? 0) === 0
+    return true
+  })
+  return filtered
+    .map((c) => {
+      const score = avgFiveScores(c)
+      const tags = []
+      if ((c.roe ?? 0) >= 15) tags.push(`盈利出色 (ROE ${fmtNum(c.roe, '%')})`)
+      else if ((c.roe ?? 0) >= 8) tags.push(`盈利稳健 (ROE ${fmtNum(c.roe, '%')})`)
+      else tags.push(`盈利偏弱 (ROE ${fmtNum(c.roe, '%')})`)
+
+      if (!c.is_financial_company && c.debt_ratio != null) {
+        if (c.debt_ratio <= 45) tags.push('负债安全垫厚')
+        else if (c.debt_ratio >= 70) tags.push('负债偏高需留意')
+      }
+      if ((c.risk_count ?? 0) === 0) tags.push('暂未触发财务异常')
+      else tags.push(`检出 ${c.risk_count} 项风险提示`)
+
+      let lightLabel = '稳健关注'
+      let lightClass = 'badge-low'
+      if (score >= 75 && (c.risk_count ?? 0) <= 1) {
+        lightLabel = '绿灯 · 质地优良'
+        lightClass = 'badge-done'
+      } else if (score < 55 || (c.risk_count ?? 0) >= 3) {
+        lightLabel = '红灯 · 谨慎排雷'
+        lightClass = 'badge-high'
+      } else if ((c.risk_count ?? 0) >= 2) {
+        lightLabel = '黄灯 · 留意风险'
+        lightClass = 'badge-medium'
+      }
+      return { ...c, _overallScore: score, _plainSummary: tags.join(' · '), _lightLabel: lightLabel, _lightClass: lightClass }
+    })
+    .sort((a, b) => b._overallScore - a._overallScore)
+})
+
+const investorRanked = computed(() => {
+  const list = dash.value?.companies || []
+  return list
+    .map((c) => {
+      const s = c.scores || {}
+      const prof = s.profitability ?? 60
+      const grow = s.growth ?? 60
+      const cash = s.cashflow ?? 60
+      const solv = s.solvency ?? 60
+      const oper = s.operation ?? 60
+      let fit = 0
+      let reason = ''
+      if (investorMandate.value === 'moat') {
+        fit = Math.round(prof * 0.5 + cash * 0.3 + solv * 0.2)
+        reason = `护城河权重聚焦盈利与现金质量：净利率 ${fmtNum(c.net_margin, '%')}、ROE ${fmtNum(c.roe, '%')}。`
+      } else if (investorMandate.value === 'growth') {
+        fit = Math.round(grow * 0.5 + prof * 0.3 + oper * 0.2)
+        reason = `成长策略侧重扩张动能与营运效率：成长评分 ${grow}、营运评分 ${oper}。`
+      } else if (investorMandate.value === 'safe_value') {
+        fit = Math.round(cash * 0.4 + solv * 0.4 + prof * 0.2)
+        reason = `稳健价值侧重造血与安全边际：现金流评分 ${cash}、偿债评分 ${solv}。`
+      } else {
+        fit = Math.round((prof + grow + cash + solv + oper) / 5)
+        reason = `五维均衡匹配：盈利 ${prof} · 成长 ${grow} · 现金流 ${cash} · 偿债 ${solv}。`
+      }
+      return { ...c, _fitScore: fit, _fitReason: reason }
+    })
+    .sort((a, b) => b._fitScore - a._fitScore)
+})
+
+const riskRanked = computed(() => {
+  const list = dash.value?.companies || []
+  return list
+    .map((c) => {
+      const debt = c.is_financial_company ? 0 : c.debt_ratio ?? 0
+      const risks = c.risk_count ?? 0
+      const solv = c.scores?.solvency ?? 70
+      const riskScore = risks * 28 + Math.max(0, debt - 50) * 1.1 + Math.max(0, 70 - solv) * 0.8
+      let creditLabel = '信用稳健'
+      let creditClass = 'badge-done'
+      let creditNote = `偿债评分 ${solv}，资产负债率 ${fmtNum(c.debt_ratio, '%')}，暂未见突出信用压力。`
+      if (risks >= 3 || (!c.is_financial_company && debt >= 75) || solv < 45) {
+        creditLabel = '重点警惕'
+        creditClass = 'badge-high'
+        creditNote = `检出 ${risks} 条异常信号${!c.is_financial_company && debt >= 65 ? `且杠杆率偏高 (${fmtNum(c.debt_ratio, '%')})` : ''}，建议重点核查现金流与关联交易。`
+      } else if (risks >= 1 || (!c.is_financial_company && debt >= 60)) {
+        creditLabel = '审慎关注'
+        creditClass = 'badge-medium'
+        creditNote = `存在 ${risks} 条风险提示，建议进一步复核利息保障与短期偿债能力。`
+      }
+      return { ...c, _riskScore: riskScore, _creditLabel: creditLabel, _creditClass: creditClass, _creditNote: creditNote }
+    })
+    .sort((a, b) => b._riskScore - a._riskScore)
+})
 
 const filteredCompanies = computed(() => {
   const list = dash.value?.companies || []
@@ -909,6 +1188,103 @@ onBeforeUnmount(() => {
 .dash-chip:hover {
   border-color: var(--border-strong);
   color: var(--text);
+}
+.persona-panel {
+  border-color: var(--border-strong);
+}
+.persona-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.persona-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 12px;
+}
+.persona-item-card {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px 16px;
+  background: var(--surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: border-color 0.2s ease, background 0.2s ease, transform 0.2s ease;
+}
+.persona-item-card:hover {
+  border-color: var(--border-strong);
+  background: #ffffff;
+  transform: translateY(-1px);
+}
+.persona-item-card.persona-picked {
+  border-color: #0f172a;
+  background: #ffffff;
+  box-shadow: 0 4px 14px -6px rgba(15, 23, 42, 0.14);
+}
+.persona-item-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.rank-index {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 700;
+  color: #64748b;
+  margin-right: 6px;
+}
+.persona-name {
+  font-size: 14.5px;
+  color: var(--text);
+}
+.persona-code {
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-left: 6px;
+}
+.persona-score-line {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.persona-score-num {
+  font-size: 22px;
+  font-weight: 700;
+  color: #0f172a;
+  letter-spacing: -0.02em;
+}
+.persona-verdict {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+.persona-metrics-mini {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 10px;
+  font-size: 12px;
+  color: var(--muted);
+  padding-top: 6px;
+  border-top: 1px dashed var(--border);
+}
+.persona-metrics-mini strong {
+  color: var(--text);
+  font-weight: 600;
+}
+.persona-item-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+.persona-disclaimer {
+  margin-top: 12px;
+  font-size: 11.5px;
+  color: var(--muted);
 }
 .dash-chip.active {
   background: var(--ink);
