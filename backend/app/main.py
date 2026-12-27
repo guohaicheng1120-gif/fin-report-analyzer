@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import text
+from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
 from .api import auth, cninfo, companies, reports, sec
@@ -24,6 +24,8 @@ _START_TIME = time.time()
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    if settings.jwt_secret in ("finreport-dev-secret-change-in-prod", "change_me_jwt_secret_key") and not settings.database_url.startswith("sqlite"):
+        logger.warning("安全警告：当前正在使用默认 JWT_SECRET，生产环境请务必在 .env 中设置高强度随机密钥！")
     init_db()
     # 启动时自动释放因容器滚动部署/重启而被中断的孤儿 processing 任务
     try:
@@ -32,7 +34,7 @@ async def lifespan(_app: FastAPI):
 
         db = SessionLocal()
         try:
-            recovered = recover_stale_reports(db, stale_minutes=3)
+            recovered = recover_stale_reports(db, stale_minutes=5)
             if recovered:
                 logger.warning("启动自愈：已恢复 %d 条因重启中断的解析任务", recovered)
         finally:
@@ -114,6 +116,7 @@ def system_health_detail(current_user: User = Depends(get_current_user), db: Ses
     # 2. Redis 与 Celery 状态探活
     redis_status = {"enabled": settings.use_celery, "ok": None, "latency_ms": None, "queue_length": None}
     if settings.use_celery:
+        rcli = None
         try:
             import redis as redis_lib
 
@@ -126,17 +129,35 @@ def system_health_detail(current_user: User = Depends(get_current_user), db: Ses
         except Exception as e:
             redis_status["ok"] = False
             redis_status["error"] = str(e)[:120]
+        finally:
+            if rcli is not None:
+                try:
+                    rcli.close()
+                except Exception:
+                    pass
 
-    # 3. 当前用户近 24 小时任务统计
+    # 3. 当前用户近 24 小时任务统计（聚合查询，避免全量加载 ORM 大字段）
     since = datetime.now() - timedelta(hours=24)
-    recent_logs = db.query(TaskLog).filter(TaskLog.user_id == current_user.id, TaskLog.created_at >= since).all()
-    succ = sum(1 for x in recent_logs if x.status == "success")
-    fail = sum(1 for x in recent_logs if x.status == "failed")
+    log_rows = (
+        db.query(TaskLog.status, func.count(TaskLog.id))
+        .filter(TaskLog.user_id == current_user.id, TaskLog.created_at >= since)
+        .group_by(TaskLog.status)
+        .all()
+    )
+    status_counts = {st: int(cnt) for st, cnt in log_rows}
+    total_logs_24h = sum(status_counts.values())
+    succ = status_counts.get("success", 0)
+    fail = status_counts.get("failed", 0)
     total_finished = succ + fail
     success_rate = round(succ / total_finished * 100, 1) if total_finished else 100.0
 
-    user_reports = db.query(Report).filter(Report.user_id == current_user.id).all()
-    total_bytes = sum(r.file_size or 0 for r in user_reports)
+    rep_count, total_bytes = (
+        db.query(func.count(Report.id), func.coalesce(func.sum(Report.file_size), 0))
+        .filter(Report.user_id == current_user.id)
+        .one()
+    )
+    rep_count = int(rep_count or 0)
+    total_bytes = int(total_bytes or 0)
 
     return {
         "status": "healthy" if db_ok and (not settings.use_celery or redis_status["ok"] is not False) else "degraded",
@@ -145,7 +166,7 @@ def system_health_detail(current_user: User = Depends(get_current_user), db: Ses
         "queue": redis_status,
         "storage": {
             "backend": settings.storage_backend,
-            "user_files_count": len(user_reports),
+            "user_files_count": rep_count,
             "user_storage_mb": round(total_bytes / 1024 / 1024, 2),
         },
         "ai": {
@@ -154,7 +175,7 @@ def system_health_detail(current_user: User = Depends(get_current_user), db: Ses
             "rag_mode": retriever.current_rag_mode(),
         },
         "tasks_24h": {
-            "total": len(recent_logs),
+            "total": total_logs_24h,
             "success": succ,
             "failed": fail,
             "success_rate": success_rate,

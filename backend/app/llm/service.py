@@ -6,12 +6,15 @@
 import json
 import logging
 import re
+import threading
 from typing import Dict, List, Optional
 
 from ..config import settings
 from ..parser.items import ITEM_BY_KEY
 
 logger = logging.getLogger(__name__)
+_CLIENT_LOCK = threading.Lock()
+_CLIENT_CACHE: Dict[tuple, object] = {}
 
 
 def is_configured() -> bool:
@@ -19,21 +22,33 @@ def is_configured() -> bool:
 
 
 def _client(timeout: Optional[int] = None):
-    from openai import OpenAI
+    eff_timeout = int(timeout or settings.llm_timeout or 90)
+    sig = (settings.llm_api_key, settings.llm_base_url, eff_timeout)
+    with _CLIENT_LOCK:
+        cli = _CLIENT_CACHE.get(sig)
+        if cli is None:
+            from openai import OpenAI
 
-    return OpenAI(
-        api_key=settings.llm_api_key,
-        base_url=settings.llm_base_url,
-        timeout=timeout or min(settings.llm_timeout, 60),
-        max_retries=1,
-    )
+            cli = OpenAI(
+                api_key=settings.llm_api_key,
+                base_url=settings.llm_base_url,
+                timeout=eff_timeout,
+                max_retries=1,
+            )
+            if len(_CLIENT_CACHE) > 4:
+                _CLIENT_CACHE.clear()
+            _CLIENT_CACHE[sig] = cli
+        return cli
 
 
 def chat(messages: List[dict], temperature: float = 0.3, max_tokens: int = 2500) -> str:
     resp = _client().chat.completions.create(
         model=settings.llm_model, messages=messages, temperature=temperature, max_tokens=max_tokens
     )
-    return (resp.choices[0].message.content or "").strip()
+    if not resp or not getattr(resp, "choices", None):
+        raise ValueError("大模型返回空结果（choices 为空）")
+    msg = getattr(resp.choices[0], "message", None)
+    return (getattr(msg, "content", None) or "").strip()
 
 
 # ---------------------------------------------------------------------------
@@ -54,7 +69,8 @@ _CUR_UNIT = {
 def fmt_amount(v: Optional[float], currency: str = "CNY") -> str:
     if v is None:
         return "—"
-    u_yi, u_wan, u_base = _CUR_UNIT.get((currency or "CNY").upper(), ("亿元", "万元", "元"))
+    cur = (currency or "CNY").upper()
+    u_yi, u_wan, u_base = _CUR_UNIT.get(cur, (f"亿{cur}", f"万{cur}", cur))
     if abs(v) >= 1e8:
         return f"{v / 1e8:.2f}{u_yi}"
     if abs(v) >= 1e4:
@@ -204,13 +220,15 @@ def stream_generate_analysis(
             yield fallback[i:i + 32]
         return
     messages = _build_analysis_messages(meta, financials, indicators, risks, excerpts, perspective=perspective)
-    stream = _client().chat.completions.create(
+    with _client().chat.completions.create(
         model=settings.llm_model, messages=messages, temperature=0.3, max_tokens=1800, stream=True
-    )
-    for chunk in stream:
-        delta = chunk.choices[0].delta.content if chunk.choices else None
-        if delta:
-            yield delta
+    ) as stream:
+        for chunk in stream:
+            if not getattr(chunk, "choices", None):
+                continue
+            delta = getattr(getattr(chunk.choices[0], "delta", None), "content", None)
+            if delta:
+                yield delta
 
 
 def verify_analysis_citations(
@@ -235,48 +253,88 @@ def verify_analysis_citations(
             "details": [],
         }
 
-    # 1. 校验页码引用（如 第58页 / P58）
-    cited_pages = [int(m) for m in re.findall(r"第\s*(\d{1,4})\s*页", text)]
+    # 1. 校验页码引用（支持 第58页 / P58 / p.58）
+    cited_pages = [int(m) for m in re.findall(r"(?:第\s*(\d{1,4})\s*页|\b[Pp]\.?\s*(\d{1,4})\b)", text) for m in m if m]
     unique_pages = sorted(set(cited_pages))
-    invalid_pages = [p for p in unique_pages if p < 1 or (page_count and p > page_count)]
+    if page_count and page_count > 0:
+        invalid_pages = [p for p in unique_pages if p < 1 or p > page_count]
+    else:
+        invalid_pages = [p for p in unique_pages if p < 1]
     valid_pages = [p for p in unique_pages if p not in invalid_pages]
 
-    # 2. 校验核心财务金额（兼容亿元/亿美元/亿港元/亿欧元/亿新台币/亿日元/亿英镑/亿丹麦克朗）与百分比指标
+    # 2. 校验核心财务金额与百分比指标（扫描所有出现位置，避开“上期/同比/增长/下降”对比数值误报）
     fin_items = financials or {}
     ind_map = {x.get("key"): x.get("value") for x in (indicators or []) if isinstance(x, dict)}
-    u_yi = _CUR_UNIT.get((currency or "CNY").upper(), ("亿元", "万元", "元"))[0]
-    yi_pat = r"([-+]?\d[\d,]*(?:\.\d+)?)\s*(?:亿元|亿美元|亿港元|亿欧元|亿新台币|亿日元|亿英镑|亿丹麦克朗|亿)"
+    cur_code = (currency or "CNY").upper()
+    u_yi = _CUR_UNIT.get(cur_code, (f"亿{cur_code}", f"万{cur_code}", cur_code))[0]
+    yi_pat = r"([-+]?\d[\d,]*(?:\.\d+)?)\s*(亿元|亿美元|亿港元|亿欧元|亿新台币|亿日元|亿英镑|亿丹麦克朗|亿)"
+    pct_pat = r"([-+]?\d+(?:\.\d+)?)\s*(%)"
+    rev_cur = (fin_items.get("revenue") or {}).get("current")
+    if rev_cur is None:
+        rev_cur = (fin_items.get("total_revenue") or {}).get("current")
 
     checks_spec = [
-        ("营业收入", (fin_items.get("revenue") or {}).get("current") or (fin_items.get("total_revenue") or {}).get("current"), "yi", rf"营业收入[^。；;\n]{{0,26}}?{yi_pat}"),
-        ("净利润", (fin_items.get("net_profit") or {}).get("current"), "yi", rf"(?<!归母)净利润[^。；;\n]{{0,26}}?{yi_pat}"),
-        ("归母净利润", (fin_items.get("parent_net_profit") or {}).get("current"), "yi", rf"归母净利润[^。；;\n]{{0,26}}?{yi_pat}"),
-        ("经营现金流", (fin_items.get("operating_cash_flow") or {}).get("current"), "yi", rf"经营(?:活动)?现金流(?:量净额)?[^。；;\n]{{0,26}}?{yi_pat}"),
-        ("ROE", ind_map.get("roe"), "pct", r"(?:ROE|净资产收益率)[^。；;\n]{0,22}?([-+]?\d+(?:\.\d+)?)\s*%"),
-        ("毛利率", ind_map.get("gross_margin"), "pct", r"毛利率[^。；;\n]{0,22}?([-+]?\d+(?:\.\d+)?)\s*%"),
-        ("资产负债率", ind_map.get("debt_ratio"), "pct", r"资产负债率[^。；;\n]{0,22}?([-+]?\d+(?:\.\d+)?)\s*%"),
+        ("营业收入", rev_cur, "yi", r"营业收入"),
+        ("净利润", (fin_items.get("net_profit") or {}).get("current"), "yi", r"(?<!归母)(?<!扣非)(?<!股东的)(?<!所有者的)净利润"),
+        ("归母净利润", (fin_items.get("parent_net_profit") or {}).get("current"), "yi", r"(?:归母净利润|归属于母公司(?:所有者|股东)的净利润)"),
+        ("经营现金流", (fin_items.get("operating_cash_flow") or {}).get("current"), "yi", r"经营(?:活动)?现金流(?:量净额)?"),
+        ("ROE", ind_map.get("roe"), "pct", r"(?:ROE|净资产收益率)"),
+        ("毛利率", ind_map.get("gross_margin"), "pct", r"毛利率"),
+        ("资产负债率", ind_map.get("debt_ratio"), "pct", r"资产负债率"),
     ]
+    _CLAUSE_STOP_RE = re.compile(
+        r"[。；;\n]|营业收入|(?:归母|扣非)?净利润|归属于母公司(?:所有者|股东)的净利润|经营(?:活动)?现金流|ROE|净资产收益率|毛利率|资产负债率"
+    )
+    _SKIP_CTX = ("上期", "上年", "去年", "同比", "增长", "下降", "减少", "提升", "扩大", "收窄", "变动")
+    _TARGET_RE = re.compile(r"(?:增长至|增至|升至|降至|回落至|达到|至)\s*$")
 
     details = []
     checked_metrics = 0
     matched_metrics = 0
-    for label, truth, kind, pattern in checks_spec:
+    for label, truth, kind, anchor_pat in checks_spec:
         if truth is None:
             continue
-        m = re.search(pattern, text)
-        if not m:
-            continue
-        cited_val = float(m.group(1).replace(",", ""))
         expected = round(truth / 1e8, 2) if kind == "yi" else round(float(truth), 2)
         unit = u_yi if kind == "yi" else "%"
         tol = max(abs(expected) * 0.05, 0.5 if kind == "yi" else 0.8)
-        ok = abs(cited_val - expected) <= tol
+        num_pat = yi_pat if kind == "yi" else pct_pat
+
+        candidates = []
+        for am in re.finditer(anchor_pat, text):
+            raw_tail = text[am.end():am.end() + 48]
+            # 截断到句末或下一个指标词前，避免跨指标串值
+            stop_m = _CLAUSE_STOP_RE.search(raw_tail)
+            # 允许 "净资产收益率 (ROE)" 紧跟同义简称而不提前截断
+            if stop_m and label == "ROE" and stop_m.group(0) in ("ROE", "净资产收益率") and stop_m.start() <= 6:
+                stop_m = _CLAUSE_STOP_RE.search(raw_tail, stop_m.end())
+            clause = raw_tail[:stop_m.start()] if stop_m else raw_tail
+            for nm in re.finditer(num_pat, clause):
+                sub_ctx = clause[max(0, nm.start() - 10):nm.start()]
+                # "增长至 1,000 亿元" 是本期目标值，不跳过；"上期 900 亿元" / "同比增长 10%" 跳过
+                if not _TARGET_RE.search(sub_ctx) and any(w in sub_ctx for w in _SKIP_CTX):
+                    continue
+                cited_val = float(nm.group(1).replace(",", ""))
+                if cited_val > 0 and expected < 0 and ("亏损" in sub_ctx or "负" in sub_ctx):
+                    cited_val = -cited_val
+                matched_unit = nm.group(2)
+                unit_ok = True
+                if kind == "yi":
+                    if matched_unit != "亿" and matched_unit != u_yi:
+                        unit_ok = False
+                ok = unit_ok and (abs(cited_val - expected) <= tol)
+                candidates.append((ok, cited_val, matched_unit))
+
+        if not candidates:
+            continue
+        # 若文中有多处提及，任一处本期口径精确匹配即判通过，否则报告首个偏差
+        chosen = next((c for c in candidates if c[0]), candidates[0])
+        ok, cited_val, cited_unit = chosen
         checked_metrics += 1
         if ok:
             matched_metrics += 1
         details.append({
             "metric": label,
-            "cited": f"{cited_val:.2f}{unit}",
+            "cited": f"{cited_val:.2f}{cited_unit}",
             "expected": f"{expected:.2f}{unit}",
             "matched": ok,
         })
@@ -311,7 +369,8 @@ def verify_analysis_citations(
 def template_analysis(meta: dict, indicators: List[dict], risks: List[dict], note: str = "") -> str:
     by_cat: Dict[str, List[dict]] = {}
     for row in indicators:
-        by_cat.setdefault(row["category_name"], []).append(row)
+        if isinstance(row, dict):
+            by_cat.setdefault(row.get("category_name") or "核心指标", []).append(row)
     name = meta.get("company_name") or "该公司"
     out = [f"# {name} {meta.get('year') or ''} 年度财务分析报告", ""]
     if note:
@@ -320,14 +379,16 @@ def template_analysis(meta: dict, indicators: List[dict], risks: List[dict], not
     for cat, rows in by_cat.items():
         out.append(f"**{cat}**：")
         for r in rows:
-            if r["value"] is not None:
-                out.append(f"- {r['name']}：{fmt_indicator(r['value'], r['unit'])}（上期 {fmt_indicator(r.get('previous'), r['unit'])}）")
+            if r.get("value") is not None:
+                unit = r.get("unit") or ""
+                out.append(f"- {r.get('name') or r.get('key', '')}：{fmt_indicator(r['value'], unit)}（上期 {fmt_indicator(r.get('previous'), unit)}）")
         out.append("")
     out += ["## 二、风险提示", ""]
     if risks:
         level_name = {"high": "高", "medium": "中", "low": "低"}
         for r in risks:
-            out.append(f"- **[{level_name[r['level']]}风险] {r['title']}**：{r['detail']}")
+            lv = level_name.get(r.get("level"), "低")
+            out.append(f"- **[{lv}风险] {r.get('title', '')}**：{r.get('detail', '')}")
     else:
         out.append("- 规则引擎未识别出明显的财务风险信号。")
     out += ["", "---", "*本报告由系统自动生成，仅供学习研究，不构成投资建议。*"]
@@ -361,8 +422,9 @@ def extract_missing_items(section_texts: Dict[str, str], missing: List[str]) -> 
         if not text:
             continue
         mapping = "，".join(f"{k}={ITEM_BY_KEY[k].name}" for k in keys)
+        snippet = text if len(text) <= 14000 else (text[:7000] + "\n...\n" + text[-7000:])
         prompt = EXTRACT_PROMPT.format(
-            statement=STATEMENT_NAMES[statement], text=text[:8000],
+            statement=STATEMENT_NAMES[statement], text=snippet,
             items="、".join(ITEM_BY_KEY[k].name for k in keys), mapping=mapping,
         )
         try:
@@ -370,7 +432,8 @@ def extract_missing_items(section_texts: Dict[str, str], missing: List[str]) -> 
             m = re.search(r"\{.*\}", content, re.S)
             if m:
                 data = json.loads(m.group(0))
-                result.update({k: v for k, v in data.items() if k in keys and v})
+                if isinstance(data, dict):
+                    result.update({k: v for k, v in data.items() if k in keys and v is not None})
         except Exception as e:  # 补充提取失败不影响主流程
             logger.warning("LLM 补充提取失败：%s", e)
     return result
@@ -426,13 +489,15 @@ def stream_answer_question(summary: str, contexts: List[dict], question: str, hi
         "role": "user",
         "content": f"【财务数据】\n{summary}\n\n【年报原文片段】\n{ctx or '（无）'}\n\n【问题】{question}",
     })
-    stream = _client().chat.completions.create(
+    with _client().chat.completions.create(
         model=settings.llm_model, messages=messages, temperature=0.2, max_tokens=1500, stream=True
-    )
-    for chunk in stream:
-        delta = chunk.choices[0].delta.content if chunk.choices else None
-        if delta:
-            yield delta
+    ) as stream:
+        for chunk in stream:
+            if not getattr(chunk, "choices", None):
+                continue
+            delta = getattr(getattr(chunk.choices[0], "delta", None), "content", None)
+            if delta:
+                yield delta
 
 
 COMPARE_QA_SYSTEM = (
@@ -477,10 +542,12 @@ def stream_answer_compare_question(
         "role": "user",
         "content": f"【多份财报财务数据】\n{summary_block}\n\n【多份财报原文片段】\n{ctx or '（无）'}\n\n【对比问题】{question}",
     })
-    stream = _client().chat.completions.create(
+    with _client().chat.completions.create(
         model=settings.llm_model, messages=messages, temperature=0.2, max_tokens=1800, stream=True
-    )
-    for chunk in stream:
-        delta = chunk.choices[0].delta.content if chunk.choices else None
-        if delta:
-            yield delta
+    ) as stream:
+        for chunk in stream:
+            if not getattr(chunk, "choices", None):
+                continue
+            delta = getattr(getattr(chunk.choices[0], "delta", None), "content", None)
+            if delta:
+                yield delta

@@ -194,11 +194,11 @@
       <div v-else key="upload">
         <div
           class="dropzone"
-          :class="{ active: dragging }"
-          @dragover.prevent="dragging = true"
+          :class="{ active: dragging, disabled: uploading }"
+          @dragover.prevent="!uploading && (dragging = true)"
           @dragleave.prevent="dragging = false"
           @drop.prevent="onDrop"
-          @click="fileInput && fileInput.click()"
+          @click="!uploading && fileInput && fileInput.click()"
         >
           <input ref="fileInput" type="file" accept=".pdf" multiple hidden @change="onFileSelect" />
           <div class="dropzone-icon" aria-hidden="true">
@@ -607,6 +607,10 @@ const cnFetching = ref(false)
 const fuzzyExamples = ['白酒', '运营商', '新能源', '芯片', '宁王', '招行', '中芯']
 let cnSearchTimer = null
 let cnSearchSeq = 0
+let cnAnnSeq = 0
+let secFilingSeq = 0
+let loadSeq = 0
+let alive = true
 
 // 美股 SEC EDGAR 英文年报自动获取状态
 const secQuery = ref('')
@@ -655,8 +659,12 @@ const marketFilters = [
   { value: 'US', label: '美股' },
 ]
 
+function isACode(code) {
+  return Boolean(code && /^\d{6}$/.test(code))
+}
+
 function isUsCode(code) {
-  return Boolean(code && !/^\d{6}$/.test(code))
+  return Boolean(code && /^[A-Za-z]/.test(code))
 }
 
 const statusFilters = [
@@ -714,9 +722,15 @@ function fuzzyMatchLocal(hay, rawKw) {
 const filteredReports = computed(() => {
   const kw = searchText.value.trim()
   const list = reports.value.filter((r) => {
-    if (marketFilter.value === 'A' && isUsCode(r.stock_code)) return false
+    if (marketFilter.value === 'A' && !isACode(r.stock_code)) return false
     if (marketFilter.value === 'US' && !isUsCode(r.stock_code)) return false
-    if (statusFilter.value && r.status !== statusFilter.value) return false
+    if (statusFilter.value) {
+      if (statusFilter.value === 'processing') {
+        if (r.status !== 'processing' && r.status !== 'pending') return false
+      } else if (r.status !== statusFilter.value) {
+        return false
+      }
+    }
     if (companyFilter.value && companyKey(r) !== companyFilter.value) return false
     if (kw) {
       const hay = `${r.company_name || ''} ${r.stock_code || ''} ${r.filename || ''} ${r.year || ''}`.toLowerCase()
@@ -815,6 +829,12 @@ watch([searchText, marketFilter, statusFilter, companyFilter, sortBy, viewMode, 
 
 watch(totalPages, (tp) => {
   if (currentPage.value > tp) currentPage.value = tp
+})
+
+watch(companyTabs, (tabs) => {
+  if (companyFilter.value && !tabs.some((c) => c.key === companyFilter.value)) {
+    companyFilter.value = ''
+  }
 })
 
 const selectedDoneIds = computed(() => {
@@ -937,6 +957,8 @@ function onCnQueryInput() {
   clearTimeout(cnSearchTimer)
   const q = cnQuery.value.trim()
   if (!q) {
+    cnSearchSeq += 1
+    cnSearching.value = false
     cnStocks.value = []
     return
   }
@@ -979,13 +1001,16 @@ async function onCninfoSearch(isAuto = false) {
 }
 
 async function onSelectStock(stock) {
+  const seq = ++cnAnnSeq
   error.value = ''
   selectedStock.value = stock
   cnLoadingAnns.value = true
   cnAnns.value = []
   pickedAnns.value = []
   try {
-    cnAnns.value = await listCninfoAnnouncements(stock.code, stock.org_id, 5)
+    const anns = await listCninfoAnnouncements(stock.code, stock.org_id, 5)
+    if (!alive || seq !== cnAnnSeq) return
+    cnAnns.value = anns
     // 默认勾选尚未导入的近 3 年年报，避免重复抓取
     pickedAnns.value = cnAnns.value
       .slice(0, 3)
@@ -995,9 +1020,9 @@ async function onSelectStock(stock) {
       error.value = `未查到 ${stock.name} 的正式年度报告公告`
     }
   } catch (e) {
-    error.value = e.message
+    if (alive && seq === cnAnnSeq) error.value = e.message
   } finally {
-    cnLoadingAnns.value = false
+    if (alive && seq === cnAnnSeq) cnLoadingAnns.value = false
   }
 }
 
@@ -1005,6 +1030,8 @@ function onSecQueryInput() {
   clearTimeout(secSearchTimer)
   const q = secQuery.value.trim()
   if (!q) {
+    secSearchSeq += 1
+    secSearching.value = false
     secStocks.value = []
     return
   }
@@ -1047,13 +1074,16 @@ async function onSecSearch(isAuto = false) {
 }
 
 async function onSelectSecStock(stock) {
+  const seq = ++secFilingSeq
   error.value = ''
   selectedSecStock.value = stock
   secLoadingFilings.value = true
   secFilings.value = []
   pickedSecFilings.value = []
   try {
-    secFilings.value = await listSecFilings(stock.cik, stock.ticker, stock.name, 5)
+    const filings = await listSecFilings(stock.cik, stock.ticker, stock.name, 5)
+    if (!alive || seq !== secFilingSeq) return
+    secFilings.value = filings
     pickedSecFilings.value = secFilings.value
       .filter((f) => !isAlreadyImported(f.ticker, f.year))
       .slice(0, 3)
@@ -1062,9 +1092,9 @@ async function onSelectSecStock(stock) {
       error.value = '未查询到该公司的 10-K / 20-F 正式年度报告'
     }
   } catch (e) {
-    error.value = e.message
+    if (alive && seq === secFilingSeq) error.value = e.message
   } finally {
-    secLoadingFilings.value = false
+    if (alive && seq === secFilingSeq) secLoadingFilings.value = false
   }
 }
 
@@ -1096,7 +1126,7 @@ async function onCninfoFetch() {
   try {
     const items = chosen.map((a) => ({
       code: a.code,
-      company_name: selectedStock.value?.name || a.company_name,
+      company_name: a.company_name || (selectedStock.value?.code === a.code ? selectedStock.value?.name : ''),
       year: a.year,
       title: a.title,
       adjunct_url: a.adjunct_url,
@@ -1112,34 +1142,50 @@ async function onCninfoFetch() {
   }
 }
 
+function clearPollTimer() {
+  if (timer) {
+    clearTimeout(timer)
+    timer = null
+  }
+}
+
 async function load() {
+  const seq = ++loadSeq
+  clearPollTimer()
   try {
     const [list, st] = await Promise.all([listReports(), getReportStats()])
+    if (!alive || seq !== loadSeq) return
     reports.value = list
     stats.value = st
     // 清理已不存在的选中项
     const validIds = new Set(list.map((r) => r.id))
     selectedIds.value = selectedIds.value.filter((id) => validIds.has(id))
     const busy = reports.value.some((r) => r.status === 'pending' || r.status === 'processing')
-    if (busy && !timer) {
-      timer = setInterval(load, 2500)
-    } else if (!busy && timer) {
-      clearInterval(timer)
-      timer = null
+    if (busy && alive) {
+      timer = setTimeout(load, 2500)
     }
   } catch (e) {
-    error.value = e.message
+    if (alive && seq === loadSeq) error.value = e.message
   }
 }
 
+const MAX_PDF_BYTES = 50 * 1024 * 1024
+
 async function handleFiles(fileList) {
+  if (uploading.value) return
   error.value = ''
   const files = Array.from(fileList || []).filter((f) => f.name.toLowerCase().endsWith('.pdf'))
   if (!files.length) {
     error.value = '请选择 PDF 格式的财报文件'
     return
   }
+  const oversized = files.find((f) => f.size > MAX_PDF_BYTES)
+  if (oversized) {
+    error.value = `文件「${oversized.name}」超过 50MB 上限，请压缩后再上传`
+    return
+  }
   uploading.value = true
+  let uploadedAny = false
   try {
     for (const file of files) {
       uploadName.value = file.name
@@ -1147,13 +1193,14 @@ async function handleFiles(fileList) {
       await uploadReport(file, (pct) => {
         uploadPct.value = pct
       })
+      uploadedAny = true
     }
-    await load()
   } catch (e) {
     error.value = e.message
   } finally {
     uploading.value = false
     if (fileInput.value) fileInput.value.value = ''
+    if (uploadedAny) await load()
   }
 }
 
@@ -1163,6 +1210,7 @@ function onFileSelect(e) {
 
 function onDrop(e) {
   dragging.value = false
+  if (uploading.value) return
   handleFiles(e.dataTransfer.files)
 }
 
@@ -1187,9 +1235,13 @@ async function onDelete(id) {
   }
 }
 
-onMounted(load)
+onMounted(() => {
+  alive = true
+  load()
+})
 onBeforeUnmount(() => {
-  if (timer) clearInterval(timer)
+  alive = false
+  clearPollTimer()
   clearTimeout(cnSearchTimer)
   clearTimeout(secSearchTimer)
 })

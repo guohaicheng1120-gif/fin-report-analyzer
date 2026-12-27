@@ -391,7 +391,12 @@ def list_annual_reports(code: str, org_id: str, limit: int = 6) -> List[dict]:
             continue
         seen_years.add(year)
         ts = a.get("announcementTime")
-        pub_date = datetime.fromtimestamp(ts / 1000).strftime("%Y-%m-%d") if ts else ""
+        pub_date = ""
+        if isinstance(ts, (int, float)) and ts > 0:
+            try:
+                pub_date = datetime.fromtimestamp(ts / 1000).strftime("%Y-%m-%d")
+            except (OSError, OverflowError, ValueError):
+                pub_date = ""
         results.append({
             "announcement_id": str(a.get("announcementId") or f"{code}_{year}"),
             "code": code,
@@ -400,7 +405,7 @@ def list_annual_reports(code: str, org_id: str, limit: int = 6) -> List[dict]:
             "title": title,
             "publish_date": pub_date,
             "adjunct_url": adj,
-            "pdf_url": "http://static.cninfo.com.cn/" + adj.lstrip("/"),
+            "pdf_url": "https://static.cninfo.com.cn/" + adj.lstrip("/"),
         })
         if len(results) >= limit:
             break
@@ -408,23 +413,26 @@ def list_annual_reports(code: str, org_id: str, limit: int = 6) -> List[dict]:
     return results
 
 
-def download_pdf(adjunct_url: str, max_bytes: int = 100 * 1024 * 1024) -> bytes:
+def download_pdf(adjunct_url: str, max_bytes: Optional[int] = None) -> bytes:
     """从巨潮静态文件服务器下载年报 PDF 字节流。"""
-    clean = adjunct_url.lstrip("/")
-    if not clean.startswith("finalpage/") or ".." in clean:
+    from ..config import settings
+
+    limit_bytes = max_bytes if max_bytes is not None else max(settings.max_upload_mb, 60) * 1024 * 1024
+    clean = (adjunct_url or "").lstrip("/")
+    if not clean.startswith("finalpage/") or ".." in clean or "\\" in clean:
         raise ValueError("非法的巨潮公告 PDF 路径")
-    url = "http://static.cninfo.com.cn/" + clean
+    url = "https://static.cninfo.com.cn/" + clean
     with _client(60.0) as client:
         with client.stream("GET", url) as resp:
             resp.raise_for_status()
             clen = resp.headers.get("content-length")
-            if clen and clen.isdigit() and int(clen) > max_bytes:
-                raise ValueError(f"年报文件超过大小限制（{round(int(clen) / 1024 / 1024, 1)} MB > {max_bytes // 1024 // 1024} MB）")
+            if clen and clen.isdigit() and int(clen) > limit_bytes:
+                raise ValueError(f"年报文件超过大小限制（{round(int(clen) / 1024 / 1024, 1)} MB > {limit_bytes // 1024 // 1024} MB）")
             chunks = []
             total = 0
             for b in resp.iter_bytes(chunk_size=131072):
                 total += len(b)
-                if total > max_bytes:
+                if total > limit_bytes:
                     raise ValueError("年报文件超过大小限制")
                 chunks.append(b)
             data = b"".join(chunks)

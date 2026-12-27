@@ -5,7 +5,8 @@
     </div>
 
     <div v-if="error" class="alert alert-error">{{ error }}</div>
-    <div v-if="!report" class="card muted">加载中…</div>
+    <div v-if="reportLoading && !report" class="card muted">加载中…</div>
+    <div v-else-if="!report" class="card muted">未能加载财报详情，请返回财报列表重试。</div>
 
     <template v-else>
       <!-- 头部摘要 -->
@@ -215,7 +216,7 @@
         <div v-if="activeTab === 'overview'" key="overview">
           <!-- 核心投资决策红绿灯速览卡（直击任务书核心：能否持续赚钱？股价是否偏贵？财务是否安全？） -->
           <div class="decision-strip" v-if="report.stock_code">
-            <div class="decision-card" @click="switchTab('sustainability')">
+            <div class="decision-card" @click="goTabOrFallback('sustainability', 'analysis')">
               <div class="decision-head">
                 <span class="decision-q">① 能否持续赚钱？</span>
                 <span
@@ -236,7 +237,7 @@
               </div>
             </div>
 
-            <div v-if="!isRisk" class="decision-card" @click="switchTab('valuation')">
+            <div v-if="!isRisk" class="decision-card" @click="goTabOrFallback('valuation', 'overview')">
               <div class="decision-head">
                 <span class="decision-q">② 股价是否偏贵？</span>
                 <span
@@ -260,7 +261,7 @@
                 <template v-else>查看相对估值区间与两阶段 DCF →</template>
               </div>
             </div>
-            <div v-else class="decision-card" @click="switchTab('indicators')">
+            <div v-else class="decision-card" @click="goTabOrFallback('indicators', 'financials')">
               <div class="decision-head">
                 <span class="decision-q">② 现金流造血质量？</span>
                 <span class="badge" :class="(indVal('cash_to_profit') ?? 0) >= 0.8 ? 'badge-done' : 'badge-medium'">
@@ -275,7 +276,7 @@
               </div>
             </div>
 
-            <div class="decision-card" @click="switchTab('indicators')">
+            <div class="decision-card" @click="goTabOrFallback('indicators', 'analysis')">
               <div class="decision-head">
                 <span class="decision-q">③ 财务是否安全？</span>
                 <span class="badge" :class="altmanBadgeClass">
@@ -813,26 +814,27 @@
                       <strong>{{ fmtNum(valuation.dcf.fcf_yi, ` ${valYiUnit}`) }}</strong>
                     </div>
                   </div>
-                  <div class="dcf-params no-print">
-                    <label>
-                      <span>WACC(%)</span>
-                      <input v-model.number="dcfParams.wacc" type="number" step="0.5" min="5" max="18" class="dcf-input" />
-                    </label>
-                    <label>
-                      <span>5年增速(%)</span>
-                      <input v-model.number="dcfParams.growth_5y" type="number" step="0.5" min="-5" max="25" class="dcf-input" :placeholder="String(valuation.dcf.growth_5y_pct)" />
-                    </label>
-                    <label>
-                      <span>永续增速(%)</span>
-                      <input v-model.number="dcfParams.terminal_growth" type="number" step="0.2" min="0" max="5" class="dcf-input" />
-                    </label>
-                    <button type="button" class="btn btn-primary btn-sm" @click="loadValuation(true)">重新折现</button>
-                  </div>
-                  <div class="muted" style="font-size:11.5px;margin-top:8px;line-height:1.45">
+                  <div class="muted" style="font-size:11.5px;margin-bottom:8px;line-height:1.45">
                     假设：WACC = {{ valuation.dcf.wacc_pct }}%、前 5 年 FCF 增速 = {{ valuation.dcf.growth_5y_pct }}%（{{ valuation.dcf.growth_source }}）、永续增速 = {{ valuation.dcf.terminal_growth_pct }}%。
                   </div>
                 </template>
-                <div v-else class="muted" style="padding:18px 0">{{ valuation.dcf.reason }}</div>
+                <div v-else class="muted" style="padding:10px 0 8px">{{ valuation.dcf.reason }}</div>
+                <div v-if="valuation.dcf.applicable || (valuation.dcf.reason && valuation.dcf.reason.includes('WACC'))" class="dcf-params no-print">
+                  <label>
+                    <span>WACC(%)</span>
+                    <input v-model.number="dcfParams.wacc" type="number" step="0.5" min="4" max="20" class="dcf-input" />
+                  </label>
+                  <label>
+                    <span>5年增速(%)</span>
+                    <input v-model.number="dcfParams.growth_5y" type="number" step="0.5" min="-10" max="30" class="dcf-input" :placeholder="valuation.dcf.growth_5y_pct != null ? String(valuation.dcf.growth_5y_pct) : '自动'" />
+                  </label>
+                  <label>
+                    <span>永续增速(%)</span>
+                    <input v-model.number="dcfParams.terminal_growth" type="number" step="0.2" min="0" max="6" class="dcf-input" />
+                  </label>
+                  <button type="button" class="btn btn-primary btn-sm" @click="loadValuation(true)">重新折现</button>
+                  <button v-if="!valuation.dcf.applicable" type="button" class="btn btn-sm" @click="resetManualValuation">恢复默认</button>
+                </div>
               </div>
             </div>
 
@@ -1130,7 +1132,7 @@
               :key="q"
               class="btn btn-sm"
               @click="askQuestion(q)"
-              :disabled="chatLoading"
+              :disabled="chatLoading || historyLoading"
             >
               {{ q }}
             </button>
@@ -1142,7 +1144,8 @@
             </div>
             <div v-for="(m, idx) in messages" :key="idx" class="chat-msg" :class="m.role">
               <div class="chat-bubble">
-                <div v-if="m.content" class="markdown-body" v-html="renderMdWithCitations(m.content)" @click="onMarkdownClick"></div>
+                <div v-if="m.role === 'user'" class="chat-user-text">{{ m.content }}</div>
+                <div v-else-if="m.content" class="markdown-body" v-html="renderMdWithCitations(m.content)" @click="onMarkdownClick"></div>
                 <div v-else-if="m.streaming" class="muted">正在执行混合检索并生成回答…</div>
                 <div v-if="m.role === 'assistant' && m.retrieval_mode" style="margin-top:6px">
                   <span class="badge" :class="m.retrieval_mode === 'hybrid_rrf' ? 'badge-done' : 'badge-low'" style="font-size:11px">
@@ -1152,7 +1155,7 @@
                 <details v-if="m.sources && m.sources.length" style="margin-top:8px;font-size:12px">
                   <summary class="muted" style="cursor:pointer">查看引用原文（{{ m.sources.length }} 条，点击页码可预览原 PDF）</summary>
                   <div v-for="(s, si) in m.sources" :key="si" class="source-item">
-                    <button type="button" class="cite-link-btn" style="margin-right:6px" @click="openPage(s.page, lastAskedQuery)">
+                    <button type="button" class="cite-link-btn" style="margin-right:6px" @click="openPage(s.page, m.query || lastAskedQuery)">
                       📄 第 {{ s.page }} 页
                     </button>
                     <span class="muted">（相关度 {{ s.score }}）</span>：{{ s.content }}
@@ -1167,9 +1170,9 @@
               type="text"
               placeholder="输入关于该财报的问题，按回车发送…"
               class="chat-input"
-              :disabled="chatLoading"
+              :disabled="chatLoading || historyLoading"
             />
-            <button type="submit" class="btn btn-primary" :disabled="chatLoading || !question.trim()">
+            <button type="submit" class="btn btn-primary" :disabled="chatLoading || historyLoading || !question.trim()">
               {{ chatLoading ? '生成中…' : '发送' }}
             </button>
           </form>
@@ -1190,9 +1193,8 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { marked } from 'marked'
 import {
   clearChatHistory,
   downloadExport,
@@ -1210,16 +1212,24 @@ import {
 import EChartBox from '../components/EChartBox.vue'
 import PdfCitationDrawer from '../components/PdfCitationDrawer.vue'
 import { currencyBaseUnit, currencyYiUnit, fmtAmount, fmtNum, fmtYoY } from '../utils/format'
+import { escapeHtml, renderSafeMarkdown } from '../utils/sanitize'
 import { useViewMode } from '../composables/useViewMode'
 
 const route = useRoute()
 const { viewMode, modeInfo, isRetail, isInvestor, isRisk } = useViewMode()
 const report = ref(null)
+const reportLoading = ref(true)
 const error = ref('')
 const activeTab = ref(modeInfo.value.defaultTab || 'overview')
 const categoryFilter = ref('all')
 const chatBoxEl = ref(null)
 let timer = null
+let alive = true
+let loadSeq = 0
+let valSeq = 0
+let susSeq = 0
+let chatAbort = null
+let reanalyzeAbort = null
 
 // 估值与可持续性状态
 const valuation = ref(null)
@@ -1443,17 +1453,9 @@ function openPage(page, query = '') {
   pdfDrawer.value = { visible: true, page: n, query: query || '' }
 }
 
-function linkifyPages(html) {
-  if (!html) return ''
-  return html.replace(/第\s*(\d{1,4})\s*页/g, '<a href="javascript:void(0)" class="page-cite-link" data-page="$1">第$1页</a>')
-}
-
 function formatFormulaHtml(formula) {
   if (!formula) return '—'
-  const escaped = String(formula)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
+  const escaped = escapeHtml(formula)
   return escaped
     .replace(/\^\(([^)]+)\)/g, '<sup>$1</sup>')
     .replace(/¹⁄³/g, '<sup>1/3</sup>')
@@ -1470,32 +1472,72 @@ function onMarkdownClick(e) {
   if (pg > 0) openPage(pg, '')
 }
 
-// 利润结构瀑布图
+// 利润结构瀑布图（兼容金融企业与负利润/负财务费用场景）
 const waterfallOption = computed(() => {
   const f = finItems.value
   const rev = f.revenue?.current ?? f.total_revenue?.current
-  const cost = f.operating_cost?.current
+  const cost = isFinancialCompany.value ? null : f.operating_cost?.current
   const np = f.net_profit?.current
   if (rev == null || np == null || rev <= 0) return null
   const toYi = (v) => Number((v / 1e8).toFixed(2))
   const revY = toYi(rev)
-  const costY = cost != null ? toYi(cost) : 0
-  const grossY = Number((revY - costY).toFixed(2))
   const expSum = ['selling_expense', 'admin_expense', 'rd_expense', 'finance_expense']
     .map((k) => f[k]?.current || 0)
     .reduce((a, b) => a + b, 0)
   const expY = toYi(expSum)
   const npY = toYi(np)
-  const otherY = Number((grossY - expY - npY).toFixed(2))
-  const afterExp = Number((grossY - expY).toFixed(2))
-  const rowsMeta = [
-    { name: '营业收入', val: revY, signed: revY, remain: revY, isDeduct: false },
-    { name: '减:营业成本', val: Math.abs(costY), signed: -costY, remain: grossY, isDeduct: costY >= 0 },
-    { name: '毛利润', val: grossY, signed: grossY, remain: grossY, isDeduct: false },
-    { name: '减:期间费用', val: Math.abs(expY), signed: -expY, remain: afterExp, isDeduct: expY >= 0 },
-    { name: '税费及其他净额', val: Math.abs(otherY), signed: -otherY, remain: npY, isDeduct: otherY >= 0 },
-    { name: '净利润', val: npY, signed: npY, remain: npY, isDeduct: false },
-  ]
+
+  let rowsMeta = []
+  let helpers = []
+  let bars = []
+
+  if (cost != null) {
+    const costY = toYi(cost)
+    const grossY = Number((revY - costY).toFixed(2))
+    const afterExp = Number((grossY - expY).toFixed(2))
+    const otherY = Number((afterExp - npY).toFixed(2))
+    rowsMeta = [
+      { name: '营业收入', signed: revY, remain: revY, isTotal: true },
+      { name: costY >= 0 ? '减:营业成本' : '营业成本冲回', signed: -costY, remain: grossY, isTotal: false },
+      { name: '毛利润', signed: grossY, remain: grossY, isTotal: true },
+      { name: expY >= 0 ? '减:期间费用' : '期间费用净收益', signed: -expY, remain: afterExp, isTotal: false },
+      { name: '税费及其他净额', signed: -otherY, remain: npY, isTotal: false },
+      { name: '净利润', signed: npY, remain: npY, isTotal: true },
+    ]
+    helpers = [
+      0,
+      Math.min(revY, grossY),
+      0,
+      Math.min(grossY, afterExp),
+      Math.min(afterExp, npY),
+      0,
+    ]
+    bars = [
+      { value: revY, itemStyle: { color: '#1e293b', borderRadius: [5, 5, 0, 0] } },
+      { value: Math.abs(costY), itemStyle: { color: costY >= 0 ? '#c28b7b' : '#6b9080', borderRadius: [5, 5, 5, 5] } },
+      { value: grossY, itemStyle: { color: grossY >= 0 ? '#5b7699' : '#a65d57', borderRadius: grossY >= 0 ? [5, 5, 0, 0] : [0, 0, 5, 5] } },
+      { value: Math.abs(expY), itemStyle: { color: expY >= 0 ? '#c9a97c' : '#6b9080', borderRadius: [5, 5, 5, 5] } },
+      { value: Math.abs(otherY), itemStyle: { color: otherY >= 0 ? '#94a3b8' : '#6b9080', borderRadius: [5, 5, 5, 5] } },
+      { value: npY, itemStyle: { color: npY >= 0 ? '#4e7f6d' : '#a65d57', borderRadius: npY >= 0 ? [5, 5, 0, 0] : [0, 0, 5, 5] } },
+    ]
+  } else {
+    const afterExp = Number((revY - expY).toFixed(2))
+    const otherY = Number((afterExp - npY).toFixed(2))
+    rowsMeta = [
+      { name: '营业收入', signed: revY, remain: revY, isTotal: true },
+      { name: expY >= 0 ? '减:业务及管理费' : '费用净收益', signed: -expY, remain: afterExp, isTotal: false },
+      { name: '信用减值/税费等', signed: -otherY, remain: npY, isTotal: false },
+      { name: '净利润', signed: npY, remain: npY, isTotal: true },
+    ]
+    helpers = [0, Math.min(revY, afterExp), Math.min(afterExp, npY), 0]
+    bars = [
+      { value: revY, itemStyle: { color: '#1e293b', borderRadius: [5, 5, 0, 0] } },
+      { value: Math.abs(expY), itemStyle: { color: expY >= 0 ? '#c9a97c' : '#6b9080', borderRadius: [5, 5, 5, 5] } },
+      { value: Math.abs(otherY), itemStyle: { color: otherY >= 0 ? '#94a3b8' : '#6b9080', borderRadius: [5, 5, 5, 5] } },
+      { value: npY, itemStyle: { color: npY >= 0 ? '#4e7f6d' : '#a65d57', borderRadius: npY >= 0 ? [5, 5, 0, 0] : [0, 0, 5, 5] } },
+    ]
+  }
+
   return {
     tooltip: {
       trigger: 'axis',
@@ -1505,13 +1547,13 @@ const waterfallOption = computed(() => {
         const m = rowsMeta[idx]
         if (!m) return ''
         const pct = revY ? ((Math.abs(m.signed) / revY) * 100).toFixed(1) : '—'
-        const signStr = idx === 0 || idx === 2 || idx === 5 ? `${m.signed.toFixed(2)}` : `${m.signed >= 0 ? '+' : ''}${m.signed.toFixed(2)}`
-        return `<strong>${m.name}</strong><br/>金额：${signStr} ${yiUnit.value}（占营收 ${pct}%）<br/>该步后留存：${m.remain.toFixed(2)} ${yiUnit.value}`
+        const signStr = m.isTotal ? `${m.signed.toFixed(2)}` : `${m.signed >= 0 ? '+' : ''}${m.signed.toFixed(2)}`
+        return `<strong>${escapeHtml(m.name)}</strong><br/>金额：${signStr} ${escapeHtml(yiUnit.value)}（占营收 ${pct}%）<br/>该步后留存：${m.remain.toFixed(2)} ${escapeHtml(yiUnit.value)}`
       },
     },
-    grid: { left: 68, right: 24, top: 44, bottom: 32 },
-    xAxis: { type: 'category', data: rowsMeta.map((r) => r.name) },
-    yAxis: { type: 'value', name: yiUnit.value, nameGap: 16 },
+    grid: { left: 16, right: 20, top: 44, bottom: 20, containLabel: true },
+    xAxis: { type: 'category', data: rowsMeta.map((r) => r.name), axisLabel: { color: '#475569' } },
+    yAxis: { type: 'value', name: yiUnit.value, nameGap: 14 },
     series: [
       {
         name: '辅助',
@@ -1521,10 +1563,10 @@ const waterfallOption = computed(() => {
         tooltip: { show: false },
         itemStyle: { borderColor: 'transparent', color: 'transparent' },
         emphasis: { itemStyle: { borderColor: 'transparent', color: 'transparent' } },
-        data: [0, Math.max(0, grossY), 0, Math.max(0, afterExp), Math.max(0, Math.min(npY, afterExp)), 0],
+        data: helpers,
       },
       {
-        name: '金额(亿元)',
+        name: `金额(${yiUnit.value})`,
         type: 'bar',
         stack: 'wf',
         barMaxWidth: 72,
@@ -1534,18 +1576,11 @@ const waterfallOption = computed(() => {
           formatter: (p) => {
             const m = rowsMeta[p.dataIndex]
             if (!m) return p.value
-            if (p.dataIndex === 0 || p.dataIndex === 2 || p.dataIndex === 5) return m.signed.toFixed(2)
+            if (m.isTotal) return m.signed.toFixed(2)
             return `${m.signed >= 0 ? '+' : ''}${m.signed.toFixed(2)}`
           },
         },
-        data: [
-          { value: revY, itemStyle: { color: '#1e293b', borderRadius: [5, 5, 0, 0] } },
-          { value: Math.abs(costY), itemStyle: { color: '#c28b7b', borderRadius: [5, 5, 5, 5] } },
-          { value: grossY, itemStyle: { color: '#5b7699', borderRadius: [5, 5, 0, 0] } },
-          { value: Math.abs(expY), itemStyle: { color: '#c9a97c', borderRadius: [5, 5, 5, 5] } },
-          { value: Math.abs(otherY), itemStyle: { color: otherY >= 0 ? '#94a3b8' : '#6b9080', borderRadius: [5, 5, 5, 5] } },
-          { value: npY, itemStyle: { color: npY >= 0 ? '#4e7f6d' : '#a65d57', borderRadius: [5, 5, 0, 0] } },
-        ],
+        data: bars,
       },
     ],
   }
@@ -1618,11 +1653,13 @@ function yoyClass(cur, prev) {
 const kpis = computed(() => {
   const f = finItems.value
   const byKey = Object.fromEntries(indicatorRows.value.map((r) => [r.key, r]))
+  const revCur = f.revenue?.current ?? f.total_revenue?.current
+  const revPrev = f.revenue?.previous ?? f.total_revenue?.previous
   return [
     {
       label: '营业收入',
-      value: fmtAmount(f.revenue?.current, reportCurrency.value),
-      sub: `同比 ${fmtYoY(f.revenue?.current, f.revenue?.previous)}`,
+      value: fmtAmount(revCur, reportCurrency.value),
+      sub: `同比 ${fmtYoY(revCur, revPrev)}`,
     },
     {
       label: '归母净利润',
@@ -1775,6 +1812,12 @@ const susChartOption = computed(() => {
   }
 })
 
+function goTabOrFallback(preferred, fallback = 'overview') {
+  const allowed = visibleTabs.value.map((t) => t.key)
+  const target = allowed.includes(preferred) ? preferred : (allowed.includes(fallback) ? fallback : allowed[0] || 'overview')
+  return switchTab(target)
+}
+
 async function switchTab(key) {
   activeTab.value = key
   if (key === 'business' && !report.value?.business_profile) {
@@ -1789,43 +1832,74 @@ async function switchTab(key) {
 }
 
 async function loadBusinessProfile(force = false) {
-  if (!report.value) return
+  if (!report.value || report.value.status !== 'done' || bizLoading.value) return
   if (!force && report.value.business_profile) return
   bizLoading.value = true
   error.value = ''
+  const targetId = route.params.id
   try {
-    const profile = await refreshBusinessProfile(route.params.id)
+    const profile = await refreshBusinessProfile(targetId)
+    if (!alive || !report.value || String(route.params.id) !== String(targetId)) return
     report.value = { ...report.value, business_profile: profile }
   } catch (e) {
-    error.value = e.message
+    if (alive) error.value = e.message
   } finally {
-    bizLoading.value = false
+    if (alive) bizLoading.value = false
   }
+}
+
+function isFiniteNum(v) {
+  return typeof v === 'number' && Number.isFinite(v)
 }
 
 async function loadValuation(useManual = false) {
   if (!report.value?.stock_code) return
+  const params = {}
+  if (useManual) {
+    if (isFiniteNum(manualVal.value.price) && manualVal.value.price > 0) params.price = manualVal.value.price
+    if (isFiniteNum(manualVal.value.total_shares_yi) && manualVal.value.total_shares_yi > 0) {
+      params.total_shares_yi = manualVal.value.total_shares_yi
+    }
+    if (isFiniteNum(manualVal.value.dividend) && manualVal.value.dividend >= 0) {
+      params.dividend = manualVal.value.dividend
+    }
+    if (isFiniteNum(dcfParams.value.wacc)) {
+      if (dcfParams.value.wacc < 4 || dcfParams.value.wacc > 20) {
+        error.value = 'WACC 需在 4% ~ 20% 之间'
+        return
+      }
+      params.wacc = dcfParams.value.wacc
+    }
+    if (isFiniteNum(dcfParams.value.growth_5y)) {
+      if (dcfParams.value.growth_5y < -10 || dcfParams.value.growth_5y > 30) {
+        error.value = '5 年增速需在 -10% ~ 30% 之间'
+        return
+      }
+      params.growth_5y = dcfParams.value.growth_5y
+    }
+    if (isFiniteNum(dcfParams.value.terminal_growth)) {
+      if (dcfParams.value.terminal_growth < 0 || dcfParams.value.terminal_growth > 6) {
+        error.value = '永续增速需在 0% ~ 6% 之间'
+        return
+      }
+      params.terminal_growth = dcfParams.value.terminal_growth
+    }
+    if (params.wacc != null && params.terminal_growth != null && params.wacc <= params.terminal_growth) {
+      error.value = '折现率 WACC 必须大于永续增速'
+      return
+    }
+  }
+  const seq = ++valSeq
   valLoading.value = true
   error.value = ''
   try {
-    const params = {}
-    if (useManual) {
-      if (manualVal.value.price > 0) params.price = manualVal.value.price
-      if (manualVal.value.total_shares_yi > 0) params.total_shares_yi = manualVal.value.total_shares_yi
-      if (manualVal.value.dividend >= 0 && manualVal.value.dividend !== null && manualVal.value.dividend !== '') {
-        params.dividend = manualVal.value.dividend
-      }
-      if (dcfParams.value.wacc >= 4 && dcfParams.value.wacc <= 20) params.wacc = dcfParams.value.wacc
-      if (dcfParams.value.growth_5y !== null && dcfParams.value.growth_5y !== '') params.growth_5y = dcfParams.value.growth_5y
-      if (dcfParams.value.terminal_growth >= 0 && dcfParams.value.terminal_growth <= 6) {
-        params.terminal_growth = dcfParams.value.terminal_growth
-      }
-    }
-    valuation.value = await getCompanyValuation(report.value.stock_code, params)
+    const res = await getCompanyValuation(report.value.stock_code, params)
+    if (!alive || seq !== valSeq) return
+    valuation.value = res
   } catch (e) {
-    error.value = e.message
+    if (alive && seq === valSeq) error.value = e.message
   } finally {
-    valLoading.value = false
+    if (alive && seq === valSeq) valLoading.value = false
   }
 }
 
@@ -1837,23 +1911,22 @@ async function resetManualValuation() {
 
 async function loadSustainability() {
   if (!report.value?.stock_code) return
+  const seq = ++susSeq
   susLoading.value = true
   error.value = ''
   try {
-    sustainability.value = await getCompanySustainability(report.value.stock_code)
+    const res = await getCompanySustainability(report.value.stock_code)
+    if (!alive || seq !== susSeq) return
+    sustainability.value = res
   } catch (e) {
-    error.value = e.message
+    if (alive && seq === susSeq) error.value = e.message
   } finally {
-    susLoading.value = false
+    if (alive && seq === susSeq) susLoading.value = false
   }
 }
 
-function renderMd(md) {
-  return marked.parse(md || '')
-}
-
 function renderMdWithCitations(md) {
-  return linkifyPages(renderMd(md))
+  return renderSafeMarkdown(md || '', { linkifyPages: true })
 }
 
 const analysisHtml = computed(() => renderMdWithCitations(report.value?.analysis))
@@ -1882,18 +1955,29 @@ watch(viewMode, (m) => {
 
 async function onStartStreamReanalyze() {
   if (!report.value || reanalyzing.value) return
+  if (reanalyzeAbort) {
+    reanalyzeAbort.abort()
+    reanalyzeAbort = null
+  }
   activeTab.value = 'analysis'
   reanalyzing.value = true
   error.value = ''
   streamStats.value = null
+  const targetId = route.params.id
   const prevAnalysis = report.value.analysis
-  report.value = { ...report.value, analysis: '' }
+  const prevVerification = report.value.analysis_verification
+  report.value = { ...report.value, analysis: '', analysis_verification: null }
+  const controller = new AbortController()
+  reanalyzeAbort = controller
   try {
-    await streamReanalyzeReport(route.params.id, perspective.value, {
+    await streamReanalyzeReport(targetId, perspective.value, {
+      signal: controller.signal,
       onDelta: (chunk) => {
+        if (!alive || !report.value || String(route.params.id) !== String(targetId)) return
         report.value.analysis = (report.value.analysis || '') + chunk
       },
       onDone: (meta) => {
+        if (!alive || !report.value || String(route.params.id) !== String(targetId)) return
         streamStats.value = { ttft: meta.ttft_seconds ?? '—', elapsed: meta.elapsed_seconds ?? '—' }
         if (meta.verification) {
           report.value = { ...report.value, analysis_verification: meta.verification }
@@ -1901,10 +1985,17 @@ async function onStartStreamReanalyze() {
       },
     })
   } catch (e) {
-    error.value = e.message
-    if (!report.value.analysis) report.value = { ...report.value, analysis: prevAnalysis }
+    if (e?.name !== 'AbortError' && alive) {
+      error.value = e.message
+    }
+    if (alive && report.value && !report.value.analysis && String(route.params.id) === String(targetId)) {
+      report.value = { ...report.value, analysis: prevAnalysis, analysis_verification: prevVerification }
+    }
   } finally {
-    reanalyzing.value = false
+    if (reanalyzeAbort === controller) {
+      reanalyzeAbort = null
+      reanalyzing.value = false
+    }
   }
 }
 
@@ -1923,26 +2014,38 @@ const presetQuestions = [
 ]
 
 async function loadChatHistory() {
+  const targetId = route.params.id
   historyLoading.value = true
   try {
-    const rows = await getChatHistory(route.params.id)
-    messages.value = rows.map((r) => ({
-      role: r.role,
-      content: r.content,
-      sources: r.sources || [],
-      retrieval_mode: r.retrieval_mode,
-      streaming: false,
-    }))
+    const rows = await getChatHistory(targetId)
+    if (!alive || String(route.params.id) !== String(targetId)) return
+    let lastUserQ = ''
+    messages.value = rows.map((r) => {
+      if (r.role === 'user') lastUserQ = r.content || ''
+      return {
+        role: r.role,
+        content: r.content,
+        sources: r.sources || [],
+        retrieval_mode: r.retrieval_mode,
+        streaming: false,
+        query: r.role === 'assistant' ? lastUserQ : '',
+      }
+    })
     historyLoaded.value = true
     scrollChatBottom()
   } catch {
     // 忽略历史加载异常，不影响提问
   } finally {
-    historyLoading.value = false
+    if (alive && String(route.params.id) === String(targetId)) historyLoading.value = false
   }
 }
 
 async function onClearChat() {
+  if (chatAbort) {
+    chatAbort.abort()
+    chatAbort = null
+  }
+  chatLoading.value = false
   try {
     await clearChatHistory(route.params.id)
     messages.value = []
@@ -1962,8 +2065,10 @@ function exportChatMd() {
   const a = document.createElement('a')
   a.href = url
   a.download = `${report.value?.company_name || '财报'}_问答记录.md`
+  document.body.appendChild(a)
   a.click()
-  URL.revokeObjectURL(url)
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 10000)
 }
 
 function scrollChatBottom() {
@@ -1976,38 +2081,53 @@ function scrollChatBottom() {
 
 async function askQuestion(q) {
   const text = (q || '').trim()
-  if (!text || chatLoading.value) return
+  if (!text || chatLoading.value || historyLoading.value) return
+  const targetId = route.params.id
   question.value = ''
   lastAskedQuery.value = text
   error.value = ''
   const history = messages.value.filter((m) => m.content).map((m) => ({ role: m.role, content: m.content }))
   messages.value.push({ role: 'user', content: text })
-  const assistantMsg = { role: 'assistant', content: '', sources: [], retrieval_mode: null, streaming: true }
+  const assistantMsg = reactive({ role: 'assistant', content: '', sources: [], retrieval_mode: null, streaming: true, query: text })
   messages.value.push(assistantMsg)
   scrollChatBottom()
   chatLoading.value = true
+  const controller = new AbortController()
+  chatAbort = controller
   try {
-    await streamChatWithReport(route.params.id, text, history, {
+    await streamChatWithReport(targetId, text, history, {
+      signal: controller.signal,
       onSources: (srcs) => {
+        if (!alive || String(route.params.id) !== String(targetId)) return
         assistantMsg.sources = srcs
         if (srcs?.[0]?.retrieval_mode) assistantMsg.retrieval_mode = srcs[0].retrieval_mode
         scrollChatBottom()
       },
       onDelta: (chunk) => {
+        if (!alive || String(route.params.id) !== String(targetId)) return
         assistantMsg.content += chunk
         scrollChatBottom()
       },
       onDone: (meta) => {
+        if (!alive || String(route.params.id) !== String(targetId)) return
         if (meta?.retrieval_mode) assistantMsg.retrieval_mode = meta.retrieval_mode
         assistantMsg.streaming = false
       },
     })
   } catch (e) {
-    error.value = e.message
-    if (!assistantMsg.content) messages.value.pop()
+    if (e?.name !== 'AbortError' && alive) {
+      error.value = e.message
+    }
+    if (!assistantMsg.content) {
+      const idx = messages.value.indexOf(assistantMsg)
+      if (idx !== -1) messages.value.splice(idx, 1)
+    }
   } finally {
     assistantMsg.streaming = false
-    chatLoading.value = false
+    if (chatAbort === controller) {
+      chatAbort = null
+      chatLoading.value = false
+    }
   }
 }
 
@@ -2054,16 +2174,25 @@ function onPrint() {
   window.print()
 }
 
+function clearPollTimer() {
+  if (timer) {
+    clearTimeout(timer)
+    timer = null
+  }
+}
+
 let preloadedCode = ''
 async function load() {
+  const seq = ++loadSeq
+  const targetId = route.params.id
+  clearPollTimer()
   try {
-    report.value = await getReport(route.params.id)
+    const res = await getReport(targetId)
+    if (!alive || seq !== loadSeq || String(route.params.id) !== String(targetId)) return
+    report.value = res
     const busy = report.value.status === 'pending' || report.value.status === 'processing'
-    if (busy && !timer) {
-      timer = setInterval(load, 2500)
-    } else if (!busy && timer) {
-      clearInterval(timer)
-      timer = null
+    if (busy && alive) {
+      timer = setTimeout(load, 2500)
     }
     // 若当前默认落点在“业务与关联方”页签且尚未加载画像，自动触发拉取
     if (report.value.status === 'done' && activeTab.value === 'business' && !report.value.business_profile) {
@@ -2071,17 +2200,32 @@ async function load() {
     }
     // 报告已完成且有股票代码时，静默预加载盈利可持续性、估值摘要与同公司历年列表
     if (report.value.status === 'done' && report.value.stock_code && preloadedCode !== report.value.stock_code) {
-      preloadedCode = report.value.stock_code
-      getCompanySustainability(report.value.stock_code).then((d) => { sustainability.value = d }).catch(() => {})
-      getCompanyValuation(report.value.stock_code).then((d) => { valuation.value = d }).catch(() => {})
-      listReports({ stock_code: report.value.stock_code, status: 'done' })
+      const code = report.value.stock_code
+      preloadedCode = code
+      const curSusSeq = ++susSeq
+      const curValSeq = ++valSeq
+      getCompanySustainability(code)
+        .then((d) => {
+          if (alive && curSusSeq === susSeq && preloadedCode === code) sustainability.value = d
+        })
+        .catch(() => {})
+      getCompanyValuation(code)
+        .then((d) => {
+          if (alive && curValSeq === valSeq && preloadedCode === code) valuation.value = d
+        })
+        .catch(() => {})
+      listReports({ stock_code: code, status: 'done' })
         .then((rows) => {
-          siblingReports.value = (rows || []).sort((a, b) => (b.year || 0) - (a.year || 0) || b.id - a.id)
+          if (alive && preloadedCode === code) {
+            siblingReports.value = (rows || []).sort((a, b) => (b.year || 0) - (a.year || 0) || b.id - a.id)
+          }
         })
         .catch(() => {})
     }
   } catch (e) {
-    error.value = e.message
+    if (alive && seq === loadSeq) error.value = e.message
+  } finally {
+    if (alive && seq === loadSeq) reportLoading.value = false
   }
 }
 
@@ -2089,23 +2233,39 @@ watch(
   () => route.params.id,
   (newId, oldId) => {
     if (newId && newId !== oldId) {
-      if (timer) {
-        clearInterval(timer)
-        timer = null
-      }
+      clearPollTimer()
+      chatAbort?.abort()
+      chatAbort = null
+      reanalyzeAbort?.abort()
+      reanalyzeAbort = null
+      chatLoading.value = false
+      reanalyzing.value = false
       report.value = null
+      reportLoading.value = true
       error.value = ''
       fullSearchRes.value = null
       messages.value = []
       historyLoaded.value = false
+      preloadedCode = ''
+      valuation.value = null
+      sustainability.value = null
+      siblingReports.value = []
       load()
     }
   }
 )
 
-onMounted(load)
+onMounted(() => {
+  alive = true
+  load()
+})
 onBeforeUnmount(() => {
-  if (timer) clearInterval(timer)
+  alive = false
+  clearPollTimer()
+  chatAbort?.abort()
+  chatAbort = null
+  reanalyzeAbort?.abort()
+  reanalyzeAbort = null
 })
 </script>
 
@@ -2447,8 +2607,15 @@ onBeforeUnmount(() => {
   color: #fff;
   border-color: var(--ink);
 }
+.chat-user-text {
+  color: #ffffff;
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.6;
+}
 .chat-input {
   flex: 1;
+  min-width: 0;
   height: 42px;
   padding: 0 14px;
   border: 1px solid var(--border-strong);
@@ -2478,11 +2645,15 @@ onBeforeUnmount(() => {
   background: #dbeafe;
 }
 :deep(.page-cite-link) {
+  display: inline;
+  border: none;
+  font: inherit;
+  cursor: pointer;
   color: #1d4ed8;
   text-decoration: underline dotted;
   text-underline-offset: 3px;
   font-weight: 600;
-  padding: 0 2px;
+  padding: 0 3px;
   border-radius: 3px;
   background: #eff6ff;
 }
@@ -2659,7 +2830,7 @@ onBeforeUnmount(() => {
   }
   .sticky-tabs {
     position: sticky;
-    top: 52px;
+    top: 55px;
     z-index: 15;
     background: rgba(245, 247, 251, 0.94);
     backdrop-filter: blur(8px);

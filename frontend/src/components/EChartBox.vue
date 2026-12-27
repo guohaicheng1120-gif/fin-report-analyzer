@@ -155,7 +155,9 @@ onMounted(() => {
     const idx =
       typeof params.dataIndex === 'number' && params.dataIndex >= 0
         ? params.dataIndex
-        : entry.labels.indexOf(params.value)
+        : typeof params.tickIndex === 'number' && params.tickIndex >= 0
+          ? params.tickIndex
+          : entry.labels.indexOf(params.value)
     const item = idx >= 0 ? entry.meta[idx] : null
     const title = typeof item === 'string' ? item : item?.title || params.value || ''
     const sub = typeof item === 'object' ? item?.sub || '' : ''
@@ -191,8 +193,14 @@ watch(
 
 onBeforeUnmount(() => {
   window.removeEventListener('resize', onResize)
-  if (observer) observer.disconnect()
-  if (chart) chart.dispose()
+  if (observer) {
+    observer.disconnect()
+    observer = null
+  }
+  if (chart) {
+    chart.dispose()
+    chart = null
+  }
 })
 </script>
 

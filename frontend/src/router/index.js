@@ -13,6 +13,7 @@ const router = createRouter({
     { path: '/dashboard', name: 'dashboard', component: () => import('../views/DashboardView.vue') },
     { path: '/reports/:id', name: 'report-detail', component: () => import('../views/ReportDetailView.vue'), props: true },
     { path: '/compare', name: 'compare', component: () => import('../views/CompareView.vue') },
+    { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
 })
 

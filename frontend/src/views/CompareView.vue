@@ -125,7 +125,7 @@
         <div class="card">
           <div class="card-title" style="flex-wrap:wrap">
             <span>核心财务指标横向对比表</span>
-            <button class="btn btn-sm" @click="onExportCompareXlsx">导出对比表 (.xlsx)</button>
+            <button class="btn btn-sm" :disabled="activePeerIds.length < 2" @click="onExportCompareXlsx">导出对比表 (.xlsx)</button>
           </div>
           <div class="table-wrap">
             <table>
@@ -151,14 +151,14 @@
         <div class="card">
           <div class="card-title" style="flex-wrap:wrap">
             <span>多财报联合 AI 问答（跨公司 / 跨年度混合 RAG）</span>
-            <button v-if="cmpMessages.length" class="btn btn-sm" @click="cmpMessages = []">清空对话</button>
+            <button v-if="cmpMessages.length" class="btn btn-sm" @click="clearCmpChat">清空对话</button>
           </div>
           <div class="mobile-scroll-row" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
             <button
               v-for="q in cmpPresets"
               :key="q"
               class="btn btn-sm"
-              :disabled="cmpChatLoading"
+              :disabled="cmpChatLoading || activePeerIds.length < 2"
               @click="askCompare(q)"
             >
               {{ q }}
@@ -170,7 +170,8 @@
             </div>
             <div v-for="(m, idx) in cmpMessages" :key="idx" class="cmp-msg" :class="m.role">
               <div class="cmp-bubble">
-                <div v-if="m.content" class="markdown-body" v-html="renderMd(m.content)"></div>
+                <div v-if="m.role === 'user'" class="chat-user-text">{{ m.content }}</div>
+                <div v-else-if="m.content" class="markdown-body" v-html="renderMd(m.content)"></div>
                 <div v-else-if="m.streaming" class="muted">正在跨财报检索并生成对比回答…</div>
                 <div v-if="m.sources?.length" class="cmp-sources">
                   <span class="muted" style="font-size:12px;margin-right:6px">点击页码核验原文：</span>
@@ -179,7 +180,7 @@
                     :key="si"
                     type="button"
                     class="cite-chip"
-                    @click="openCite(s.report_id, s.page, cmpLastQuery, `${s.company_name || ''} ${s.year || ''}年`)"
+                    @click="openCite(s.report_id, s.page, m.query || cmpLastQuery, `${s.company_name || ''} ${s.year || ''}年`)"
                   >
                     {{ s.company_name || '财报' }} {{ s.year || '' }} · 第{{ s.page }}页
                   </button>
@@ -193,9 +194,9 @@
               type="text"
               class="cmp-chat-input"
               placeholder="例如：对比这几份财报的盈利质量、现金流与主要经营风险差异…"
-              :disabled="cmpChatLoading"
+              :disabled="cmpChatLoading || activePeerIds.length < 2"
             />
-            <button type="submit" class="btn btn-primary" :disabled="cmpChatLoading || !cmpQuestion.trim()">
+            <button type="submit" class="btn btn-primary" :disabled="cmpChatLoading || activePeerIds.length < 2 || !cmpQuestion.trim()">
               {{ cmpChatLoading ? '对比回答中…' : '联合提问' }}
             </button>
           </form>
@@ -216,13 +217,13 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { marked } from 'marked'
 import { compareReports, downloadCompareXlsx, getCompanyTrend, listCompanies, listReports, streamCompareChat } from '../api/client'
 import EChartBox from '../components/EChartBox.vue'
 import PdfCitationDrawer from '../components/PdfCitationDrawer.vue'
 import { currencyYiUnit, fmtAmount, fmtNum } from '../utils/format'
+import { escapeHtml, renderSafeMarkdown } from '../utils/sanitize'
 import { useViewMode } from '../composables/useViewMode'
 
 const route = useRoute()
@@ -299,6 +300,22 @@ const trendYiUnit = computed(() => currencyYiUnit(trend.value?.currency || 'CNY'
 const peerCurrencies = computed(() => Array.from(new Set((peerData.value?.items || []).map((i) => i.currency || 'CNY'))))
 const peerHasMixedCurrency = computed(() => peerCurrencies.value.length > 1)
 const peerSingleYiUnit = computed(() => currencyYiUnit(peerCurrencies.value[0] || 'CNY'))
+const activePeerIds = computed(() => (peerData.value?.items || []).map((i) => i.report_id))
+
+let trendSeq = 0
+let peerSeq = 0
+let cmpChatAbort = null
+let initialized = false
+
+function peerLegendLabel(i) {
+  const base = shortLabel(i.company_name || i.label, 12)
+  return i.year ? `${base} (${i.year})` : base
+}
+
+function peerAxisLabel(i) {
+  const base = shortLabel(i.company_name || i.label, 8)
+  return i.year ? `${base}\n${i.year}` : base
+}
 
 const shortLabel = (str, maxLen = 11) => {
   if (!str) return ''
@@ -394,9 +411,10 @@ const solvencyOption = computed(() => ({
 
 const peerRadarOption = computed(() => {
   const palette = ['#1e293b', '#5b7699', '#6b9080', '#b58b5a', '#9c6f78']
+  const items = peerData.value?.items || []
   return {
     tooltip: {},
-    legend: cleanLegend((peerData.value?.items || []).map((i) => shortLabel(i.label, 16)), { bottom: 0 }),
+    legend: cleanLegend(items.map((i) => peerLegendLabel(i)), { bottom: 0 }),
     radar: {
       center: ['50%', '45%'],
       radius: '60%',
@@ -415,8 +433,8 @@ const peerRadarOption = computed(() => {
     series: [
       {
         type: 'radar',
-        data: (peerData.value?.items || []).map((i, idx) => ({
-          name: shortLabel(i.label, 16),
+        data: items.map((i, idx) => ({
+          name: peerLegendLabel(i),
           value: [
             i.scores.solvency ?? 0,
             i.scores.profitability ?? 0,
@@ -436,12 +454,25 @@ const peerRadarOption = computed(() => {
 const peerScaleOption = computed(() => {
   const items = peerData.value?.items || []
   return {
-    tooltip: { trigger: 'axis', axisPointer: { type: 'shadow', shadowStyle: { color: 'rgba(15,23,42,0.035)' } } },
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: { type: 'shadow', shadowStyle: { color: 'rgba(15,23,42,0.035)' } },
+      formatter: (params) => {
+        if (!params?.length) return ''
+        const item = items[params[0].dataIndex]
+        const title = escapeHtml(item?.label || params[0].axisValue || '')
+        const unit = escapeHtml(currencyYiUnit(item?.currency || 'CNY'))
+        const lines = params.map(
+          (p) => `<div style="display:flex;align-items:center;gap:6px;margin-top:3px"><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${escapeHtml(p.color)}"></span><span style="color:#475569">${escapeHtml(p.seriesName)}：</span><strong style="color:#0f172a">${escapeHtml(p.value ?? '—')} ${unit}</strong></div>`
+        )
+        return `<div style="font-weight:600;margin-bottom:4px;color:#0f172a">${title}</div>${lines.join('')}`
+      },
+    },
     legend: cleanLegend(['营业收入', '净利润', '经营现金流']),
     grid: { left: 14, right: 16, top: 42, bottom: 16, containLabel: true },
     xAxis: {
-      ...cleanXAxis(items.map((i) => shortLabel(i.label, 10)), {
-        axisLabel: { color: '#334155', fontSize: 12, fontWeight: 500, interval: 0, rotate: 0, margin: 12 },
+      ...cleanXAxis(items.map((i) => peerAxisLabel(i)), {
+        axisLabel: { color: '#334155', fontSize: 12, fontWeight: 500, interval: 0, rotate: 0, margin: 12, lineHeight: 16 },
       }),
       triggerEvent: true,
       _fullLabels: items.map((i) => ({ title: i.label })),
@@ -474,32 +505,43 @@ const peerTableRows = [
 
 async function loadTrend() {
   if (!selectedCode.value) return
+  const seq = ++trendSeq
   error.value = ''
   try {
-    trend.value = await getCompanyTrend(selectedCode.value)
+    const res = await getCompanyTrend(selectedCode.value)
+    if (seq !== trendSeq) return
+    trend.value = res
   } catch (e) {
-    error.value = e.message
+    if (seq === trendSeq) error.value = e.message
   }
 }
 
 async function runPeerCompare() {
+  if (pickedIds.value.length < 2) return
+  const seq = ++peerSeq
+  if (cmpChatAbort) {
+    cmpChatAbort.abort()
+    cmpChatAbort = null
+  }
   error.value = ''
   peerLoading.value = true
   cmpMessages.value = []
   try {
-    peerData.value = await compareReports(pickedIds.value)
+    const res = await compareReports(pickedIds.value)
+    if (seq !== peerSeq) return
+    peerData.value = res
   } catch (e) {
-    error.value = e.message
+    if (seq === peerSeq) error.value = e.message
   } finally {
-    peerLoading.value = false
+    if (seq === peerSeq) peerLoading.value = false
   }
 }
 
 async function onExportCompareXlsx() {
-  if (pickedIds.value.length < 2) return
+  if (activePeerIds.value.length < 2) return
   error.value = ''
   try {
-    await downloadCompareXlsx(pickedIds.value)
+    await downloadCompareXlsx(activePeerIds.value)
   } catch (e) {
     error.value = e.message
   }
@@ -524,7 +566,16 @@ function openCite(reportId, page, query = '', title = '') {
 }
 
 function renderMd(md) {
-  return marked.parse(md || '')
+  return renderSafeMarkdown(md || '')
+}
+
+function clearCmpChat() {
+  if (cmpChatAbort) {
+    cmpChatAbort.abort()
+    cmpChatAbort = null
+  }
+  cmpChatLoading.value = false
+  cmpMessages.value = []
 }
 
 function scrollCmpBottom() {
@@ -535,18 +586,21 @@ function scrollCmpBottom() {
 
 async function askCompare(q) {
   const text = (q || '').trim()
-  if (!text || cmpChatLoading.value || pickedIds.value.length < 2) return
+  if (!text || cmpChatLoading.value || activePeerIds.value.length < 2) return
   cmpQuestion.value = ''
   cmpLastQuery.value = text
   error.value = ''
   const history = cmpMessages.value.filter((m) => m.content).map((m) => ({ role: m.role, content: m.content }))
   cmpMessages.value.push({ role: 'user', content: text })
-  const assistantMsg = { role: 'assistant', content: '', sources: [], streaming: true }
+  const assistantMsg = reactive({ role: 'assistant', content: '', sources: [], streaming: true, query: text })
   cmpMessages.value.push(assistantMsg)
   scrollCmpBottom()
   cmpChatLoading.value = true
+  const controller = new AbortController()
+  cmpChatAbort = controller
   try {
-    await streamCompareChat(pickedIds.value, text, history, {
+    await streamCompareChat(activePeerIds.value, text, history, {
+      signal: controller.signal,
       onSources: (srcs) => {
         assistantMsg.sources = srcs
         scrollCmpBottom()
@@ -560,13 +614,68 @@ async function askCompare(q) {
       },
     })
   } catch (e) {
-    error.value = e.message
-    if (!assistantMsg.content) cmpMessages.value.pop()
+    if (e?.name !== 'AbortError') {
+      error.value = e.message
+    }
+    if (!assistantMsg.content) {
+      const idx = cmpMessages.value.indexOf(assistantMsg)
+      if (idx !== -1) cmpMessages.value.splice(idx, 1)
+    }
   } finally {
     assistantMsg.streaming = false
-    cmpChatLoading.value = false
+    if (cmpChatAbort === controller) {
+      cmpChatAbort = null
+      cmpChatLoading.value = false
+    }
   }
 }
+
+async function applyRouteQuery() {
+  if (route.query.code && companies.value.some((c) => c.stock_code === route.query.code)) {
+    mode.value = 'trend'
+    if (selectedCode.value !== route.query.code) {
+      selectedCode.value = route.query.code
+      await loadTrend()
+    }
+  }
+  if (route.query.ids && doneReports.value.length >= 2) {
+    const wanted = Array.from(
+      new Set(
+        String(route.query.ids)
+          .split(',')
+          .map((x) => Number(x))
+          .filter((id) => doneReports.value.some((r) => r.id === id))
+      )
+    )
+    if (wanted.length >= 2) {
+      mode.value = 'peer'
+      pickedIds.value = wanted.slice(0, 5)
+      await runPeerCompare()
+      return true
+    }
+    if (wanted.length === 1) {
+      mode.value = 'peer'
+      const anchor = doneReports.value.find((r) => r.id === wanted[0])
+      const peers = latestCrossCompanyIds.value.filter((id) => {
+        const rep = doneReports.value.find((r) => r.id === id)
+        return id !== wanted[0] && (!anchor?.stock_code || rep?.stock_code !== anchor.stock_code)
+      })
+      const fallback = doneReports.value.map((r) => r.id).filter((id) => id !== wanted[0])
+      const merged = [wanted[0], ...(peers.length ? peers : fallback)].slice(0, 4)
+      pickedIds.value = merged
+      if (pickedIds.value.length >= 2) await runPeerCompare()
+      return true
+    }
+  }
+  return false
+}
+
+watch(
+  () => [route.query.code, route.query.ids],
+  () => {
+    if (initialized) applyRouteQuery()
+  }
+)
 
 onMounted(async () => {
   try {
@@ -579,43 +688,29 @@ onMounted(async () => {
       await loadTrend()
     }
     if (doneReports.value.length >= 2) {
-      if (route.query.ids) {
-        const wanted = String(route.query.ids)
-          .split(',')
-          .map((x) => Number(x))
-          .filter((id) => doneReports.value.some((r) => r.id === id))
-        if (wanted.length >= 2) {
+      const handled = await applyRouteQuery()
+      if (!handled) {
+        if (isInvestor.value && !route.query.code) {
           mode.value = 'peer'
-          pickedIds.value = wanted.slice(0, 5)
-          await runPeerCompare()
-          return
         }
-        if (wanted.length === 1) {
-          mode.value = 'peer'
-          const anchor = doneReports.value.find((r) => r.id === wanted[0])
-          const peers = latestCrossCompanyIds.value.filter((id) => {
-            const rep = doneReports.value.find((r) => r.id === id)
-            return id !== wanted[0] && (!anchor?.stock_code || rep?.stock_code !== anchor.stock_code)
-          })
-          const fallback = doneReports.value.map((r) => r.id).filter((id) => id !== wanted[0])
-          const merged = [wanted[0], ...(peers.length ? peers : fallback)].slice(0, 4)
-          pickedIds.value = merged
-          if (pickedIds.value.length >= 2) await runPeerCompare()
-          return
-        }
+        // 默认智能勾选不同公司的最新一份财报，若只有一家公司则取最新 2~3 年
+        pickedIds.value =
+          latestCrossCompanyIds.value.length >= 2
+            ? [...latestCrossCompanyIds.value]
+            : doneReports.value.slice(0, Math.min(3, doneReports.value.length)).map((r) => r.id)
+        await runPeerCompare()
       }
-      if (isInvestor.value && !route.query.code) {
-        mode.value = 'peer'
-      }
-      // 默认智能勾选不同公司的最新一份财报，若只有一家公司则取最新 2~3 年
-      pickedIds.value =
-        latestCrossCompanyIds.value.length >= 2
-          ? [...latestCrossCompanyIds.value]
-          : doneReports.value.slice(0, Math.min(3, doneReports.value.length)).map((r) => r.id)
-      await runPeerCompare()
     }
+    initialized = true
   } catch (e) {
     error.value = e.message
+  }
+})
+
+onBeforeUnmount(() => {
+  if (cmpChatAbort) {
+    cmpChatAbort.abort()
+    cmpChatAbort = null
   }
 })
 </script>
@@ -733,8 +828,15 @@ onMounted(async () => {
   color: #fff;
   border-color: var(--ink);
 }
+.chat-user-text {
+  color: #ffffff;
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.6;
+}
 .cmp-chat-input {
   flex: 1;
+  min-width: 0;
   height: 42px;
   padding: 0 14px;
   border: 1px solid var(--border-strong);

@@ -3,6 +3,8 @@
 输入为两期数据：cur（本期）与 prev（上期），均为 {科目key: 金额(元)} 字典。
 三年复合增速（CAGR）在多年度上下文中由 compute_cagr_3y 计算并注入。
 """
+import math
+import re
 from typing import Callable, Dict, List, NamedTuple, Optional
 
 Values = Dict[str, Optional[float]]
@@ -21,6 +23,13 @@ CATEGORIES = {
 # ---------------------------------------------------------------------------
 def _div(a: Optional[float], b: Optional[float]) -> Optional[float]:
     if a is None or b is None or b == 0:
+        return None
+    return a / b
+
+
+def _div_pos(a: Optional[float], b: Optional[float]) -> Optional[float]:
+    """要求分母严格为正的比率除法，避免负净资产/负净利润/负营收导致负负得正的严重失真。"""
+    if a is None or b is None or b <= 0:
         return None
     return a / b
 
@@ -94,15 +103,15 @@ def _interest_coverage(c: Values, p: Values):
 
 def _gross_margin(c: Values, p: Values):
     rev = _revenue(c)
-    if rev is None or c.get("operating_cost") is None:
+    if rev is None or rev <= 0 or c.get("operating_cost") is None:
         return None
-    return _pct(_div(rev - c["operating_cost"], rev))
+    return _pct(_div_pos(rev - c["operating_cost"], rev))
 
 
 def _roe(c: Values, p: Values):
     if c.get("parent_net_profit") is not None and c.get("parent_equity") is not None:
-        return _pct(_div(c["parent_net_profit"], _avg(c, p, "parent_equity")))
-    return _pct(_div(c.get("net_profit"), _avg(c, p, "total_equity")))
+        return _pct(_div_pos(c["parent_net_profit"], _avg(c, p, "parent_equity")))
+    return _pct(_div_pos(c.get("net_profit"), _avg(c, p, "total_equity")))
 
 
 def _free_cash_flow(c: Values, p: Values):
@@ -116,14 +125,14 @@ INDICATORS: List[Indicator] = [
     # ---------------- 盈利能力（6 项） ----------------
     Indicator("roe", "净资产收益率(ROE)", "profitability", "%", "归母净利润 / 平均归母净资产 × 100%", _roe, True),
     Indicator("roa", "总资产收益率(ROA)", "profitability", "%", "净利润 / 平均资产总计 × 100%",
-              lambda c, p: _pct(_div(c.get("net_profit"), _avg(c, p, "total_assets"))), True),
+              lambda c, p: _pct(_div_pos(c.get("net_profit"), _avg(c, p, "total_assets"))), True),
     Indicator("gross_margin", "毛利率", "profitability", "%", "(营业收入 - 营业成本) / 营业收入 × 100%", _gross_margin),
     Indicator("net_margin", "销售净利率", "profitability", "%", "净利润 / 营业收入 × 100%",
-              lambda c, p: _pct(_div(c.get("net_profit"), _revenue(c)))),
+              lambda c, p: _pct(_div_pos(c.get("net_profit"), _revenue(c)))),
     Indicator("operating_margin", "营业利润率", "profitability", "%", "营业利润 / 营业收入 × 100%",
-              lambda c, p: _pct(_div(c.get("operating_profit"), _revenue(c)))),
+              lambda c, p: _pct(_div_pos(c.get("operating_profit"), _revenue(c)))),
     Indicator("expense_ratio", "期间费用率", "profitability", "%", "(销售+管理+研发+财务费用) / 营业收入 × 100%",
-              lambda c, p: _pct(_div(_sum_present(c, ["selling_expense", "admin_expense", "rd_expense", "finance_expense"]), _revenue(c)))),
+              lambda c, p: _pct(_div_pos(_sum_present(c, ["selling_expense", "admin_expense", "rd_expense", "finance_expense"]), _revenue(c)))),
     # ---------------- 成长能力（7 项） ----------------
     Indicator("revenue_growth", "营业收入同比增速", "growth", "%", "(本期营业收入 - 上期) / |上期| × 100%",
               lambda c, p: _growth({"r": _revenue(c)}, {"r": _revenue(p)}, "r"), True),
@@ -141,37 +150,37 @@ INDICATORS: List[Indicator] = [
               lambda c, p: c.get("_net_profit_cagr_3y"), True),
     # ---------------- 偿债能力（7 项） ----------------
     Indicator("debt_ratio", "资产负债率", "solvency", "%", "负债合计 / 资产总计 × 100%",
-              lambda c, p: _pct(_div(c.get("total_liabilities"), c.get("total_assets")))),
+              lambda c, p: _pct(_div_pos(c.get("total_liabilities"), c.get("total_assets")))),
     Indicator("current_ratio", "流动比率", "solvency", "倍", "流动资产合计 / 流动负债合计",
-              lambda c, p: _div(c.get("current_assets"), c.get("current_liabilities"))),
+              lambda c, p: _div_pos(c.get("current_assets"), c.get("current_liabilities"))),
     Indicator("quick_ratio", "速动比率", "solvency", "倍", "(流动资产合计 - 存货) / 流动负债合计", _quick_ratio),
     Indicator("cash_ratio", "现金比率", "solvency", "倍", "货币资金 / 流动负债合计",
-              lambda c, p: _div(c.get("cash"), c.get("current_liabilities"))),
+              lambda c, p: _div_pos(c.get("cash"), c.get("current_liabilities"))),
     Indicator("interest_coverage", "利息保障倍数", "solvency", "倍", "(利润总额 + 利息费用) / 利息费用", _interest_coverage),
     Indicator("equity_multiplier", "产权比率", "solvency", "倍", "负债合计 / 所有者权益合计",
-              lambda c, p: _div(c.get("total_liabilities"), c.get("total_equity"))),
+              lambda c, p: _div_pos(c.get("total_liabilities"), c.get("total_equity"))),
     Indicator("financial_leverage", "权益乘数", "solvency", "倍", "资产总计 / 所有者权益合计",
-              lambda c, p: _div(c.get("total_assets"), c.get("total_equity"))),
+              lambda c, p: _div_pos(c.get("total_assets"), c.get("total_equity"))),
     # ---------------- 营运能力（5 项） ----------------
     Indicator("receivable_turnover", "应收账款周转率", "operation", "次", "营业收入 / 平均应收账款",
-              lambda c, p: _div(_revenue(c), _avg(c, p, "accounts_receivable")), True),
+              lambda c, p: _div_pos(_revenue(c), _avg(c, p, "accounts_receivable")), True),
     Indicator("inventory_turnover", "存货周转率", "operation", "次", "营业成本 / 平均存货",
-              lambda c, p: _div(c.get("operating_cost"), _avg(c, p, "inventory")), True),
+              lambda c, p: _div_pos(c.get("operating_cost"), _avg(c, p, "inventory")), True),
     Indicator("total_asset_turnover", "总资产周转率", "operation", "次", "营业收入 / 平均资产总计",
-              lambda c, p: _div(_revenue(c), _avg(c, p, "total_assets")), True),
+              lambda c, p: _div_pos(_revenue(c), _avg(c, p, "total_assets")), True),
     Indicator("current_asset_turnover", "流动资产周转率", "operation", "次", "营业收入 / 平均流动资产",
-              lambda c, p: _div(_revenue(c), _avg(c, p, "current_assets")), True),
+              lambda c, p: _div_pos(_revenue(c), _avg(c, p, "current_assets")), True),
     Indicator("fixed_asset_turnover", "固定资产周转率", "operation", "次", "营业收入 / 平均固定资产",
-              lambda c, p: _div(_revenue(c), _avg(c, p, "fixed_assets")), True),
+              lambda c, p: _div_pos(_revenue(c), _avg(c, p, "fixed_assets")), True),
     # ---------------- 现金流质量（5 项） ----------------
     Indicator("cash_to_profit", "经营现金流/净利润", "cashflow", "倍", "经营活动现金流量净额 / 净利润",
-              lambda c, p: _div(c.get("operating_cash_flow"), c.get("net_profit"))),
+              lambda c, p: _div_pos(c.get("operating_cash_flow"), c.get("net_profit"))),
     Indicator("sales_cash_ratio", "经营现金流/营业收入", "cashflow", "%", "经营活动现金流量净额 / 营业收入 × 100%",
-              lambda c, p: _pct(_div(c.get("operating_cash_flow"), _revenue(c)))),
+              lambda c, p: _pct(_div_pos(c.get("operating_cash_flow"), _revenue(c)))),
     Indicator("cash_flow_ratio", "现金流量比率", "cashflow", "倍", "经营活动现金流量净额 / 流动负债合计",
-              lambda c, p: _div(c.get("operating_cash_flow"), c.get("current_liabilities"))),
+              lambda c, p: _div_pos(c.get("operating_cash_flow"), c.get("current_liabilities"))),
     Indicator("cash_to_assets", "全部资产现金回收率", "cashflow", "%", "经营活动现金流量净额 / 平均资产总计 × 100%",
-              lambda c, p: _pct(_div(c.get("operating_cash_flow"), _avg(c, p, "total_assets"))), True),
+              lambda c, p: _pct(_div_pos(c.get("operating_cash_flow"), _avg(c, p, "total_assets"))), True),
     Indicator("free_cash_flow", "自由现金流", "cashflow", "亿元", "经营活动现金流量净额 - 购建长期资产支付的现金", _free_cash_flow),
 ]
 
@@ -194,12 +203,30 @@ FINANCIAL_NA_KEYS = {
 }
 
 
+_CN_FINANCIAL_KEYWORDS = ("银行", "证券", "保险", "信托", "期货", "人寿", "财险", "金融控股")
+_EN_FINANCIAL_RE = re.compile(
+    r"\b(?:bank|banking|bancorp|jpmorgan|goldman\s+sachs|morgan\s+stanley|citigroup|wells\s+fargo|insurance|reinsurance|financial\s+(?:group|services|corp|holdings))\b",
+    re.I,
+)
+_NON_FINANCIAL_EXCLUSIONS = ("softbank", "powerbank", "blood bank", "data bank")
+
+
 def detect_financial_company(company_name: Optional[str], full_name: Optional[str], cur: Values) -> bool:
     """判断是否为银行/保险/证券等金融企业（无流动资产/流动负债划分及存货）。"""
-    text = f"{company_name or ''} {full_name or ''}".lower()
-    if any(k in text for k in FINANCIAL_KEYWORDS):
+    text = f"{company_name or ''} {full_name or ''}".strip()
+    low = text.lower()
+    if any(ex in low for ex in _NON_FINANCIAL_EXCLUSIONS):
+        return False
+    if any(k in text for k in _CN_FINANCIAL_KEYWORDS) or _EN_FINANCIAL_RE.search(text):
         return True
-    if cur.get("total_assets") is not None and cur.get("current_assets") is None and cur.get("current_liabilities") is None:
+    # 启发式兜底：仅当无流动资产/负债划分、同时无存货且无传统工业营业成本时判定为金融机构
+    if (
+        cur.get("total_assets") is not None
+        and cur.get("current_assets") is None
+        and cur.get("current_liabilities") is None
+        and cur.get("inventory") is None
+        and cur.get("operating_cost") is None
+    ):
         return True
     return False
 
@@ -233,7 +260,8 @@ def build_indicator_table(cur: Values, prev: Values, is_financial: bool = False,
     """生成本期与上期的指标对比表；若为金融企业，对不适用的非金融指标标注“金融业不适用”。"""
     now = compute_indicators(cur, prev)
     before = compute_indicators(prev, {})
-    fcf_unit = _FCF_CURRENCY_UNIT.get((currency or "CNY").upper(), "亿元")
+    cur_code = (currency or "CNY").upper()
+    fcf_unit = _FCF_CURRENCY_UNIT.get(cur_code, f"亿{cur_code}")
     rows = []
     for ind in INDICATORS:
         na = is_financial and (ind.key in FINANCIAL_NA_KEYS)
@@ -264,10 +292,10 @@ def compute_dupont(cur: Values, prev: Optional[Values] = None) -> dict:
         np_ = c.get("net_profit")
         avg_assets = _avg(c, p, "total_assets")
         avg_equity = _avg(c, p, "total_equity")
-        nm = _pct(_div(np_, rev))  # %
-        at = _div(rev, avg_assets)  # 次
-        em = _div(avg_assets, avg_equity)  # 倍
-        roe_total = _pct(_div(np_, avg_equity))  # %
+        nm = _pct(_div_pos(np_, rev))  # %
+        at = _div_pos(rev, avg_assets)  # 次
+        em = _div_pos(avg_assets, avg_equity)  # 倍
+        roe_total = _pct(_div_pos(np_, avg_equity))  # %
         roe_parent = _roe(c, p)
         product = (nm * at * em) if (nm is not None and at is not None and em is not None) else None
         return {
@@ -282,7 +310,7 @@ def compute_dupont(cur: Values, prev: Optional[Values] = None) -> dict:
     now = _calc(cur, prev)
     before = _calc(prev, {})
 
-    # 变动归因说明
+    # 变动归因说明（优先匹配与 ROE 变动方向一致的真实驱动因子）
     driver = "需结合连续两期数据判断驱动因子。"
     if now["roe"] is not None and before["roe"] is not None:
         diff = round(now["roe"] - before["roe"], 2)
@@ -293,12 +321,16 @@ def compute_dupont(cur: Values, prev: Optional[Values] = None) -> dict:
             ("equity_multiplier", "权益乘数", "倍"),
         ]:
             if now[k] is not None and before[k] is not None and before[k] != 0:
-                rel = (now[k] - before[k]) / abs(before[k])
-                parts.append((abs(rel), label, now[k] - before[k], unit))
+                if now[k] > 0 and before[k] > 0:
+                    contrib = math.log(now[k] / before[k])
+                else:
+                    contrib = (now[k] - before[k]) / abs(before[k])
+                aligned = 1 if (diff == 0 or (diff > 0 and contrib > 0) or (diff < 0 and contrib < 0)) else 0
+                parts.append((aligned, abs(contrib), label, now[k] - before[k], unit))
         parts.sort(reverse=True)
         direction = "提升" if diff > 0 else ("下降" if diff < 0 else "基本持平")
         if parts:
-            _, top_label, top_delta, top_unit = parts[0]
+            _, _, top_label, top_delta, top_unit = parts[0]
             sign = "+" if top_delta > 0 else ""
             driver = (
                 f"本期 ROE 为 {now['roe']:.2f}%，较上期（{before['roe']:.2f}%）{direction} {abs(diff):.2f} 个百分点，"
@@ -321,16 +353,24 @@ def _scale(x: Optional[float], lo: float, hi: float) -> Optional[float]:
     return max(0.0, min(100.0, (x - lo) / (hi - lo) * 100))
 
 
-def compute_scores(ind: Dict[str, Optional[float]]) -> Dict[str, Optional[float]]:
+def compute_scores(ind: Dict[str, Optional[float]], is_financial: bool = False) -> Dict[str, Optional[float]]:
     def mean(vals):
         vals = [v for v in vals if v is not None]
         return round(sum(vals) / len(vals), 1) if vals else None
 
     debt = ind.get("debt_ratio")
+    if is_financial:
+        # 银行/保险/证券采用高杠杆低周转模式（优质大型银行资产负债率通常在 89%~92%），按金融行业口径评估
+        solvency_score = mean([_scale(None if debt is None else -debt, -98, -88)])
+        operation_score = mean([_scale(ind.get("roa"), 0.2, 1.5), _scale(ind.get("total_asset_turnover"), 0.01, 0.06)])
+    else:
+        solvency_score = mean([_scale(ind.get("current_ratio"), 0.5, 2.5), _scale(None if debt is None else -debt, -90, -30)])
+        operation_score = mean([_scale(ind.get("total_asset_turnover"), 0.2, 1.5), _scale(ind.get("current_asset_turnover"), 0.3, 3)])
+
     return {
-        "solvency": mean([_scale(ind.get("current_ratio"), 0.5, 2.5), _scale(None if debt is None else -debt, -90, -30)]),
+        "solvency": solvency_score,
         "profitability": mean([_scale(ind.get("roe"), 0, 25), _scale(ind.get("net_margin"), 0, 30)]),
-        "operation": mean([_scale(ind.get("total_asset_turnover"), 0.2, 1.5), _scale(ind.get("current_asset_turnover"), 0.3, 3)]),
+        "operation": operation_score,
         "growth": mean([_scale(ind.get("revenue_growth"), -20, 30), _scale(ind.get("net_profit_growth"), -30, 40)]),
         "cashflow": mean([_scale(ind.get("cash_to_profit"), 0, 1.5), _scale(ind.get("sales_cash_ratio"), -5, 25)]),
     }

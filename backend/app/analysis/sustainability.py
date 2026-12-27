@@ -42,7 +42,7 @@ def evaluate_sustainability(
     """
     citations = citations or {}
     currency_norm = (currency or "CNY").upper()
-    u_yi = _CUR_YI.get(currency_norm, "亿元")
+    u_yi = _CUR_YI.get(currency_norm, f"亿{currency_norm}")
     years = sorted(merged_by_year)
     recent_years = years[-5:]  # 最多取最近 5 年
 
@@ -78,18 +78,21 @@ def evaluate_sustainability(
         })
 
     enough_years = len(recent_years) >= 3
-    # 计算三年复合增速（若恰好 3 年则跨越 2 个间隔；≥4 年则取近 3 年间隔，即 t 与 t-3）
-    span = min(3, len(recent_years) - 1) if len(recent_years) >= 2 else 0
+    # 计算复合增速：严格使用真实日历年差 (y_end - y_start)，防止缺失年份导致指数虚高
+    idx_span = min(3, len(recent_years) - 1) if len(recent_years) >= 2 else 0
+    span = 0
     rev_cagr = np_cagr = ocf_cagr = None
-    if span >= 1:
-        y_end, y_start = recent_years[-1], recent_years[-1 - span]
-        rev_cagr = compute_cagr(_rev(merged_by_year[y_end]), _rev(merged_by_year[y_start]), span)
-        np_cagr = compute_cagr(merged_by_year[y_end].get("net_profit"), merged_by_year[y_start].get("net_profit"), span)
-        ocf_cagr = compute_cagr(
-            merged_by_year[y_end].get("operating_cash_flow"),
-            merged_by_year[y_start].get("operating_cash_flow"),
-            span,
-        )
+    if idx_span >= 1:
+        y_end, y_start = recent_years[-1], recent_years[-1 - idx_span]
+        span = y_end - y_start
+        if span >= 1:
+            rev_cagr = compute_cagr(_rev(merged_by_year[y_end]), _rev(merged_by_year[y_start]), span)
+            np_cagr = compute_cagr(merged_by_year[y_end].get("net_profit"), merged_by_year[y_start].get("net_profit"), span)
+            ocf_cagr = compute_cagr(
+                merged_by_year[y_end].get("operating_cash_flow"),
+                merged_by_year[y_start].get("operating_cash_flow"),
+                span,
+            )
 
     # 取最近 3 年（或全部可得年份）做四维度核查打分（满分 100）
     window = series[-3:] if len(series) >= 3 else series
@@ -128,51 +131,57 @@ def evaluate_sustainability(
     score += s2
     checks.append({"dimension": "营收与利润匹配度", "score": s2, "max_score": 25, "status": st2, "detail": d2})
 
-    # 维度 3：利润与经营现金流匹配度（30 分，核心防“纸面富贵”；银行存贷款波动特殊豁免）
-    cum_np = sum(w["net_profit"] for w in window if w["net_profit"] is not None)
-    cum_ocf = sum(w["operating_cash_flow"] for w in window if w["operating_cash_flow"] is not None)
-    cum_ratio = round(cum_ocf / cum_np, 2) if (cum_np and cum_np > 0 and any(w["operating_cash_flow"] is not None for w in window)) else None
-    ocf_pos_cnt = sum(1 for w in window if (w["operating_cash_flow"] or 0) > 0)
-    if cum_ratio is not None and cum_ratio >= 0.9 and ocf_pos_cnt == len(window):
+    # 维度 3：利润与经营现金流匹配度（30 分；严格按“同年度两项均非空”配对汇总，防止错位）
+    paired_ocf = [(w["net_profit"], w["operating_cash_flow"]) for w in window if w["net_profit"] is not None and w["operating_cash_flow"] is not None]
+    cum_np = sum(a for a, _ in paired_ocf)
+    cum_ocf = sum(b for _, b in paired_ocf)
+    cum_ratio = round(cum_ocf / cum_np, 2) if (paired_ocf and cum_np > 0) else None
+    ocf_pos_cnt = sum(1 for _, b in paired_ocf if b > 0)
+    if cum_ratio is not None and cum_ratio >= 0.9 and paired_ocf and ocf_pos_cnt == len(paired_ocf):
         s3, st3 = 30, "pass"
-        d3 = f"近 {len(window)} 年累计经营现金流 / 累计净利润 = {cum_ratio:.2f} 倍，且每年经营现金流均为正，利润含金量高。"
+        d3 = f"近 {len(paired_ocf)} 年累计经营现金流 / 累计净利润 = {cum_ratio:.2f} 倍，且每年经营现金流均为正，利润含金量高。"
     elif is_financial and profits and pos_profit_cnt == len(profits):
         s3, st3 = 22, "pass"
         d3 = f"金融类企业经营现金流受存贷款及同业资金净变动影响较大（累计净现比 {cum_ratio if cum_ratio is not None else '—'}），结合持续盈利能力判定为稳健。"
     elif cum_ratio is not None and cum_ratio >= 0.6:
         s3, st3 = 18, "warn"
-        d3 = f"近 {len(window)} 年累计净现比为 {cum_ratio:.2f} 倍，现金回款尚可但与利润匹配度一般。"
+        d3 = f"近 {len(paired_ocf)} 年累计净现比为 {cum_ratio:.2f} 倍，现金回款尚可但与利润匹配度一般。"
     else:
         s3, st3 = 5, "fail"
         d3 = f"经营现金流持续偏弱或显著低于净利润（累计净现比 {cum_ratio if cum_ratio is not None else '不适用'}），需警惕应收账款或存货积压风险。"
     score += s3
     checks.append({"dimension": "现金流与利润匹配度", "score": s3, "max_score": 30, "status": st3, "detail": d3})
 
-    # 维度 4：盈利质量与稳定性（20 分：毛利率波动 + ROE）
+    # 维度 4：盈利质量与稳定性（20 分：毛利率波动 + ROE；不足 2 年样本不虚标 0.0% 波动满分）
     gms = [w["gross_margin"] for w in window if w["gross_margin"] is not None]
     roes = [w["roe"] for w in window if w["roe"] is not None]
-    gm_std = round(pstdev(gms), 2) if len(gms) >= 2 else 0.0
+    gm_std = round(pstdev(gms), 2) if len(gms) >= 2 else None
     avg_roe = round(sum(roes) / len(roes), 2) if roes else None
-    if avg_roe is not None and avg_roe >= 12 and (is_financial or gm_std <= 3.0):
+    if avg_roe is not None and avg_roe >= 12 and (is_financial or (gm_std is not None and gm_std <= 3.0)):
         s4, st4 = 20, "pass"
         d4 = (
             f"近 {len(window)} 年平均 ROE 为 {avg_roe:.2f}%（金融业不适用毛利率），盈利护城河稳固。"
             if is_financial
             else f"近 {len(window)} 年平均 ROE 为 {avg_roe:.2f}%，毛利率标准差仅 {gm_std:.2f}%，盈利护城河稳固。"
         )
-    elif avg_roe is not None and avg_roe >= 6 and (is_financial or gm_std <= 6.0):
+    elif avg_roe is not None and avg_roe >= 6 and (is_financial or gm_std is None or gm_std <= 6.0):
         s4, st4 = 12, "warn"
-        d4 = f"近 {len(window)} 年平均 ROE 为 {avg_roe:.2f}%，盈利稳定性中等。"
+        gm_note = f"，毛利率标准差 {gm_std:.2f}%" if gm_std is not None else "（毛利率年度样本不足 2 年，待补齐验证稳定性）"
+        d4 = f"近 {len(window)} 年平均 ROE 为 {avg_roe:.2f}%{gm_note}，盈利稳定性中等。"
     else:
         s4, st4 = 4, "fail"
-        d4 = f"平均 ROE（{avg_roe if avg_roe is not None else '—'}%）偏低或毛利率波动较大（标准差 {gm_std:.2f}%），周期性较强。"
+        gm_str = f"{gm_std:.2f}%" if gm_std is not None else "样本不足"
+        d4 = f"平均 ROE（{avg_roe if avg_roe is not None else '—'}%）偏低或毛利率波动较大（标准差 {gm_str}），周期性较强。"
     score += s4
     checks.append({"dimension": "盈利质量与稳定性", "score": s4, "max_score": 20, "status": st4, "detail": d4})
 
-    if score >= 75:
+    if score >= 75 and enough_years:
         verdict, level = "可持续盈利（高确定性）", "high"
     elif score >= 50:
-        verdict, level = "基本可持续（需关注波动）", "medium"
+        verdict, level = (
+            "基本可持续（需关注波动）" if enough_years else "初步稳健（样本不足 3 年，置信度受限）",
+            "medium",
+        )
     else:
         verdict, level = "盈利可持续性偏弱（高风险）", "low"
 

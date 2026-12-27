@@ -35,7 +35,7 @@ html {
 
 html, body {
   margin: 0;
-  overflow-x: hidden;
+  overflow-x: clip;
   -webkit-text-size-adjust: 100%;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -59,6 +59,42 @@ a {
 
 a:hover {
   color: var(--primary-hover);
+}
+
+.search-input {
+  height: 36px;
+  padding: 6px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  font-size: 13.5px;
+  background: var(--surface);
+  color: var(--text);
+  outline: none;
+  min-width: 0;
+  transition: border-color 0.16s var(--ease), box-shadow 0.16s var(--ease);
+}
+.search-input:focus {
+  border-color: var(--ink);
+  box-shadow: 0 0 0 3px rgba(15, 23, 42, 0.08);
+}
+
+.page-cite-link {
+  display: inline;
+  padding: 0 3px;
+  margin: 0 1px;
+  border: none;
+  background: transparent;
+  color: var(--primary);
+  font: inherit;
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.page-cite-link:hover {
+  color: var(--ink);
+  background: rgba(15, 23, 42, 0.05);
+  border-radius: 4px;
 }
 
 code {

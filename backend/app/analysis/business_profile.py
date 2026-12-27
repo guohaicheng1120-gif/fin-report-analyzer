@@ -78,29 +78,37 @@ _CUST_RATIO_RE = re.compile(r"前五名客户销售额[^。；\n]{0,60}?占年�
 _SUPP_RATIO_RE = re.compile(r"前五名供应商采购额[^。；\n]{0,60}?占年度采购总额\s*([\d\.]+%?)")
 
 
-def _gather_excerpts(chunks: List[Tuple[int, str]], max_chars: int = 4200) -> Dict[str, List[dict]]:
+_TAG_BUDGETS = {
+    "business": 1100,
+    "products": 1200,
+    "cust_supp": 1000,
+    "related": 1300,
+}
+
+
+def _gather_excerpts(chunks: List[Tuple[int, str]], max_chars: int = 4600) -> Dict[str, List[dict]]:
     r = retriever.Retriever(chunks)
     sample = "".join(c for _, c in chunks[:8])
     is_en = (sum(1 for ch in sample if "a" <= ch.lower() <= "z") / max(len(sample), 1)) > 0.45
     queries = _BUSINESS_QUERIES_EN if is_en else _BUSINESS_QUERIES
     grouped: Dict[str, List[dict]] = {}
-    seen = set()
-    total = 0
+    # 每个维度使用独立去重集与字符配额，确保“上下游客户供应商”与“关联交易方”互不抢占
     for tag, q, k in queries:
+        budget = min(_TAG_BUDGETS.get(tag, 1100), max_chars)
         hits = []
-        # 内部固定关键词检索直接走极速 BM25（~5ms），避免触发 20 次冗余 Embedding 调用
+        seen = set()
+        tag_chars = 0
+        # 内部固定关键词检索直接走极速 BM25（~5ms），避免触发冗余 Embedding 调用
         for h in r.search(q, k=k, use_hybrid=False):
             key = (h["page"], h["content"][:40])
             if key in seen:
                 continue
             seen.add(key)
             hits.append(h)
-            total += len(h["content"])
-            if total >= max_chars:
+            tag_chars += len(h["content"])
+            if tag_chars >= budget:
                 break
         grouped[tag] = hits
-        if total >= max_chars:
-            break
     return grouped
 
 
@@ -182,7 +190,7 @@ def extract_business_profile(meta: dict, chunks: List[Tuple[int, str]]) -> dict:
         if not hits:
             continue
         blocks.append(f"### {title}\n" + "\n\n".join(f"[第{h['page']}页] {h['content']}" for h in hits))
-    excerpt_text = "\n\n".join(blocks)[:4200]
+    excerpt_text = "\n\n".join(blocks)[:4800]
 
     prompt = _PROFILE_PROMPT.format(
         company=meta.get("company_name") or "未知公司",
@@ -190,6 +198,23 @@ def extract_business_profile(meta: dict, chunks: List[Tuple[int, str]]) -> dict:
         year=meta.get("year") or "—",
         excerpts=excerpt_text or "（无）",
     )
+
+    def _norm_page(val) -> Optional[int]:
+        if isinstance(val, bool) or val is None:
+            return None
+        try:
+            p = int(val)
+            return p if p >= 1 else None
+        except (TypeError, ValueError):
+            return None
+
+    def _norm_str(val, default: str = "") -> str:
+        if val is None:
+            return default
+        if isinstance(val, (dict, list)):
+            return json.dumps(val, ensure_ascii=False)[:300]
+        return str(val).strip()
+
     try:
         raw = llm.chat(
             [
@@ -197,22 +222,56 @@ def extract_business_profile(meta: dict, chunks: List[Tuple[int, str]]) -> dict:
                 {"role": "user", "content": prompt},
             ],
             temperature=0.1,
-            max_tokens=1150,
+            max_tokens=2200,
         )
         m = re.search(r"\{.*\}", raw, re.S)
         if not m:
             raise ValueError("大模型未返回 JSON")
         data = json.loads(m.group(0))
+        if not isinstance(data, dict):
+            raise ValueError("大模型返回的 JSON 不是对象")
+
+        raw_products = data.get("products") if isinstance(data.get("products"), list) else []
+        norm_products = [
+            {
+                "name": _norm_str(p.get("name"), "未命名产品"),
+                "category": _norm_str(p.get("category"), "主营产品"),
+                "revenue_share": _norm_str(p.get("revenue_share"), "未披露"),
+                "description": _norm_str(p.get("description")),
+                "page": _norm_page(p.get("page")),
+            }
+            for p in raw_products[:10]
+            if isinstance(p, dict) and _norm_str(p.get("name"))
+        ]
+
+        raw_cs = data.get("customers_suppliers") if isinstance(data.get("customers_suppliers"), dict) else {}
+        norm_cs = {
+            "top5_customers_ratio": _norm_str(raw_cs.get("top5_customers_ratio"), "未披露") or "未披露",
+            "top5_suppliers_ratio": _norm_str(raw_cs.get("top5_suppliers_ratio"), "未披露") or "未披露",
+            "summary": _norm_str(raw_cs.get("summary")),
+        }
+
+        raw_rp = data.get("related_parties") if isinstance(data.get("related_parties"), list) else []
+        norm_rp = [
+            {
+                "name": _norm_str(rp.get("name"), "未命名关联方"),
+                "relationship": _norm_str(rp.get("relationship") or rp.get("relation"), "关联方"),
+                "transaction_type": _norm_str(rp.get("transaction_type") or rp.get("transaction")),
+                "amount": _norm_str(rp.get("amount"), "未披露") or "未披露",
+                "page": _norm_page(rp.get("page")),
+            }
+            for rp in raw_rp[:12]
+            if isinstance(rp, dict) and _norm_str(rp.get("name"))
+        ]
+
         return {
             "mode": "llm",
-            "summary": str(data.get("summary") or "").strip(),
-            "business_model": str(data.get("business_model") or "").strip(),
-            "industry_position": str(data.get("industry_position") or "").strip(),
-            "products": data.get("products") if isinstance(data.get("products"), list) else [],
-            "customers_suppliers": data.get("customers_suppliers")
-            if isinstance(data.get("customers_suppliers"), dict)
-            else {"top5_customers_ratio": "未披露", "top5_suppliers_ratio": "未披露", "summary": ""},
-            "related_parties": data.get("related_parties") if isinstance(data.get("related_parties"), list) else [],
+            "summary": _norm_str(data.get("summary")),
+            "business_model": _norm_str(data.get("business_model")),
+            "industry_position": _norm_str(data.get("industry_position")),
+            "products": norm_products,
+            "customers_suppliers": norm_cs,
+            "related_parties": norm_rp,
             "source_pages": source_pages,
         }
     except Exception as e:

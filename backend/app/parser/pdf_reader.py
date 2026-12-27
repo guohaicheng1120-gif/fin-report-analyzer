@@ -27,10 +27,14 @@ def read_pages(path: str) -> List[str]:
     try:
         for i in range(len(pdf)):
             page = pdf[i]
-            textpage = page.get_textpage()
-            pages.append(clean_text(textpage.get_text_range()))
-            textpage.close()
-            page.close()
+            try:
+                textpage = page.get_textpage()
+                try:
+                    pages.append(clean_text(textpage.get_text_range()))
+                finally:
+                    textpage.close()
+            finally:
+                page.close()
     finally:
         pdf.close()
     return pages
@@ -47,7 +51,9 @@ _YEAR_PATTERNS = [
 ]
 _CODE_RE = re.compile(r"(?:股票代码|证券代码|公司代码|A股代码)\s*[：:]?\s*(\d{6})")
 _EN_TICKER_RE = re.compile(r"(?:Trading\s+Symbol(?:\(s\))?|NASDAQ|NYSE)\s*[:：]?\s*([A-Z]{1,5})\b")
-_SHORT_RE = re.compile(r"(?:股票简称|证券简称|公司简称|A股简称)\s*[：:]?\s*([\u4e00-\u9fa5A-Za-z\*]{2,12})")
+_EN_TICKER_STOP = {"INC", "LLC", "PLC", "LTD", "CORP", "THE", "AND", "FOR", "CLASS", "STOCK"}
+_SHORT_RE = re.compile(r"(?:股票简称|证券简称|公司简称|A股简称)\s*[：:]?\s*([\u4e00-\u9fa5A-Za-z0-9\*]{2,12})")
+_SHORT_STOP = {"股票代码", "证券代码", "公司代码", "变更前", "上市交易所", "股票上市", "交易所", "股票种类", "不适用"}
 _FULL_RE = re.compile(r"([\u4e00-\u9fa5（）()]{2,40}?(?:股份有限公司|集团有限公司|有限责任公司|有限公司))")
 _EN_CORP_RE = re.compile(r"\b([A-Z][A-Za-z0-9&,\.\- ]{2,50}?(?:Inc\.|Corporation|Corp\.|Limited|Ltd\.|PLC|Company))\b")
 
@@ -63,12 +69,16 @@ def detect_meta(doc: ParsedDocument) -> None:
     if m:
         doc.stock_code = m.group(1)
     else:
-        m_en = _EN_TICKER_RE.search("\n".join(doc.pages[:4]))
-        if m_en:
-            doc.stock_code = m_en.group(1)
-    m = _SHORT_RE.search(head)
-    if m:
-        doc.company_name = m.group(1)
+        for m_en in _EN_TICKER_RE.finditer("\n".join(doc.pages[:4])):
+            cand = m_en.group(1)
+            if cand not in _EN_TICKER_STOP:
+                doc.stock_code = cand
+                break
+    for m in _SHORT_RE.finditer(head):
+        cand = m.group(1).strip()
+        if cand and not any(sw in cand for sw in _SHORT_STOP):
+            doc.company_name = cand
+            break
     m = _FULL_RE.search("\n".join(doc.pages[:2]))
     if m:
         doc.full_name = m.group(1)

@@ -70,7 +70,9 @@ def tokenize(text: str, expand_synonyms: bool = False) -> List[str]:
         seen = set(tokens)
         for t in tokens:
             for k, vals in _SYNONYMS.items():
-                if t == k or (len(k) >= 2 and k in t):
+                # 英文/ASCII 同义词仅精确匹配（避免 "ai" 误命中 detail/main/retail/taiwan 等英文单词）
+                matched = (t == k) or (not k.isascii() and len(k) >= 2 and k in t)
+                if matched:
                     for v in vals:
                         vl = v.lower()
                         if vl not in seen:
@@ -83,6 +85,7 @@ def tokenize(text: str, expand_synonyms: bool = False) -> List[str]:
 
 def chunk_pages(pages: List[str], size: int = 500, overlap: int = 80) -> List[Tuple[int, str]]:
     """按页切分为约 size 字的片段，返回 [(页码(从1开始), 文本)]。"""
+    step = max(1, size - overlap)
     chunks: List[Tuple[int, str]] = []
     for page_no, text in enumerate(pages, start=1):
         text = (text or "").strip()
@@ -95,7 +98,7 @@ def chunk_pages(pages: List[str], size: int = 500, overlap: int = 80) -> List[Tu
                 chunks.append((page_no, piece))
             if start + size >= len(text):
                 break
-            start += size - overlap
+            start += step
     return chunks
 
 
@@ -106,14 +109,30 @@ _EMBED_CACHE: "OrderedDict[str, List[float]]" = OrderedDict()
 _EMBED_LOCK = threading.Lock()
 _EMBED_CACHE_MAX = 1500
 _EMBED_BATCH_SIZE = 10
+_EMBED_CLIENT = None
+_EMBED_CLIENT_SIG = None
+
+
+def _get_embed_client():
+    global _EMBED_CLIENT, _EMBED_CLIENT_SIG
+    sig = (settings.llm_api_key, settings.llm_base_url)
+    with _EMBED_LOCK:
+        if _EMBED_CLIENT is None or _EMBED_CLIENT_SIG != sig:
+            from openai import OpenAI
+
+            _EMBED_CLIENT = OpenAI(api_key=settings.llm_api_key, base_url=settings.llm_base_url, timeout=15)
+            _EMBED_CLIENT_SIG = sig
+        return _EMBED_CLIENT
 
 
 def _embed_key(text: str) -> str:
-    raw = f"{settings.embedding_model}:{text[:800]}".encode("utf-8", errors="ignore")
+    raw = f"{settings.llm_base_url}|{settings.embedding_model}:{(text or '')[:800]}".encode("utf-8", errors="ignore")
     return hashlib.sha1(raw).hexdigest()
 
 
 def _cosine(a: List[float], b: List[float]) -> float:
+    if len(a) != len(b) or not a:
+        return 0.0
     dot = sum(x * y for x, y in zip(a, b))
     na = math.sqrt(sum(x * x for x in a))
     nb = math.sqrt(sum(y * y for y in b))
@@ -142,17 +161,16 @@ def embed_texts(texts: List[str]) -> Optional[List[List[float]]]:
 
     if missing_indices:
         try:
-            from openai import OpenAI
-
-            client = OpenAI(api_key=settings.llm_api_key, base_url=settings.llm_base_url, timeout=15)
+            client = _get_embed_client()
             for start in range(0, len(missing_indices), _EMBED_BATCH_SIZE):
                 batch_idx = missing_indices[start:start + _EMBED_BATCH_SIZE]
-                batch_inputs = [texts[i][:800] or " " for i in batch_idx]
+                batch_inputs = [((texts[i] or "")[:800].strip() or "_") for i in batch_idx]
                 resp = client.embeddings.create(model=settings.embedding_model, input=batch_inputs)
                 if not resp.data or len(resp.data) != len(batch_idx):
                     return None
+                ordered_data = sorted(enumerate(resp.data), key=lambda pair: getattr(pair[1], "index", pair[0]))
                 with _EMBED_LOCK:
-                    for idx, item in zip(batch_idx, resp.data):
+                    for idx, (_, item) in zip(batch_idx, ordered_data):
                         vec = list(item.embedding)
                         vectors[idx] = vec
                         _EMBED_CACHE[keys[idx]] = vec
@@ -240,27 +258,36 @@ class Retriever:
         ]
 
 
-# 进程内 LRU 缓存，避免每次问答都重新建立索引
-_cache: "OrderedDict[int, Retriever]" = OrderedDict()
+# 进程内 LRU 缓存（含版本签名与失效代数，防止 Celery 重跑或多进程脑裂命中脏缓存）
+_cache: "OrderedDict[int, Tuple[str, Retriever]]" = OrderedDict()
+_gen: Dict[int, int] = {}
 _lock = threading.Lock()
 _CACHE_SIZE = 16
 
 
-def get_retriever(report_id: int, loader: Callable[[], List[Tuple[int, str]]]) -> Retriever:
+def get_retriever(
+    report_id: int,
+    loader: Callable[[], List[Tuple[int, str]]],
+    version: str = "",
+) -> Retriever:
     with _lock:
-        if report_id in _cache:
+        start_gen = _gen.get(report_id, 0)
+        entry = _cache.get(report_id)
+        if entry is not None and (not version or entry[0] == version):
             _cache.move_to_end(report_id)
-            return _cache[report_id]
-    retriever = Retriever(loader())
+            return entry[1]
+    retriever_obj = Retriever(loader())
     with _lock:
-        _cache[report_id] = retriever
-        while len(_cache) > _CACHE_SIZE:
-            _cache.popitem(last=False)
-    return retriever
+        if _gen.get(report_id, 0) == start_gen:
+            _cache[report_id] = (version, retriever_obj)
+            while len(_cache) > _CACHE_SIZE:
+                _cache.popitem(last=False)
+    return retriever_obj
 
 
 def invalidate(report_id: int) -> None:
     with _lock:
+        _gen[report_id] = _gen.get(report_id, 0) + 1
         _cache.pop(report_id, None)
 
 

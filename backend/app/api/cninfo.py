@@ -20,11 +20,11 @@ router = APIRouter(prefix="/api/cninfo", tags=["巨潮资讯自动获取"])
 
 
 class FetchItem(BaseModel):
-    code: str
-    company_name: str = ""
-    year: int
-    title: str
-    adjunct_url: str
+    code: str = Field(..., min_length=1, max_length=16)
+    company_name: str = Field("", max_length=128)
+    year: int = Field(..., ge=1990, le=2100)
+    title: str = Field(..., max_length=255)
+    adjunct_url: str = Field(..., max_length=512)
 
 
 class FetchRequest(BaseModel):
@@ -74,17 +74,32 @@ def fetch_reports(
             filename=filename[:255],
             storage_key=key,
             file_size=len(data),
-            company_name=item.company_name or None,
-            stock_code=item.code,
+            company_name=(item.company_name or "")[:128] or None,
+            stock_code=item.code[:16],
             year=item.year,
             status="pending",
             progress="已从巨潮资讯网获取，等待解析",
         )
-        db.add(report)
-        db.commit()
-        db.refresh(report)
+        try:
+            db.add(report)
+            db.commit()
+            db.refresh(report)
+        except Exception:
+            db.rollback()
+            try:
+                storage.delete(key)
+            except Exception:
+                pass
+            raise
         record_log(db, current_user.id, "cninfo_fetch", f"{item.company_name or item.code} ({item.year})",
                    status="success", report_id=report.id, detail=f"已从巨潮下载入库 ({round(len(data) / 1024 / 1024, 2)} MB)")
-        dispatch("process_report", report.id, background_tasks)
+        try:
+            dispatch("process_report", report.id, background_tasks)
+        except Exception as e:
+            report.status = "failed"
+            report.progress = "任务投递失败"
+            report.error = f"消息队列暂不可用：{e}"[:500]
+            db.commit()
+            raise HTTPException(status_code=503, detail="异步任务队列暂不可用，请稍后重试")
         created.append(report)
     return created

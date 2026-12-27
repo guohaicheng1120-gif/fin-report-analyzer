@@ -91,6 +91,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { getReportPagePreview, openReportPdf } from '../api/client'
+import { escapeHtml } from '../utils/sanitize'
 
 const props = defineProps({
   visible: { type: Boolean, default: false },
@@ -109,26 +110,29 @@ const viewMode = ref('image')
 const loading = ref(false)
 const err = ref('')
 const preview = ref(null)
+let loadSeq = 0
+let lastReportId = null
 
 const highlightedTextHtml = computed(() => {
   const raw = preview.value?.text || '（该页未提取到纯文本，请切换原件扫描图查看）'
-  const escaped = raw
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
   const kw = (kwInput.value || '').trim()
-  if (!kw || kw.length < 2) return escaped
+  if (!kw || kw.length < 2) return escapeHtml(raw)
   const terms = kw
     .split(/[\s,，、/]+/)
     .map((t) => t.trim())
     .filter((t) => t.length >= 2)
     .slice(0, 6)
-  if (!terms.length) return escaped
+  if (!terms.length) return escapeHtml(raw)
   const pat = terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')
   try {
-    return escaped.replace(new RegExp(`(${pat})`, 'gi'), '<mark class="text-hl">$1</mark>')
+    // 先对原始文本分词匹配，再逐段 HTML 转义，彻底修复 R&D / AT&T / &amp; 实体错位问题
+    const re = new RegExp(`(${pat})`, 'gi')
+    const parts = raw.split(re)
+    return parts
+      .map((seg, idx) => (idx % 2 === 1 ? `<mark class="text-hl">${escapeHtml(seg)}</mark>` : escapeHtml(seg)))
+      .join('')
   } catch {
-    return escaped
+    return escapeHtml(raw)
   }
 })
 
@@ -138,25 +142,28 @@ function close() {
 
 async function loadPage() {
   if (!props.reportId || !currentPage.value) return
+  const seq = ++loadSeq
   loading.value = true
   err.value = ''
   try {
     const data = await getReportPagePreview(props.reportId, currentPage.value, kwInput.value)
+    if (seq !== loadSeq) return
     preview.value = data
-    if (data.is_text_only) viewMode.value = 'text'
+    viewMode.value = data.is_text_only ? 'text' : viewMode.value === 'text' ? 'text' : 'image'
     pageCount.value = data.page_count || pageCount.value
     jumpInput.value = data.page
   } catch (e) {
+    if (seq !== loadSeq) return
     err.value = e.message || '加载失败'
     preview.value = null
   } finally {
-    loading.value = false
+    if (seq === loadSeq) loading.value = false
   }
 }
 
 function goPage(p) {
-  const n = Number(p)
-  if (!n || n < 1) return
+  const n = Math.floor(Number(p))
+  if (!Number.isFinite(n) || n < 1) return
   if (pageCount.value && n > pageCount.value) return
   currentPage.value = n
   jumpInput.value = n
@@ -176,7 +183,13 @@ watch(
   () => [props.visible, props.reportId, props.page, props.query],
   ([vis, rid, pg, q]) => {
     if (vis && rid) {
-      currentPage.value = Math.max(1, Number(pg) || 1)
+      if (String(rid) !== String(lastReportId)) {
+        lastReportId = rid
+        viewMode.value = 'image'
+        pageCount.value = 0
+        preview.value = null
+      }
+      currentPage.value = Math.max(1, Math.floor(Number(pg) || 1))
       jumpInput.value = currentPage.value
       kwInput.value = q || ''
       loadPage()

@@ -7,8 +7,10 @@ import uuid
 from datetime import datetime, timedelta
 from typing import List, Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Path, Query, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response, StreamingResponse
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..analysis.business_profile import extract_business_profile
@@ -31,7 +33,7 @@ from ..schemas import (
 )
 from ..services.excel_export import build_report_xlsx
 from ..services.html_export import build_report_html_brief
-from ..services.pdf_preview import render_page_preview
+from ..services.pdf_preview import evict_cache as evict_preview_cache, render_page_preview_lazy
 from ..services.pipeline import collect_excerpts, recover_stale_reports
 from ..services.task_log import record_log
 from ..storage import get_storage
@@ -65,7 +67,8 @@ async def upload_report(
         raise HTTPException(status_code=400, detail="文件内容不是有效的 PDF")
 
     key = f"reports/{datetime.now():%Y%m}/{uuid.uuid4().hex}.pdf"
-    get_storage().save(key, data)
+    storage = get_storage()
+    await run_in_threadpool(storage.save, key, data)
     report = Report(
         user_id=current_user.id,
         filename=filename[:255],
@@ -74,12 +77,36 @@ async def upload_report(
         status="pending",
         progress="等待处理",
     )
-    db.add(report)
-    db.commit()
-    db.refresh(report)
-    record_log(db, current_user.id, "upload", report.filename, status="success", report_id=report.id,
-               detail=f"已上传入库 ({round(len(data) / 1024 / 1024, 2)} MB)")
-    dispatch("process_report", report.id, background_tasks)
+    try:
+        db.add(report)
+        await run_in_threadpool(db.commit)
+        await run_in_threadpool(db.refresh, report)
+    except Exception:
+        db.rollback()
+        try:
+            await run_in_threadpool(storage.delete, key)
+        except Exception:
+            pass
+        raise
+    await run_in_threadpool(
+        record_log,
+        db,
+        current_user.id,
+        "upload",
+        report.filename,
+        "success",
+        report.id,
+        None,
+        f"已上传入库 ({round(len(data) / 1024 / 1024, 2)} MB)",
+    )
+    try:
+        await run_in_threadpool(dispatch, "process_report", report.id, background_tasks)
+    except Exception as e:
+        report.status = "failed"
+        report.progress = "任务投递失败"
+        report.error = f"消息队列暂不可用：{e}"[:500]
+        await run_in_threadpool(db.commit)
+        raise HTTPException(status_code=503, detail="异步任务队列暂不可用，请稍后重试")
     return report
 
 
@@ -143,7 +170,7 @@ def list_reports(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    recover_stale_reports(db, stale_minutes=5)
+    recover_stale_reports(db, stale_minutes=6, user_id=current_user.id)
     query = db.query(Report).filter(Report.user_id == current_user.id)
     if stock_code:
         query = query.filter(Report.stock_code == stock_code)
@@ -172,8 +199,10 @@ def batch_delete_reports(
         except Exception:
             pass
         db.query(TextChunk).filter(TextChunk.report_id == report.id).delete()
+        db.query(ChatMessageRecord).filter(ChatMessageRecord.report_id == report.id).delete()
         db.delete(report)
         retriever.invalidate(report.id)
+        evict_preview_cache(report.storage_key)
         deleted += 1
     db.commit()
     if deleted:
@@ -192,12 +221,18 @@ def batch_reprocess_reports(
     rows = db.query(Report).filter(Report.user_id == current_user.id, Report.id.in_(req.ids)).all()
     count = 0
     for report in rows:
-        stale = report.updated_at and (datetime.now() - report.updated_at) > timedelta(minutes=2)
+        stale = report.updated_at and (datetime.now() - report.updated_at) > timedelta(minutes=5)
         if report.status == "processing" and not stale:
             continue
         report.status, report.progress, report.error = "pending", "等待重新解析", None
         db.commit()
-        dispatch("process_report", report.id, background_tasks)
+        retriever.invalidate(report.id)
+        try:
+            dispatch("process_report", report.id, background_tasks)
+        except Exception as e:
+            report.status, report.progress, report.error = "failed", "任务投递失败", f"消息队列暂不可用：{e}"[:500]
+            db.commit()
+            raise HTTPException(status_code=503, detail="异步任务队列暂不可用，请稍后重试")
         count += 1
     return {"ok": True, "queued": count}
 
@@ -265,7 +300,7 @@ def get_report_pdf(report_id: int, current_user: User = Depends(get_current_user
 @router.get("/{report_id}/page/{page_no}", summary="渲染指定 PDF 页码的高清图像与高亮文本（原文溯源）")
 def get_report_page_preview(
     report_id: int,
-    page_no: int,
+    page_no: int = Path(..., ge=1),
     q: str = Query("", max_length=120, description="可选：在页面上荧光高亮的关键词"),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -291,12 +326,17 @@ def get_report_page_preview(
             "is_text_only": True,
             "sec_url": (report.financials or {}).get("sec_url") or "",
         }
+
+    def _load_pdf_bytes() -> bytes:
+        try:
+            return get_storage().load(report.storage_key)
+        except Exception:
+            raise HTTPException(status_code=404, detail="原始 PDF 文件不存在，无法渲染预览")
+
     try:
-        pdf_bytes = get_storage().load(report.storage_key)
-    except Exception:
-        raise HTTPException(status_code=404, detail="原始 PDF 文件不存在，无法渲染预览")
-    try:
-        return render_page_preview(report.storage_key, pdf_bytes, page_no, query=q)
+        return render_page_preview_lazy(report.storage_key, _load_pdf_bytes, page_no, query=q)
+    except HTTPException:
+        raise
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
@@ -311,7 +351,7 @@ def search_report_text(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    _get_report(db, report_id, current_user.id)
+    report = _get_report(db, report_id, current_user.id)
     kw = q.strip()
     if not kw:
         return {"query": "", "total": 0, "mode": "exact", "hits": []}
@@ -347,7 +387,9 @@ def search_report_text(
 
     # 无精确子串命中时，自动降级为双语 BM25 语义同义词检索（支持中文搜英文年报）
     chunks = [(p, c) for p, c in rows]
-    bm_hits = retriever.get_retriever(report_id, lambda: chunks).search(kw, k=min(limit, 10), use_hybrid=False)
+    bm_hits = retriever.get_retriever(
+        report_id, lambda: chunks, version=str(report.updated_at or "")
+    ).search(kw, k=min(limit, 10), use_hybrid=False)
     return {
         "query": kw,
         "total": len(bm_hits),
@@ -367,14 +409,17 @@ def search_report_text(
 @router.delete("/{report_id}", summary="删除财报")
 def delete_report(report_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     report = _get_report(db, report_id, current_user.id)
+    storage_key = report.storage_key
     try:
-        get_storage().delete(report.storage_key)
+        get_storage().delete(storage_key)
     except Exception:
         pass
     db.query(TextChunk).filter(TextChunk.report_id == report_id).delete()
+    db.query(ChatMessageRecord).filter(ChatMessageRecord.report_id == report_id).delete()
     db.delete(report)
     db.commit()
     retriever.invalidate(report_id)
+    evict_preview_cache(storage_key)
     return {"ok": True}
 
 
@@ -386,12 +431,18 @@ def reprocess_report(
     db: Session = Depends(get_db),
 ):
     report = _get_report(db, report_id, current_user.id)
-    stale = report.updated_at and (datetime.now() - report.updated_at) > timedelta(minutes=2)
+    stale = report.updated_at and (datetime.now() - report.updated_at) > timedelta(minutes=5)
     if report.status == "processing" and not stale:
-        raise HTTPException(status_code=409, detail="报告正在处理中（如超过 2 分钟无进展可强制重跑）")
+        raise HTTPException(status_code=409, detail="报告正在处理中（如超过 5 分钟无进展可强制重跑）")
     report.status, report.progress, report.error = "pending", "等待重新解析", None
     db.commit()
-    dispatch("process_report", report.id, background_tasks)
+    retriever.invalidate(report.id)
+    try:
+        dispatch("process_report", report.id, background_tasks)
+    except Exception as e:
+        report.status, report.progress, report.error = "failed", "任务投递失败", f"消息队列暂不可用：{e}"[:500]
+        db.commit()
+        raise HTTPException(status_code=503, detail="异步任务队列暂不可用，请稍后重试")
     return report
 
 
@@ -481,11 +532,11 @@ def reanalyze_report_stream(
                 full_text, fin_items, ind_items, page_count, currency=meta["currency"]
             )
 
-            # 持久化新报告与日志
+            # 持久化新报告与日志（校验归属与状态，避免流式期间报告被删除或重跑覆盖）
             save_db = SessionLocal()
             try:
                 rep = save_db.get(Report, report_id)
-                if rep is not None and full_text:
+                if rep is not None and rep.user_id == user_id and rep.status == "done" and full_text:
                     rep.analysis = full_text
                     save_db.commit()
                 record_log(
@@ -542,14 +593,14 @@ def chat(
     db: Session = Depends(get_db),
 ):
     report = _get_report(db, report_id, current_user.id)
-    if report.status != "done" or not report.financials:
+    if report.status != "done" or not report.financials or not report.indicators:
         raise HTTPException(status_code=409, detail="报告尚未解析完成")
 
     def loader():
         rows = db.query(TextChunk.page, TextChunk.content).filter(TextChunk.report_id == report_id).order_by(TextChunk.id).all()
         return [(r.page, r.content) for r in rows]
 
-    contexts = retriever.get_retriever(report_id, loader).search(req.question, k=5)
+    contexts = retriever.get_retriever(report_id, loader, version=str(report.updated_at or "")).search(req.question, k=5)
     mode = contexts[0].get("retrieval_mode", "bm25") if contexts else "bm25"
     RAG_QUERIES.labels(mode=mode).inc()
     meta = {
@@ -558,7 +609,12 @@ def chat(
         "year": report.year,
         "currency": (report.financials or {}).get("currency", "CNY"),
     }
-    summary = llm.build_data_summary(meta, report.financials["items"], report.indicators["items"], report.risks or [])
+    summary = llm.build_data_summary(
+        meta,
+        (report.financials or {}).get("items") or {},
+        (report.indicators or {}).get("items") or [],
+        report.risks or [],
+    )
     try:
         answer = llm.answer_question(summary, contexts, req.question, [h.model_dump() for h in req.history])
     except Exception as e:
@@ -580,14 +636,14 @@ def chat_stream(
     db: Session = Depends(get_db),
 ):
     report = _get_report(db, report_id, current_user.id)
-    if report.status != "done" or not report.financials:
+    if report.status != "done" or not report.financials or not report.indicators:
         raise HTTPException(status_code=409, detail="报告尚未解析完成")
 
     def loader():
         rows = db.query(TextChunk.page, TextChunk.content).filter(TextChunk.report_id == report_id).order_by(TextChunk.id).all()
         return [(r.page, r.content) for r in rows]
 
-    contexts = retriever.get_retriever(report_id, loader).search(req.question, k=5)
+    contexts = retriever.get_retriever(report_id, loader, version=str(report.updated_at or "")).search(req.question, k=5)
     mode = contexts[0].get("retrieval_mode", "bm25") if contexts else "bm25"
     RAG_QUERIES.labels(mode=mode).inc()
     meta = {
@@ -596,7 +652,12 @@ def chat_stream(
         "year": report.year,
         "currency": (report.financials or {}).get("currency", "CNY"),
     }
-    summary = llm.build_data_summary(meta, report.financials["items"], report.indicators["items"], report.risks or [])
+    summary = llm.build_data_summary(
+        meta,
+        (report.financials or {}).get("items") or {},
+        (report.indicators or {}).get("items") or [],
+        report.risks or [],
+    )
     history = [h.model_dump() for h in req.history]
     user_id = current_user.id
 
@@ -611,12 +672,15 @@ def chat_stream(
             if full_answer:
                 save_db = SessionLocal()
                 try:
-                    save_db.add(ChatMessageRecord(report_id=report_id, user_id=user_id, role="user", content=req.question))
-                    save_db.add(ChatMessageRecord(
-                        report_id=report_id, user_id=user_id, role="assistant",
-                        content=full_answer, sources=contexts, retrieval_mode=mode,
-                    ))
-                    save_db.commit()
+                    if save_db.get(Report, report_id) is not None:
+                        save_db.add(ChatMessageRecord(report_id=report_id, user_id=user_id, role="user", content=req.question))
+                        save_db.add(ChatMessageRecord(
+                            report_id=report_id, user_id=user_id, role="assistant",
+                            content=full_answer, sources=contexts, retrieval_mode=mode,
+                        ))
+                        save_db.commit()
+                except IntegrityError:
+                    save_db.rollback()
                 finally:
                     save_db.close()
             yield f"event: done\ndata: {json.dumps({'retrieval_mode': mode}, ensure_ascii=False)}\n\n"
@@ -631,8 +695,16 @@ def chat_stream(
 
 
 def _content_disposition(filename: str) -> str:
-    quoted = urllib.parse.quote(filename)
+    safe_name = (filename or "export").replace("/", "_").replace("\\", "_")
+    quoted = urllib.parse.quote(safe_name, safe="")
     return f"attachment; filename*=UTF-8''{quoted}"
+
+
+def _safe_csv_cell(val):
+    """防止 CSV 公式注入（CWE-1236）。"""
+    if isinstance(val, str) and val and val[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + val
+    return val
 
 
 @router.get("/{report_id}/export/xlsx", summary="导出多 Sheet 格式化 Excel 工作簿 (.xlsx)")
@@ -690,15 +762,22 @@ def export_csv(report_id: int, current_user: User = Depends(get_current_user), d
     for item in (report.financials.get("items") or {}).values():
         cur = round(item["current"] / 1e8, 4) if item.get("current") is not None else ""
         prev = round(item["previous"] / 1e8, 4) if item.get("previous") is not None else ""
-        writer.writerow(["财务报表", st_names.get(item.get("statement"), ""), item.get("name"), cur, prev, yi_unit])
+        writer.writerow([
+            "财务报表",
+            st_names.get(item.get("statement"), ""),
+            _safe_csv_cell(item.get("name")),
+            cur,
+            prev,
+            _safe_csv_cell(yi_unit),
+        ])
     for ind in (report.indicators or {}).get("items", []):
         writer.writerow([
             "财务指标",
-            ind.get("category_name"),
-            ind.get("name"),
+            _safe_csv_cell(ind.get("category_name")),
+            _safe_csv_cell(ind.get("name")),
             ind.get("value") if ind.get("value") is not None else "",
             ind.get("previous") if ind.get("previous") is not None else "",
-            f"{ind.get('unit', '')} ({ind.get('formula', '')})",
+            _safe_csv_cell(f"{ind.get('unit', '')} ({ind.get('formula', '')})"),
         ])
     fname = f"{report.company_name or '财报'}_{report.year or ''}_财务数据与指标.csv"
     # UTF-8 with BOM，确保 Windows Excel 直接双击打开不乱码

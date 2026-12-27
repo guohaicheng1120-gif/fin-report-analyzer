@@ -31,7 +31,8 @@ def detect_risks(
     currency: str = "CNY",
 ) -> List[dict]:
     risks: List[dict] = []
-    u_yi = _CUR_YI.get((currency or "CNY").upper(), "亿元")
+    cur_code = (currency or "CNY").upper()
+    u_yi = _CUR_YI.get(cur_code, f"亿{cur_code}")
 
     def add(level: str, category: str, title: str, detail: str):
         risks.append({"level": level, "category": category, "title": title, "detail": detail})
@@ -70,8 +71,9 @@ def detect_risks(
         add("medium", "盈利质量", "少数股东损益占比偏高", f"少数股东损益占合并净利润达 {minority_pct:.1f}%（归母净利占比 {pnp / np_ * 100:.1f}%），需关注利润归属结构与合作项目权益划分。")
 
     gm_now = ind.get("gross_margin")
-    rev_p, cost_p = prev.get("revenue"), prev.get("operating_cost")
-    if not is_financial and gm_now is not None and rev_p and cost_p is not None:
+    rev_p = prev.get("revenue") if prev.get("revenue") is not None else prev.get("total_revenue")
+    cost_p = prev.get("operating_cost")
+    if not is_financial and gm_now is not None and rev_p is not None and rev_p > 0 and cost_p is not None:
         gm_prev = (rev_p - cost_p) / rev_p * 100
         if gm_prev - gm_now > 5:
             add("medium", "盈利能力", "毛利率明显下降", f"毛利率由 {gm_prev:.2f}% 降至 {gm_now:.2f}%，产品竞争力或成本控制可能承压。")
@@ -93,11 +95,13 @@ def detect_risks(
         add("medium", "现金流量", "资本开支高企致自由现金流为负", f"购建长期资产支出（{capex / 1e8:.2f} {u_yi}）超过经营现金流 1.5 倍，自由现金流为 {fcf_yi:.2f} {u_yi}，需关注扩产资金压力。")
 
     if not is_financial and rg is not None:
+        cur_rev = cur.get("revenue") if cur.get("revenue") is not None else cur.get("total_revenue")
+        cur_ta = cur.get("total_assets")
         arg = _g(cur, prev, "accounts_receivable")
-        if arg is not None and arg - rg > 20 and (cur.get("accounts_receivable") or 0) > 0.05 * (cur.get("revenue") or 0):
+        if arg is not None and arg - rg > 20 and cur_rev is not None and cur_rev > 0 and (cur.get("accounts_receivable") or 0) > 0.05 * cur_rev:
             add("medium", "营运能力", "应收账款增速显著快于收入", f"应收账款增长 {arg:.2f}%，营业收入增长 {rg:.2f}%，需警惕回款风险。")
         ivg = _g(cur, prev, "inventory")
-        if ivg is not None and ivg - rg > 20 and (cur.get("inventory") or 0) > 0.05 * (cur.get("total_assets") or 0):
+        if ivg is not None and ivg - rg > 20 and cur_ta is not None and cur_ta > 0 and (cur.get("inventory") or 0) > 0.05 * cur_ta:
             add("medium", "营运能力", "存货增速显著快于收入", f"存货增长 {ivg:.2f}%，营业收入增长 {rg:.2f}%，存在存货积压或跌价风险。")
 
     order = {"high": 0, "medium": 1, "low": 2}

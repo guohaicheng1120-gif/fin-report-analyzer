@@ -109,9 +109,10 @@ def company_dashboard(current_user: User = Depends(get_current_user), db: Sessio
             gross_margins.append(gm)
         if dr is not None:
             debt_ratios.append(dr)
-        rev = fin.get("revenue", {}).get("current") or fin.get("total_revenue", {}).get("current")
-        np_ = fin.get("net_profit", {}).get("current")
-        ocf = fin.get("operating_cash_flow", {}).get("current")
+        rev_cur = (fin.get("revenue") or {}).get("current")
+        rev = rev_cur if rev_cur is not None else (fin.get("total_revenue") or {}).get("current")
+        np_ = (fin.get("net_profit") or {}).get("current")
+        ocf = (fin.get("operating_cash_flow") or {}).get("current")
         company_cards.append({
             "report_id": r.id,
             "stock_code": r.stock_code or "—",
@@ -157,7 +158,13 @@ def company_dashboard(current_user: User = Depends(get_current_user), db: Sessio
         },
         "roe_ranking": [{"name": c["company_name"], "code": c["stock_code"], "value": c["roe"]} for c in roe_ranking],
         "revenue_ranking": [
-            {"name": c["company_name"], "code": c["stock_code"], "revenue_yi": c["revenue_yi"], "net_profit_yi": c["net_profit_yi"]}
+            {
+                "name": c["company_name"],
+                "code": c["stock_code"],
+                "currency": c["currency"],
+                "revenue_yi": c["revenue_yi"],
+                "net_profit_yi": c["net_profit_yi"],
+            }
             for c in revenue_ranking
         ],
         "net_margin_ranking": [{"name": c["company_name"], "code": c["stock_code"], "value": c["net_margin"]} for c in net_margin_ranking],
@@ -172,11 +179,11 @@ def compare_reports(
     db: Session = Depends(get_db),
 ):
     try:
-        ids = [int(x.strip()) for x in report_ids.split(",") if x.strip()]
+        ids = list(dict.fromkeys(int(x.strip()) for x in report_ids.split(",") if x.strip()))
     except ValueError:
         raise HTTPException(status_code=400, detail="report_ids 必须为逗号分隔的数字")
     if len(ids) < 2 or len(ids) > 5:
-        raise HTTPException(status_code=400, detail="请选择 2~5 份已完成的财报进行横向对比")
+        raise HTTPException(status_code=400, detail="请选择 2~5 份不同的已完成财报进行横向对比")
 
     reports = (
         db.query(Report)
@@ -205,7 +212,14 @@ def compare_reports(
             "currency": ((r.financials or {}).get("currency") or "CNY").upper(),
             "scores": (r.indicators or {}).get("scores", {}),
             "financials": {
-                k: fin.get(k, {}).get("current") for k in ["revenue", "net_profit", "operating_cash_flow", "total_assets", "total_equity"]
+                k: (
+                    (fin.get("revenue") or {}).get("current")
+                    if k == "revenue" and (fin.get("revenue") or {}).get("current") is not None
+                    else (fin.get("total_revenue") or {}).get("current")
+                    if k == "revenue"
+                    else (fin.get(k) or {}).get("current")
+                )
+                for k in ["revenue", "net_profit", "operating_cash_flow", "total_assets", "total_equity"]
             },
             "indicators": {k: ind_map.get(k, {}).get("value") for k in compare_keys},
             "risk_count": len(r.risks or []),
@@ -220,11 +234,11 @@ def export_compare_xlsx(
     db: Session = Depends(get_db),
 ):
     try:
-        ids = [int(x.strip()) for x in report_ids.split(",") if x.strip()]
+        ids = list(dict.fromkeys(int(x.strip()) for x in report_ids.split(",") if x.strip()))
     except ValueError:
         raise HTTPException(status_code=400, detail="report_ids 必须为逗号分隔的数字")
     if len(ids) < 2 or len(ids) > 5:
-        raise HTTPException(status_code=400, detail="请选择 2~5 份已完成的财报进行导出")
+        raise HTTPException(status_code=400, detail="请选择 2~5 份不同的已完成财报进行导出")
     reports = (
         db.query(Report)
         .filter(Report.user_id == current_user.id, Report.id.in_(ids), Report.status == "done")
@@ -236,7 +250,7 @@ def export_compare_xlsx(
         raise HTTPException(status_code=404, detail="未找到足够的已完成财报")
     data = build_compare_xlsx(ordered)
     fname = f"财报横向对比_{len(ordered)}家.xlsx"
-    quoted = urllib.parse.quote(fname)
+    quoted = urllib.parse.quote(fname, safe="")
     return Response(
         content=data,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -250,15 +264,16 @@ def compare_chat_stream(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    dedup_ids = list(dict.fromkeys(req.report_ids))
     reports = (
         db.query(Report)
-        .filter(Report.user_id == current_user.id, Report.id.in_(req.report_ids), Report.status == "done")
+        .filter(Report.user_id == current_user.id, Report.id.in_(dedup_ids), Report.status == "done")
         .all()
     )
     by_id = {r.id: r for r in reports}
-    ordered = [by_id[i] for i in req.report_ids if i in by_id]
+    ordered = [by_id[i] for i in dedup_ids if i in by_id]
     if len(ordered) < 2:
-        raise HTTPException(status_code=404, detail="请选择至少 2 份已完成的财报进行联合问答")
+        raise HTTPException(status_code=404, detail="请选择至少 2 份不同的已完成财报进行联合问答")
 
     # 预先加载各份财报的摘要与分块（避免流式迭代时依赖请求级 db session）
     summaries: List[str] = []
@@ -357,6 +372,10 @@ def company_valuation(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    import re
+
+    if not re.fullmatch(r"[A-Za-z0-9._\-]{1,16}", stock_code or ""):
+        raise HTTPException(status_code=400, detail="非法的股票代码格式")
     reports = (
         db.query(Report)
         .filter(Report.user_id == current_user.id, Report.stock_code == stock_code, Report.status == "done")
@@ -376,11 +395,15 @@ def company_valuation(
             latest_fin = merged[years[-1]]
             span = min(3, len(years) - 1) if len(years) >= 2 else 0
             if span >= 1:
-                profit_cagr_3y = compute_cagr(
-                    merged[years[-1]].get("net_profit"),
-                    merged[years[-1 - span]].get("net_profit"),
-                    span,
-                )
+                y_start = years[-1 - span]
+                y_end = years[-1]
+                actual_years = y_end - y_start
+                if actual_years >= 1:
+                    profit_cagr_3y = compute_cagr(
+                        merged[y_end].get("net_profit"),
+                        merged[y_start].get("net_profit"),
+                        actual_years,
+                    )
     return compute_valuation(
         stock_code=stock_code,
         company_name=company_name,
@@ -424,17 +447,24 @@ def company_trend(stock_code: str, current_user: User = Depends(get_current_user
         values = compute_indicators(cur_data, merged.get(y - 1, {}))
         for k, v in values.items():
             indicator_series[k].append(v)
+    trend_currency = ((reports[-1].financials or {}).get("currency") or "CNY").upper()
+    fcf_yi_unit = llm._CUR_UNIT.get(trend_currency, (f"亿{trend_currency}", f"万{trend_currency}", trend_currency))[0]
     return {
         "stock_code": stock_code,
         "company_name": reports[-1].company_name,
-        "currency": ((reports[-1].financials or {}).get("currency") or "CNY").upper(),
+        "currency": trend_currency,
         "years": years,
         "report_years": sorted({r.year for r in reports if r.year}),
         "financials": {
             k: {"name": ITEM_BY_KEY[k].name, "values": [merged[y].get(k) for y in years]} for k in TREND_ITEMS
         },
         "indicators": {
-            i.key: {"name": i.name, "unit": i.unit, "category": i.category, "values": indicator_series[i.key]}
+            i.key: {
+                "name": i.name,
+                "unit": fcf_yi_unit if i.key == "free_cash_flow" else i.unit,
+                "category": i.category,
+                "values": indicator_series[i.key],
+            }
             for i in INDICATORS
         },
     }

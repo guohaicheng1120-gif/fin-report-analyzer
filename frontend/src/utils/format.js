@@ -9,17 +9,22 @@ const CURRENCY_UNITS = {
   DKK: ['亿丹麦克朗', '万丹麦克朗', '丹麦克朗'],
 }
 
+function _currencyTuple(currency = 'CNY') {
+  const code = String(currency || 'CNY').trim().toUpperCase()
+  return CURRENCY_UNITS[code] || [`亿 ${code}`, `万 ${code}`, code]
+}
+
 export function currencyYiUnit(currency = 'CNY') {
-  return (CURRENCY_UNITS[(currency || 'CNY').toUpperCase()] || CURRENCY_UNITS.CNY)[0]
+  return _currencyTuple(currency)[0]
 }
 
 export function currencyBaseUnit(currency = 'CNY') {
-  return (CURRENCY_UNITS[(currency || 'CNY').toUpperCase()] || CURRENCY_UNITS.CNY)[2]
+  return _currencyTuple(currency)[2]
 }
 
 export function fmtAmount(v, currency = 'CNY') {
   if (v === null || v === undefined || Number.isNaN(v)) return '—'
-  const [uYi, uWan, uBase] = CURRENCY_UNITS[(currency || 'CNY').toUpperCase()] || CURRENCY_UNITS.CNY
+  const [uYi, uWan, uBase] = _currencyTuple(currency)
   const abs = Math.abs(v)
   if (abs >= 1e8) return `${(v / 1e8).toFixed(2)} ${uYi}`
   if (abs >= 1e4) return `${(v / 1e4).toFixed(2)} ${uWan}`

@@ -33,11 +33,12 @@ ITEMS: List[FinancialItem] = [
         [
             "归属于母公司所有者权益合计", "归属于母公司股东权益合计", "归属于母公司所有者权益", "归属于母公司股东权益",
             "归属于本行股东权益合计", "归属于本行股东的权益合计", "归属于本行股东权益",
-            "totalstockholdersequity", "totalshareholdersequity", "equityattributabletoownersofthecompany",
+            "equityattributabletoownersofthecompany",
             "equityattributabletoshareholdersoftheparent", "totalequityattributabletoshareholdersoftheparent",
         ],
     ),
     FinancialItem("total_equity", "所有者权益合计", "balance", ["所有者权益合计", "股东权益合计", "股东权益总计", "所有者权益总计", "权益合计", "totalequity", "totalstockholdersequity", "totalshareholdersequity"]),
+    FinancialItem("retained_earnings", "未分配利润", "balance", ["未分配利润", "留存收益", "retainedearnings", "retainedearningsaccumulateddeficit", "accumulateddeficit"]),
     # ---------------- 利润表 ----------------
     FinancialItem("total_revenue", "营业总收入", "income", ["营业总收入", "营业收入合计", "totalrevenues", "totalnetsales", "totalrevenue", "netrevenue", "totalnetrevenue"]),
     FinancialItem("revenue", "营业收入", "income", ["营业收入", "营业收入合计", "revenue", "revenues", "netsales", "netrevenue", "totalnetsales", "totalrevenues", "totalrevenue"]),

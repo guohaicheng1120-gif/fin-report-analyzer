@@ -3,7 +3,9 @@ import re
 import uuid
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..auth import create_token, get_current_user, hash_password, verify_password
@@ -55,9 +57,16 @@ def register(req: AuthRequest, db: Session = Depends(get_db)):
         raise HTTPException(status_code=409, detail="该用户名已被注册")
     user = User(username=username, password_hash=hash_password(req.password))
     db.add(user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="该用户名已被注册")
     db.refresh(user)
-    return AuthResponse(access_token=create_token(user.id, user.username), user=_to_user_info(user))
+    return AuthResponse(
+        access_token=create_token(user.id, user.username, user.token_version or 0),
+        user=_to_user_info(user),
+    )
 
 
 @router.post("/login", response_model=AuthResponse, summary="用户登录")
@@ -66,7 +75,10 @@ def login(req: AuthRequest, db: Session = Depends(get_db)):
     user = db.query(User).filter(User.username == username).first()
     if not user or not verify_password(req.password, user.password_hash):
         raise HTTPException(status_code=401, detail="用户名或密码错误")
-    return AuthResponse(access_token=create_token(user.id, user.username), user=_to_user_info(user))
+    return AuthResponse(
+        access_token=create_token(user.id, user.username, user.token_version or 0),
+        user=_to_user_info(user),
+    )
 
 
 @router.get("/me", response_model=UserInfo, summary="获取当前登录用户")
@@ -85,8 +97,10 @@ def change_password(
     if req.old_password == req.new_password:
         raise HTTPException(status_code=400, detail="新密码不能与原密码相同")
     current_user.password_hash = hash_password(req.new_password)
+    current_user.token_version = int(current_user.token_version or 0) + 1
     db.commit()
-    return {"ok": True}
+    new_token = create_token(current_user.id, current_user.username, current_user.token_version)
+    return {"ok": True, "access_token": new_token}
 
 
 @router.post("/avatar", response_model=UserInfo, summary="上传或更换用户头像")
@@ -105,13 +119,21 @@ async def upload_avatar(
     storage = get_storage()
     old_key = current_user.avatar_key
     new_key = f"avatars/u{current_user.id}_{uuid.uuid4().hex[:10]}{ext}"
-    storage.save(new_key, data)
-    current_user.avatar_key = new_key
-    db.commit()
-    db.refresh(current_user)
-    if old_key:
+    await run_in_threadpool(storage.save, new_key, data)
+    try:
+        current_user.avatar_key = new_key
+        await run_in_threadpool(db.commit)
+        await run_in_threadpool(db.refresh, current_user)
+    except Exception:
+        db.rollback()
         try:
-            storage.delete(old_key)
+            await run_in_threadpool(storage.delete, new_key)
+        except Exception:
+            pass
+        raise
+    if old_key and old_key != new_key:
+        try:
+            await run_in_threadpool(storage.delete, old_key)
         except Exception:
             pass
     return _to_user_info(current_user)
@@ -130,5 +152,8 @@ def get_avatar(user_id: int, db: Session = Depends(get_db)):
     return Response(
         content=data,
         media_type=_EXT_MIME.get(ext, "image/png"),
-        headers={"Cache-Control": "public, max-age=86400"},
+        headers={
+            "Cache-Control": "public, max-age=86400",
+            "X-Content-Type-Options": "nosniff",
+        },
     )

@@ -1,15 +1,17 @@
 """文本与数字处理工具函数。"""
+import math
 import re
 from typing import Optional
 
-_EMPTY_TOKENS = {"", "-", "—", "--", "–", "－", "——", "/", "不适用", "nan", "None"}
+_EMPTY_TOKENS = {"", "-", "—", "--", "–", "－", "——", "/", "不适用", "nan", "none", "n/a", "nil"}
 _AMOUNT_RE = re.compile(r"^(?:US\$|HK\$|\$)?[\(（]?[-－]?(?:US\$|HK\$|\$)?\d[\d,，]*(\.\d+)?[\)）]?$", re.I)
+_CTRL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 
 UNIT_MULTIPLIER = {"元": 1, "千元": 1e3, "万元": 1e4, "百万元": 1e6, "亿元": 1e8, "十亿元": 1e9}
 
 
 def is_empty_token(token: str) -> bool:
-    return token.strip() in _EMPTY_TOKENS
+    return token.strip().lower() in _EMPTY_TOKENS
 
 
 def is_amount_token(token: str) -> bool:
@@ -21,13 +23,14 @@ def is_amount_token(token: str) -> bool:
 
 
 def parse_number(text) -> Optional[float]:
-    """把 '1,234.56' / '(1,234.56)' / '-1,234.56' / '—' 转为 float 或 None。"""
-    if text is None:
+    """把 '1,234.56' / '(1,234.56)' / '(-1,234.56)' / '-1,234.56' / '—' 转为 float 或 None。"""
+    if text is None or isinstance(text, bool):
         return None
     if isinstance(text, (int, float)):
-        return float(text)
+        v = float(text)
+        return v if math.isfinite(v) else None
     s = str(text).strip().replace(" ", "").replace("\n", "").replace("\u3000", "")
-    if s in _EMPTY_TOKENS:
+    if s.lower() in _EMPTY_TOKENS:
         return None
     s = re.sub(r"^(?:US\$|HK\$|\$)", "", s, flags=re.I)
     negative = False
@@ -40,7 +43,9 @@ def parse_number(text) -> Optional[float]:
         value = float(s)
     except ValueError:
         return None
-    return -value if negative else value
+    if not math.isfinite(value):
+        return None
+    return -abs(value) if negative else value
 
 
 _PAREN_RE = re.compile(r"（[^（）]*）")
@@ -72,6 +77,7 @@ def normalize_name(text: str) -> str:
 
 
 def clean_text(text: str) -> str:
+    text = _CTRL_CHAR_RE.sub("", text or "")
     text = text.replace("\r", "\n").replace("\u3000", " ")
     text = re.sub(r"[ \t]+", " ", text)
     text = re.sub(r"\n\s*\n+", "\n", text)

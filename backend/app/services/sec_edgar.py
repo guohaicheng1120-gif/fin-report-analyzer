@@ -141,6 +141,10 @@ _XBRL_TAG_MAP: Dict[str, List[str]] = {
         "StockholdersEquity",
         "Equity",
     ],
+    "retained_earnings": [
+        "RetainedEarningsAccumulatedDeficit",
+        "RetainedEarnings",
+    ],
     # 利润表（duration >= 300 days）
     "revenue": [
         "RevenueFromContractWithCustomerExcludingAssessedTax",
@@ -221,8 +225,36 @@ _FACTS_CACHE: Dict[str, Tuple[float, dict]] = {}
 _FACTS_TTL = 1800
 
 
+_CIK_RE = re.compile(r"^\d{1,10}$")
+_R_HTM_RE = re.compile(r"^R\d+\.htm$", re.I)
+
+
+def validate_cik(cik: str) -> str:
+    raw = str(cik or "").strip()
+    if not _CIK_RE.match(raw):
+        raise ValueError("非法的 SEC CIK 编号")
+    return raw.zfill(10)
+
+
+def is_valid_sec_url(url: str) -> bool:
+    """严格校验 SEC EDGAR 原文链接，防止 SSRF 与 javascript: URI 注入。"""
+    if not url or not isinstance(url, str):
+        return False
+    from urllib.parse import urlparse
+
+    if "\\" in url or "@" in url or ".." in url:
+        return False
+    p = urlparse(url.strip())
+    return (
+        p.scheme == "https"
+        and p.hostname == "www.sec.gov"
+        and p.path.startswith("/Archives/edgar/")
+        and not p.params
+    )
+
+
 def _client(timeout: float = 20.0) -> httpx.Client:
-    return httpx.Client(timeout=timeout, trust_env=False, headers=_SEC_HEADERS, follow_redirects=True)
+    return httpx.Client(timeout=timeout, trust_env=False, headers=_SEC_HEADERS, follow_redirects=False)
 
 
 def _load_all_us_tickers() -> List[dict]:
@@ -324,7 +356,7 @@ def search_us_stocks(keyword: str, limit: int = 10) -> List[dict]:
 
 def list_us_annual_reports(cik: str, ticker: str, company_name: str = "", limit: int = 5) -> List[dict]:
     """查询指定美股公司的历年 10-K / 20-F 正式年度报告列表。"""
-    cik10 = str(cik).strip().zfill(10)
+    cik10 = validate_cik(cik)
     cik_int = str(int(cik10))
     with _client(15.0) as client:
         resp = client.get(f"https://data.sec.gov/submissions/CIK{cik10}.json")
@@ -348,7 +380,10 @@ def list_us_annual_reports(cik: str, ticker: str, company_name: str = "", limit:
         fdate = filing_dates[i] if i < len(filing_dates) else ""
         if not rdate or len(rdate) < 4:
             continue
-        year = int(rdate[:4])
+        try:
+            year = int(rdate[:4])
+        except ValueError:
+            continue
         if year in seen_years:
             continue
         seen_years.add(year)
@@ -385,8 +420,10 @@ def _get_company_facts(cik10: str) -> dict:
         resp.raise_for_status()
         data = resp.json() or {}
     with _FACTS_LOCK:
-        if len(_FACTS_CACHE) > 20:
-            _FACTS_CACHE.clear()
+        # 限制单进程缓存上限，防止多 prefork Celery worker 缓存过大导致 OOM
+        if len(_FACTS_CACHE) >= 5:
+            oldest = min(_FACTS_CACHE.items(), key=lambda kv: kv[1][0])[0]
+            _FACTS_CACHE.pop(oldest, None)
         _FACTS_CACHE[cik10] = (now, data)
     return data
 
@@ -506,7 +543,7 @@ class _SecTableParser(HTMLParser):
 
 def _extract_from_filing_summary(sec_url: str, fiscal_year: int) -> Optional[dict]:
     """Tier-2 兜底：当 SEC companyfacts 尚未索引最新 20-F/IFRS 年报时，直接解析 FilingSummary.xml 指向的三张 R*.htm 标准表。"""
-    if not sec_url or "/" not in sec_url:
+    if not is_valid_sec_url(sec_url) or "/" not in sec_url:
         return None
     base_dir = sec_url.rsplit("/", 1)[0] + "/"
     try:
@@ -519,7 +556,7 @@ def _extract_from_filing_summary(sec_url: str, fiscal_year: int) -> Optional[dic
             for rep in root.findall(".//Report"):
                 sname = (rep.findtext("ShortName") or "").lower()
                 hfile = (rep.findtext("HtmlFileName") or "").strip()
-                if not hfile or not hfile.endswith(".htm"):
+                if not hfile or not _R_HTM_RE.match(hfile):
                     continue
                 if "parenthetical" in sname or "details" in sname or "policies" in sname:
                     continue
@@ -569,7 +606,10 @@ def _extract_from_filing_summary(sec_url: str, fiscal_year: int) -> Optional[dic
 
                 # 2. 列头定位：优先选择同一主币种（非便利 USD 重复列）的当年与上年列
                 col_headers = tp.rows[1] if len(tp.rows) > 1 else []
-                # 检测每个数据列（从第 1 列开始，因为第 0 列是科目名）对应的年份与币种
+                sample_row_len = max((len(r) for r in tp.rows[2:8]), default=0)
+                # 若表头行含第 0 列空标签占位，裁掉第 0 列使索引与 data_cells=row[1:] 精确对齐
+                if sample_row_len >= 2 and len(col_headers) == sample_row_len and not re.search(r"20\d{2}", col_headers[0] or ""):
+                    col_headers = col_headers[1:]
                 col_meta = []
                 for ci, htxt in enumerate(col_headers):
                     m_y = re.search(r"(20\d{2})", htxt)
@@ -654,11 +694,12 @@ def _extract_from_filing_summary(sec_url: str, fiscal_year: int) -> Optional[dic
 
 def extract_xbrl_financials(cik: str, report_date: str, fiscal_year: int, sec_url: str = "") -> dict:
     """提取指定美股财年的完整三大报表（Tier-1 官方 XBRL + Tier-2 FilingSummary 表格自动兜底）。"""
-    cik10 = str(cik).strip().zfill(10)
+    cik10 = validate_cik(cik)
     raw = _get_company_facts(cik10)
     facts_root = raw.get("facts") or {}
 
-    cur_dt = _parse_date(report_date) or datetime(fiscal_year, 12, 31)
+    safe_fy = max(1990, min(2100, int(fiscal_year or 2025)))
+    cur_dt = _parse_date(report_date) or datetime(safe_fy, 12, 31)
     prev_dt = datetime(cur_dt.year - 1, cur_dt.month, min(cur_dt.day, 28))
 
     currency = _detect_primary_currency(facts_root)
@@ -756,7 +797,7 @@ class _HtmlTextExtractor(HTMLParser):
 
 def fetch_sec_filing_pages(sec_url: str, max_bytes: int = 8 * 1024 * 1024, max_pages: int = 110) -> List[str]:
     """下载 SEC 10-K / 20-F 原文 HTML，清洗为可读英文段落并按每页约 2200 字符切分为虚拟页。"""
-    if not sec_url or not sec_url.startswith("https://www.sec.gov/Archives/edgar/"):
+    if not is_valid_sec_url(sec_url):
         return []
     try:
         chunks = []

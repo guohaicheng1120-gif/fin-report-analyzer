@@ -86,15 +86,18 @@ jobs:
             set -e
             mkdir -p /opt/fin-report-analyzer/frontend/dist
             rm -rf /opt/fin-report-analyzer/frontend/dist/*
+            rm -rf /opt/fin-report-analyzer/backend/app
             tar -xzf /root/release.tar.gz -C /opt/fin-report-analyzer
             rm -f /root/release.tar.gz
             cd /opt/fin-report-analyzer
             DOCKER_BUILDKIT=1 docker compose build backend
             DOCKER_BUILDKIT=1 docker build -f frontend/Dockerfile.prebuilt -t finreport-frontend:latest ./frontend
-            docker compose up -d --no-build --remove-orphans
+            docker compose up -d --no-build mysql redis backend worker frontend
             docker compose ps
+            PORT=$(grep -E '^HTTP_PORT=' .env 2>/dev/null | cut -d= -f2 | tr -d '\r' || true)
+            PORT=${PORT:-80}
             for i in $(seq 1 15); do
-              if curl -fsS http://127.0.0.1/api/health >/dev/null 2>&1; then
+              if curl -fsS "http://127.0.0.1:${PORT}/api/health" >/dev/null 2>&1; then
                 echo "Health check passed!"
                 exit 0
               fi

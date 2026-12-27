@@ -216,7 +216,7 @@
               <EChartBox :option="roeBarOption" height="300px" />
             </div>
             <div class="card">
-              <div class="card-title">营业收入与净利润规模排行（亿元）</div>
+              <div class="card-title">营业收入与净利润规模排行（{{ revHasMixedCurrency ? '各自原币种·亿' : revSingleYiUnit }}）</div>
               <EChartBox :option="revBarOption" height="300px" />
             </div>
           </div>
@@ -469,7 +469,7 @@
         <div class="screen-panel">
           <div class="sp-title">净资产收益率 (ROE) TOP 排行</div>
           <EChartBox :option="darkRoeOption" height="260px" />
-          <div class="sp-title" style="margin-top:14px">营业收入与净利润排行（亿元）</div>
+          <div class="sp-title" style="margin-top:14px">营业收入与净利润排行（{{ revHasMixedCurrency ? '各自原币种·亿' : revSingleYiUnit }}）</div>
           <EChartBox :option="darkRevOption" height="260px" />
         </div>
 
@@ -485,7 +485,7 @@
 
           <EChartBox :option="darkRadarOption" height="280px" />
 
-          <div v-if="activeCompany.dupont" class="dark-dupont">
+          <div v-if="activeCompany.dupont?.current" class="dark-dupont">
             <div class="sp-title" style="margin-bottom:10px">杜邦分析拆解（ROE = 净利率 × 总资产周转率 × 权益乘数）</div>
             <div class="dd-row">
               <div class="dd-box dd-hl">
@@ -540,6 +540,7 @@ import { useRouter } from 'vue-router'
 import { getDashboard, getSystemHealthDetail, getTaskLogs } from '../api/client'
 import EChartBox from '../components/EChartBox.vue'
 import { currencyYiUnit, fmtNum, fmtTime } from '../utils/format'
+import { escapeHtml } from '../utils/sanitize'
 import { useViewMode } from '../composables/useViewMode'
 
 const router = useRouter()
@@ -740,6 +741,10 @@ function shortName(name, code = '', maxLen = 9) {
   return cleaned.length <= maxLen ? cleaned : `${cleaned.slice(0, maxLen - 1)}…`
 }
 
+const revCurrencies = computed(() => Array.from(new Set((dash.value?.revenue_ranking || []).map((i) => i.currency || 'CNY'))))
+const revHasMixedCurrency = computed(() => revCurrencies.value.length > 1)
+const revSingleYiUnit = computed(() => currencyYiUnit(revCurrencies.value[0] || 'CNY'))
+
 const roeBarOption = computed(() => {
   const items = dash.value?.roe_ranking || []
   return {
@@ -750,9 +755,9 @@ const roeBarOption = computed(() => {
         const p = params?.[0]
         if (!p) return ''
         const item = items[p.dataIndex]
-        const full = item?.name || p.name
-        const codeTag = item?.code ? ` <span style="color:#94a3b8;font-weight:400">${item.code}</span>` : ''
-        return `<div style="font-weight:600;margin-bottom:4px;color:#0f172a">${full}${codeTag}</div><div style="color:#475569">净资产收益率 (ROE)：<strong style="color:#0f172a">${p.value}%</strong></div>`
+        const full = escapeHtml(item?.name || p.name || '')
+        const codeTag = item?.code ? ` <span style="color:#94a3b8;font-weight:400">${escapeHtml(item.code)}</span>` : ''
+        return `<div style="font-weight:600;margin-bottom:4px;color:#0f172a">${full}${codeTag}</div><div style="color:#475569">净资产收益率 (ROE)：<strong style="color:#0f172a">${escapeHtml(p.value ?? '—')}%</strong></div>`
       },
     },
     grid: { left: 10, right: 44, top: 14, bottom: 18, containLabel: true },
@@ -810,10 +815,11 @@ const revBarOption = computed(() => {
         if (!params?.length) return ''
         const idx = params[0].dataIndex
         const item = items[idx]
-        const full = item?.name || params[0].axisValue
-        const codeTag = item?.code ? ` <span style="color:#94a3b8;font-weight:400">${item.code}</span>` : ''
+        const full = escapeHtml(item?.name || params[0].axisValue || '')
+        const codeTag = item?.code ? ` <span style="color:#94a3b8;font-weight:400">${escapeHtml(item.code)}</span>` : ''
+        const unit = escapeHtml(currencyYiUnit(item?.currency || 'CNY'))
         const lines = params.map(
-          (p) => `<div style="display:flex;align-items:center;gap:6px;margin-top:3px"><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${p.color}"></span><span style="color:#475569">${p.seriesName}：</span><strong style="color:#0f172a">${p.value ?? '—'} 亿</strong></div>`
+          (p) => `<div style="display:flex;align-items:center;gap:6px;margin-top:3px"><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${escapeHtml(p.color)}"></span><span style="color:#475569">${escapeHtml(p.seriesName)}：</span><strong style="color:#0f172a">${escapeHtml(p.value ?? '—')} ${unit}</strong></div>`
         )
         return `<div style="font-weight:600;margin-bottom:4px;color:#0f172a">${full}${codeTag}</div>${lines.join('')}`
       },
@@ -838,7 +844,7 @@ const revBarOption = computed(() => {
       axisTick: { show: false },
       axisLabel: {
         interval: 0,
-        rotate: 0,
+        rotate: items.length > 5 ? 24 : 0,
         margin: 12,
         color: '#334155',
         fontSize: 12,
@@ -847,7 +853,7 @@ const revBarOption = computed(() => {
     },
     yAxis: {
       type: 'value',
-      name: '单位：亿元',
+      name: revHasMixedCurrency.value ? '单位：原币种亿' : `单位：${revSingleYiUnit.value}`,
       nameTextStyle: { color: '#94a3b8', fontSize: 11, align: 'left', padding: [0, 0, 4, -24] },
       axisLine: { show: false },
       axisTick: { show: false },
@@ -887,6 +893,13 @@ const darkRoeOption = computed(() => {
       backgroundColor: 'rgba(15, 23, 42, 0.92)',
       borderColor: 'rgba(148, 163, 184, 0.25)',
       textStyle: { color: '#f1f5f9', fontSize: 12 },
+      formatter: (params) => {
+        const p = params?.[0]
+        if (!p) return ''
+        const item = items[p.dataIndex]
+        const full = escapeHtml(item?.name || p.name || '')
+        return `<div style="font-weight:600;margin-bottom:3px">${full}</div><div>ROE：<strong>${escapeHtml(p.value ?? '—')}%</strong></div>`
+      },
     },
     grid: { left: 10, right: 20, top: 10, bottom: 16, containLabel: true },
     xAxis: {
@@ -927,6 +940,16 @@ const darkRevOption = computed(() => {
       backgroundColor: 'rgba(15, 23, 42, 0.92)',
       borderColor: 'rgba(148, 163, 184, 0.25)',
       textStyle: { color: '#f1f5f9', fontSize: 12 },
+      formatter: (params) => {
+        if (!params?.length) return ''
+        const item = items[params[0].dataIndex]
+        const full = escapeHtml(item?.name || params[0].axisValue || '')
+        const unit = escapeHtml(currencyYiUnit(item?.currency || 'CNY'))
+        const lines = params.map(
+          (p) => `<div>${escapeHtml(p.seriesName)}：<strong>${escapeHtml(p.value ?? '—')} ${unit}</strong></div>`
+        )
+        return `<div style="font-weight:600;margin-bottom:3px">${full}</div>${lines.join('')}`
+      },
     },
     legend: {
       data: ['营收', '净利润'],
@@ -943,7 +966,7 @@ const darkRevOption = computed(() => {
       _fullLabels: items.map((i) => ({ title: i.name, sub: i.code ? `股票代码：${i.code}` : '' })),
       axisLine: { lineStyle: { color: 'rgba(148,163,184,0.2)' } },
       axisTick: { show: false },
-      axisLabel: { color: '#cbd5e1', fontSize: 11, interval: 0, rotate: 0 },
+      axisLabel: { color: '#cbd5e1', fontSize: 11, interval: 0, rotate: items.length > 5 ? 24 : 0 },
     },
     yAxis: {
       type: 'value',
@@ -1023,6 +1046,12 @@ function onFullscreenChange() {
   }
 }
 
+function onKeyDown(e) {
+  if (e.key === 'Escape' && screenMode.value) {
+    exitFullscreen()
+  }
+}
+
 function formatUptime(sec) {
   if (!sec || sec < 60) return `${sec || 0} 秒`
   const h = Math.floor(sec / 3600)
@@ -1044,6 +1073,8 @@ async function load() {
     dash.value = d
     logs.value = l
     health.value = h
+    const validIds = new Set((d?.companies || []).map((c) => c.report_id))
+    selectedCompanyCodes.value = selectedCompanyCodes.value.filter((id) => validIds.has(id))
   } catch (e) {
     error.value = e.message
   } finally {
@@ -1054,19 +1085,26 @@ async function load() {
 onMounted(() => {
   load()
   updateClock()
-  clockTimer = setInterval(updateClock, 1000)
+  clockTimer = setInterval(() => {
+    if (screenMode.value) updateClock()
+  }, 1000)
   carouselTimer = setInterval(() => {
     if (screenMode.value && autoPlay.value && (dash.value?.companies?.length || 0) > 1) {
       stepCompany(1)
     }
   }, 8000)
   document.addEventListener('fullscreenchange', onFullscreenChange)
+  window.addEventListener('keydown', onKeyDown)
 })
 
 onBeforeUnmount(() => {
   clearInterval(clockTimer)
   clearInterval(carouselTimer)
   document.removeEventListener('fullscreenchange', onFullscreenChange)
+  window.removeEventListener('keydown', onKeyDown)
+  if (screenMode.value || document.fullscreenElement) {
+    exitFullscreen()
+  }
 })
 </script>
 

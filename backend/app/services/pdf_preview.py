@@ -215,6 +215,37 @@ def _find_highlight_boxes(pdf_bytes: bytes, page_no: int, keywords: List[str]) -
     return text, boxes[:30], page_dims
 
 
+_PDFIUM_LOCK = threading.Lock()
+
+
+def evict_cache(storage_key: str) -> None:
+    """删除报告时清理对应 storage_key 的预览缓存，释放内存。"""
+    if not storage_key:
+        return
+    with _LOCK:
+        stale = [k for k in _CACHE if k[0] == storage_key]
+        for k in stale:
+            _CACHE.pop(k, None)
+
+
+def render_page_preview_lazy(
+    storage_key: str,
+    pdf_loader,
+    page_no: int,
+    query: str = "",
+    scale: float = 1.6,
+) -> dict:
+    """先查 LRU 缓存，未命中时再调用 pdf_loader() 读取存储，避免重复加载数十 MB PDF。"""
+    norm_q = (query or "").strip()[:80]
+    cache_key = (storage_key, page_no, norm_q)
+    with _LOCK:
+        if cache_key in _CACHE:
+            _CACHE.move_to_end(cache_key)
+            return _CACHE[cache_key]
+    pdf_bytes = pdf_loader()
+    return render_page_preview(storage_key, pdf_bytes, page_no, query=norm_q, scale=scale)
+
+
 def render_page_preview(
     storage_key: str,
     pdf_bytes: bytes,
@@ -230,17 +261,24 @@ def render_page_preview(
             _CACHE.move_to_end(cache_key)
             return _CACHE[cache_key]
 
-    doc = pdfium.PdfDocument(pdf_bytes)
-    try:
-        page_count = len(doc)
-        if page_no < 1 or page_no > page_count:
-            raise ValueError(f"页码超出范围（有效范围：1 ~ {page_count}）")
-        page = doc[page_no - 1]
-        bitmap = page.render(scale=scale)
-        img: Image.Image = bitmap.to_pil().convert("RGBA")
-        page.close()
-    finally:
-        doc.close()
+    # PDFium C++ 引擎非线程安全，必须串行化渲染并严格按 bitmap -> page -> doc 逆序关闭
+    with _PDFIUM_LOCK:
+        doc = pdfium.PdfDocument(pdf_bytes)
+        try:
+            page_count = len(doc)
+            if page_no < 1 or page_no > page_count:
+                raise ValueError(f"页码超出范围（有效范围：1 ~ {page_count}）")
+            page = doc[page_no - 1]
+            try:
+                bitmap = page.render(scale=scale)
+                try:
+                    img: Image.Image = bitmap.to_pil().convert("RGBA")
+                finally:
+                    bitmap.close()
+            finally:
+                page.close()
+        finally:
+            doc.close()
 
     keywords = _extract_keywords(norm_q)
     text, boxes, (pw, ph) = _find_highlight_boxes(pdf_bytes, page_no, keywords)

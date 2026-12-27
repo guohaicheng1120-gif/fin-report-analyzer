@@ -50,13 +50,14 @@ def _b64url_decode(s: str) -> bytes:
     return base64.urlsafe_b64decode(s + pad)
 
 
-def create_token(user_id: int, username: str) -> str:
+def create_token(user_id: int, username: str, token_version: int = 0) -> str:
     header = _b64url_encode(json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode())
     payload = _b64url_encode(
         json.dumps(
             {
                 "sub": str(user_id),
                 "username": username,
+                "ver": int(token_version or 0),
                 "exp": int(time.time()) + settings.jwt_expire_hours * 3600,
             },
             separators=(",", ":"),
@@ -70,6 +71,9 @@ def create_token(user_id: int, username: str) -> str:
 def decode_token(token: str) -> Optional[dict]:
     try:
         header_b64, payload_b64, sig_b64 = token.split(".")
+        header = json.loads(_b64url_decode(header_b64).decode("utf-8"))
+        if header.get("alg") != "HS256":
+            return None
         signing_input = f"{header_b64}.{payload_b64}".encode("ascii")
         expected = _b64url_encode(hmac.new(settings.jwt_secret.encode("utf-8"), signing_input, hashlib.sha256).digest())
         if not hmac.compare_digest(sig_b64, expected):
@@ -94,7 +98,14 @@ def get_current_user(
     payload = decode_token(cred.credentials)
     if not payload or not payload.get("sub"):
         raise HTTPException(status_code=401, detail="登录已过期，请重新登录")
-    user = db.get(User, int(payload["sub"]))
+    try:
+        uid = int(payload["sub"])
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=401, detail="无效的登录凭证，请重新登录")
+    user = db.get(User, uid)
     if user is None:
         raise HTTPException(status_code=401, detail="用户不存在，请重新登录")
+    token_ver = payload.get("ver", 0)
+    if int(token_ver or 0) != int(user.token_version or 0):
+        raise HTTPException(status_code=401, detail="密码已变更，请重新登录")
     return user

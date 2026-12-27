@@ -55,24 +55,46 @@ ANALYSIS_QUERIES_EN = [
 ]
 
 
-def recover_stale_reports(db, stale_minutes: int = 5) -> int:
-    """自动修复因服务部署重启或超时而长期卡死在 processing 状态的孤儿任务。"""
-    cutoff = datetime.now() - timedelta(minutes=stale_minutes)
-    stuck = (
-        db.query(Report)
-        .filter(Report.status == "processing", Report.updated_at < cutoff)
-        .all()
-    )
+def recover_stale_reports(
+    db,
+    stale_minutes: int = 6,
+    user_id: Optional[int] = None,
+    pending_minutes: int = 25,
+) -> int:
+    """自动修复因服务部署重启或超时而长期卡死在 processing / pending 状态的孤儿任务。"""
+    now = datetime.now()
+    proc_cutoff = now - timedelta(minutes=stale_minutes)
+    q = db.query(Report).filter(Report.status == "processing", Report.updated_at < proc_cutoff)
+    if user_id is not None:
+        q = q.filter(Report.user_id == user_id)
+    stuck = q.all()
+
+    # 同时回收因 Redis 重启/断连而长期滞留 pending 的孤儿任务
+    pend_cutoff = now - timedelta(minutes=pending_minutes)
+    pq = db.query(Report).filter(Report.status == "pending", Report.updated_at < pend_cutoff)
+    if user_id is not None:
+        pq = pq.filter(Report.user_id == user_id)
+    stuck.extend(pq.all())
+
     if not stuck:
         return 0
     for r in stuck:
         r.status = "failed"
         r.progress = "任务超时或因服务重启中断"
-        r.error = "后台容器重启或模型响应超时导致任务中断，请点击「重跑」重新解析。"
+        r.error = "后台容器重启、队列中断或模型响应超时导致任务中断，请点击「重跑」重新解析。"
         db.query(TaskLog).filter(TaskLog.report_id == r.id, TaskLog.status == "queued").update(
-            {"status": "failed", "detail": "任务因服务重启中断，可重新解析"}
+            {"status": "failed", "detail": "任务因服务重启或超时中断，可重新解析"}
         )
-    db.commit()
+    for attempt in range(3):
+        try:
+            db.commit()
+            break
+        except OperationalError as e:
+            db.rollback()
+            if _is_deadlock_error(e) and attempt < 2:
+                time.sleep(0.15 * (attempt + 1))
+                continue
+            return 0
     return len(stuck)
 
 
@@ -89,7 +111,10 @@ def _sync_queued_logs(db, report_id: int, final_status: str) -> None:
 
 def _is_deadlock_error(exc: Exception) -> bool:
     msg = str(exc).lower()
-    return "1213" in msg or "1205" in msg or "deadlock" in msg or "lock wait timeout" in msg
+    return any(
+        tok in msg
+        for tok in ("1213", "1205", "deadlock", "lock wait timeout", "database is locked", "2006", "2013")
+    )
 
 
 def _replace_text_chunks(db, report_id: int, chunks: List[tuple]) -> None:
@@ -159,7 +184,7 @@ def build_indicators(
     altman_z = compute_altman_z(cur, is_financial=is_fin)
     return {
         "items": rows,
-        "scores": compute_scores(values),
+        "scores": compute_scores(values, is_financial=is_fin),
         "dupont": dupont,
         "altman_z": altman_z,
         "is_financial_company": is_fin,
@@ -229,12 +254,24 @@ def process_report(report_id: int) -> None:
     db = SessionLocal()
     tmp_path: Optional[str] = None
     try:
+        # 原子 CAS 抢占任务：避免并发重跑导致双 worker 同时执行并写重 TextChunk
+        claimed = (
+            db.query(Report)
+            .filter(Report.id == report_id, Report.status.in_(["pending", "failed"]))
+            .update(
+                {"status": "processing", "progress": "读取文件", "error": None, "updated_at": datetime.now()},
+                synchronize_session=False,
+            )
+        )
+        db.commit()
         report = db.get(Report, report_id)
         if report is None:
             logger.error("报告 %s 不存在", report_id)
             return
+        if claimed == 0:
+            logger.info("报告 %s 当前状态为 %s，跳过重复执行", report_id, report.status)
+            return
         t0 = time.time()
-        _set(db, report, status="processing", progress="读取文件", error=None)
 
         data = get_storage().load(report.storage_key)
 
@@ -256,12 +293,13 @@ def process_report(report_id: int) -> None:
                 xbrl = f_xbrl.result()
                 sec_pages = f_pages.result()
 
-            currency = xbrl.get("currency") or "USD"
-            if xbrl.get("entity_name") and not report.full_name:
-                report.full_name = xbrl["entity_name"][:255]
+            currency = (xbrl.get("currency") or "USD")[:16]
+            resolved_full_name = (
+                xbrl["entity_name"][:255] if (xbrl.get("entity_name") and not report.full_name) else report.full_name
+            )
             extra_cagr = _lookup_3y_cagr(db, report, xbrl["items"])
             indicators, risks = build_indicators(
-                xbrl["items"], extra_cur=extra_cagr, company_name=report.company_name, full_name=report.full_name, currency=currency
+                xbrl["items"], extra_cur=extra_cagr, company_name=report.company_name, full_name=resolved_full_name, currency=currency
             )
             financials_payload = {
                 "unit": currency,
@@ -283,6 +321,7 @@ def process_report(report_id: int) -> None:
             _set(
                 db,
                 report,
+                full_name=resolved_full_name,
                 page_count=len(sec_pages) or None,
                 financials=financials_payload,
                 indicators=indicators,
@@ -356,12 +395,15 @@ def process_report(report_id: int) -> None:
 
         _set(db, report, progress="解析 PDF 文本")
         doc = parse_document(tmp_path)
+        total_text_chars = sum(len("".join(p.split())) for p in (doc.pages or []))
+        if total_text_chars < 150:
+            raise ValueError("该 PDF 疑似扫描图片版或加密无文本层（未检测到可提取文字），请上传可选中文字的电子版年报 PDF。")
         _set(
             db,
             report,
-            company_name=doc.company_name or report.company_name,
-            full_name=doc.full_name or report.full_name,
-            stock_code=doc.stock_code or report.stock_code,
+            company_name=(doc.company_name or report.company_name or "")[:128] or None,
+            full_name=(doc.full_name or report.full_name or "")[:255] or None,
+            stock_code=(doc.stock_code or report.stock_code or "")[:16] or None,
             year=doc.year or report.year,
             page_count=doc.page_count,
             progress="提取三大报表数据",
@@ -393,7 +435,7 @@ def process_report(report_id: int) -> None:
         PDF_PARSE_SECONDS.observe(parse_seconds)
         covered_core = sum(1 for k in CORE_KEYS if result.values[k]["current"] is not None)
         EXTRACTION_COVERAGE.observe(covered_core / len(CORE_KEYS))
-        _set(db, report, financials=financials_payload, indicators=indicators, risks=risks, unit=result.unit,
+        _set(db, report, financials=financials_payload, indicators=indicators, risks=risks, unit=(result.unit or "元")[:16],
              parse_seconds=parse_seconds, progress="AI 并发生成分析报告与业务画像")
 
         meta = {
@@ -480,23 +522,29 @@ def regenerate_analysis(report_id: int) -> None:
     db = SessionLocal()
     try:
         report = db.get(Report, report_id)
-        if report is None or not report.financials:
+        if report is None:
+            return
+        if not report.financials or not report.indicators:
+            _set(db, report, status="failed", progress="重新生成失败", error="缺少财务数据或指标，请先重新解析财报。")
             return
         t0 = time.time()
-        _set(db, report, status="processing", progress="重新生成智能分析报告")
+        _set(db, report, status="processing", progress="重新生成智能分析报告", error=None)
         chunks = [(c.page, c.content) for c in report.chunks]
+        currency = ((report.financials or {}).get("currency") or "CNY").upper()
+        fin_items = (report.financials or {}).get("items") or {}
+        ind_items = (report.indicators or {}).get("items") or []
         meta = {
             "company_name": report.company_name,
             "stock_code": report.stock_code,
             "year": report.year,
-            "currency": result.currency,
+            "currency": currency,
         }
         try:
-            analysis = llm.generate_analysis(meta, report.financials["items"], report.indicators["items"],
-                                             report.risks or [], collect_excerpts(chunks))
+            analysis = llm.generate_analysis(meta, fin_items, ind_items, report.risks or [], collect_excerpts(chunks))
         except Exception as e:
-            analysis = llm.template_analysis(meta, report.indicators["items"], report.risks or [],
-                                             note=f"大模型调用失败（{e}），以下为规则引擎生成的报告。")
+            analysis = llm.template_analysis(
+                meta, ind_items, report.risks or [], note=f"大模型调用失败（{e}），以下为规则引擎生成的报告。"
+            )
         _set(db, report, analysis=analysis, status="done", progress="完成")
         record_log(
             db,
@@ -505,8 +553,25 @@ def regenerate_analysis(report_id: int) -> None:
             f"{report.company_name or report.filename} ({report.year or '—'})",
             status="success",
             report_id=report.id,
-            duration_seconds=time.time() - t0,
+            duration_seconds=round(time.time() - t0, 2),
             detail="已重新生成智能分析报告",
         )
+    except Exception as e:
+        logger.exception("重新生成分析报告 %s 失败", report_id)
+        db.rollback()
+        report = db.get(Report, report_id)
+        if report is not None:
+            # 若已有旧版分析则恢复 done 状态，否则标记 failed，避免永久卡在 processing
+            fallback_status = "done" if report.analysis else "failed"
+            _set(db, report, status=fallback_status, progress="完成" if fallback_status == "done" else "生成失败", error=str(e)[:2000])
+            record_log(
+                db,
+                report.user_id,
+                "reanalyze",
+                f"{report.company_name or report.filename} ({report.year or '—'})",
+                status="failed",
+                report_id=report.id,
+                detail=str(e)[:300],
+            )
     finally:
         db.close()

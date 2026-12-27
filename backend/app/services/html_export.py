@@ -8,55 +8,109 @@ from ..llm import service as llm
 from ..models import Report
 
 
+_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+
 def _esc(val: Any) -> str:
-    return html.escape("" if val is None else str(val))
+    s = "" if val is None else _CTRL_RE.sub("", str(val))
+    return html.escape(s)
+
+
+def _inline_md(safe: str) -> str:
+    safe = re.sub(r"\*\*\*(.+?)\*\*\*", r"<strong><em>\1</em></strong>", safe)
+    safe = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", safe)
+    safe = re.sub(r"(?<!\*)\*([^*]+?)\*(?!\*)", r"<em>\1</em>", safe)
+    return safe
 
 
 def _md_to_simple_html(md: str) -> str:
-    """轻量无外部依赖 Markdown -> 干净语义 HTML 渲染器（标题、加粗、无序列表、段落）。"""
+    """轻量无外部依赖 Markdown -> 干净语义 HTML 渲染器（标题、表格、有序/无序列表、分割线、加粗斜体）。"""
     out: List[str] = []
-    in_list = False
-    for raw in (md or "").splitlines():
-        line = raw.strip()
+    list_tag = ""
+    in_table = False
+    raw_lines = (md or "").splitlines()
+
+    def close_list():
+        nonlocal list_tag
+        if list_tag:
+            out.append(f"</{list_tag}>")
+            list_tag = ""
+
+    def close_table():
+        nonlocal in_table
+        if in_table:
+            out.append("</tbody></table>")
+            in_table = False
+
+    idx = 0
+    while idx < len(raw_lines):
+        line = raw_lines[idx].strip()
         if not line:
-            if in_list:
-                out.append("</ul>")
-                in_list = False
+            close_list()
+            close_table()
+            idx += 1
             continue
-        safe = _esc(line)
-        safe = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", safe)
-        if safe.startswith("### "):
-            if in_list:
-                out.append("</ul>")
-                in_list = False
+
+        # Markdown 表格识别
+        if "|" in line and idx + 1 < len(raw_lines) and re.match(r"^\|?[\s:\-]+\|[\s:\-|]+$", raw_lines[idx + 1].strip()):
+            close_list()
+            close_table()
+            headers = [c.strip() for c in line.strip("|").split("|")]
+            out.append("<table><thead><tr>" + "".join(f"<th>{_inline_md(_esc(c))}</th>" for c in headers) + "</tr></thead><tbody>")
+            in_table = True
+            idx += 2
+            continue
+        if in_table:
+            if "|" in line:
+                cells = [c.strip() for c in line.strip("|").split("|")]
+                out.append("<tr>" + "".join(f"<td>{_inline_md(_esc(c))}</td>" for c in cells) + "</tr>")
+                idx += 1
+                continue
+            close_table()
+
+        if re.match(r"^[-*_]{3,}$", line):
+            close_list()
+            out.append("<hr />")
+            idx += 1
+            continue
+
+        safe = _inline_md(_esc(line))
+        if safe.startswith("#### "):
+            close_list()
+            out.append(f"<h5>{safe[5:]}</h5>")
+        elif safe.startswith("### "):
+            close_list()
             out.append(f"<h4>{safe[4:]}</h4>")
         elif safe.startswith("## "):
-            if in_list:
-                out.append("</ul>")
-                in_list = False
+            close_list()
             out.append(f"<h3>{safe[3:]}</h3>")
         elif safe.startswith("# "):
-            if in_list:
-                out.append("</ul>")
-                in_list = False
+            close_list()
             out.append(f"<h2>{safe[2:]}</h2>")
-        elif safe.startswith("- ") or safe.startswith("* "):
-            if not in_list:
+        elif re.match(r"^[-*]\s+", line):
+            if list_tag != "ul":
+                close_list()
                 out.append("<ul>")
-                in_list = True
-            out.append(f"<li>{safe[2:]}</li>")
+                list_tag = "ul"
+            item_txt = re.sub(r"^[-*]\s+", "", line)
+            out.append(f"<li>{_inline_md(_esc(item_txt))}</li>")
+        elif re.match(r"^\d+\.\s+", line):
+            if list_tag != "ol":
+                close_list()
+                out.append("<ol>")
+                list_tag = "ol"
+            item_txt = re.sub(r"^\d+\.\s+", "", line)
+            out.append(f"<li>{_inline_md(_esc(item_txt))}</li>")
         elif safe.startswith("&gt; "):
-            if in_list:
-                out.append("</ul>")
-                in_list = False
+            close_list()
             out.append(f"<blockquote>{safe[5:]}</blockquote>")
         else:
-            if in_list:
-                out.append("</ul>")
-                in_list = False
+            close_list()
             out.append(f"<p>{safe}</p>")
-    if in_list:
-        out.append("</ul>")
+        idx += 1
+
+    close_list()
+    close_table()
     return "\n".join(out)
 
 
@@ -129,13 +183,16 @@ def build_report_html_brief(report: Report) -> bytes:
         )
 
     risk_html = "".join(
-        f"<div class='risk-item risk-{_esc(r.get('level', 'low'))}'><strong>[{_esc(r.get('category'))}] {_esc(r.get('title'))}</strong>：{_esc(r.get('detail'))}</div>"
+        f"<div class='risk-item risk-{_esc(r.get('level', 'low'))}'><strong>"
+        + (f"[{_esc(r.get('category'))}] " if r.get("category") else "")
+        + f"{_esc(r.get('title'))}</strong>：{_esc(r.get('detail'))}</div>"
         for r in risks
     ) or "<p class='muted'>规则引擎未识别出明显财务风险信号。</p>"
 
     prod_html = "".join(
         f"<tr><td><strong>{_esc(p.get('name'))}</strong></td><td>{_esc(p.get('revenue_share') or '未披露')}</td><td>{_esc(p.get('description'))}</td></tr>"
         for p in (bp.get("products") or [])[:8]
+        if isinstance(p, dict)
     )
 
     chk_html = " · ".join(
@@ -179,9 +236,13 @@ def build_report_html_brief(report: Report) -> bytes:
   .risk-high {{ background: #fef2f2; border-left: 3px solid #dc2626; }}
   .risk-medium {{ background: #fffbeb; border-left: 3px solid #d97706; }}
   .risk-low {{ background: #eff6ff; border-left: 3px solid #2563eb; }}
-  .verify {{ background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; padding: 8px 12px; border-radius: 8px; font-size: 12.5px; margin-bottom: 12px; }}
+  .verify {{ padding: 8px 12px; border-radius: 8px; font-size: 12.5px; margin-bottom: 12px; }}
+  .verify-verified {{ background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; }}
+  .verify-warning {{ background: #fffbeb; border: 1px solid #fde68a; color: #92400e; }}
+  .verify-unverified {{ background: #f8fafc; border: 1px solid #e2e8f0; color: #475569; }}
   .ai-body {{ font-size: 13.5px; }}
-  .ai-body h2, .ai-body h3, .ai-body h4 {{ color: #0f172a; margin: 14px 0 6px; }}
+  .ai-body h2, .ai-body h3, .ai-body h4, .ai-body h5 {{ color: #0f172a; margin: 14px 0 6px; }}
+  .ai-body hr {{ border: none; border-top: 1px solid #e2e8f0; margin: 14px 0; }}
   .ai-body blockquote {{ margin: 8px 0; padding: 8px 12px; background: #f1f5f9; border-left: 3px solid #64748b; color: #475569; }}
   .foot {{ margin-top: 26px; padding-top: 12px; border-top: 1px solid #e2e8f0; font-size: 11.5px; color: #94a3b8; display: flex; justify-content: space-between; }}
   @media print {{ body {{ background: #fff; padding: 0; }} .sheet {{ box-shadow: none; padding: 12px; }} }}
@@ -198,7 +259,7 @@ def build_report_html_brief(report: Report) -> bytes:
   </div>
 
   <div class="kpis">
-    <div class="kpi"><div class="lbl">营业收入</div><div class="val">{_esc(fmt_amt('revenue'))}</div></div>
+    <div class="kpi"><div class="lbl">营业收入</div><div class="val">{_esc(fmt_amt('revenue') if (fin.get('revenue') or {}).get('current') is not None else fmt_amt('total_revenue'))}</div></div>
     <div class="kpi"><div class="lbl">归母净利润</div><div class="val">{_esc(fmt_amt('parent_net_profit') if (fin.get('parent_net_profit') or {}).get('current') is not None else fmt_amt('net_profit'))}</div></div>
     <div class="kpi"><div class="lbl">经营现金流净额</div><div class="val">{_esc(fmt_amt('operating_cash_flow'))}</div></div>
     <div class="kpi"><div class="lbl">ROE / 资产负债率</div><div class="val">{_esc(fmt_ind('roe'))} / {_esc(fmt_ind('debt_ratio'))}</div></div>
@@ -211,9 +272,9 @@ def build_report_html_brief(report: Report) -> bytes:
     </div>
     <div class="box">
       <strong>杜邦分解与 Altman Z″ 安全评级</strong>
-      <p style="margin:8px 0 4px">ROE ({_esc(dupont.get('roe'))}%) = 销售净利率 ({_esc(dupont.get('net_margin'))}%) × 总资产周转率 ({_esc(dupont.get('asset_turnover'))}次) × 权益乘数 ({_esc(dupont.get('equity_multiplier'))}倍)</p>
+      <p style="margin:8px 0 4px">ROE ({_esc(dupont.get('roe') if dupont.get('roe') is not None else '—')}%) = 销售净利率 ({_esc(dupont.get('net_margin') if dupont.get('net_margin') is not None else '—')}%) × 总资产周转率 ({_esc(dupont.get('asset_turnover') if dupont.get('asset_turnover') is not None else '—')}次) × 权益乘数 ({_esc(dupont.get('equity_multiplier') if dupont.get('equity_multiplier') is not None else '—')}倍)</p>
       <p class="muted" style="margin:4px 0">{_esc((ind_block.get('dupont') or {}).get('driver_summary') or '')}</p>
-      <p style="margin:8px 0 0"><strong>Altman Z″：</strong>{_esc(altman.get('zone', '—'))}（{_esc(altman.get('score') if altman.get('applicable') else altman.get('reason'))}）</p>
+      <p style="margin:8px 0 0"><strong>Altman Z″：</strong>{_esc(altman.get('zone') or '—')}（{_esc(altman.get('score') if altman.get('applicable') else (altman.get('reason') or '暂无数据'))}）</p>
     </div>
   </div>
 
@@ -237,7 +298,7 @@ def build_report_html_brief(report: Report) -> bytes:
   {risk_html}
 
   <h2 class="sec">五、AI 智能深度分析报告</h2>
-  <div class="verify"><strong>防幻觉一致性核验：</strong>{_esc(ver.get('summary'))}</div>
+  <div class="verify verify-{_esc(ver.get('status', 'unverified'))}"><strong>防幻觉一致性核验：</strong>{_esc(ver.get('summary'))}</div>
   <div class="ai-body">{_md_to_simple_html(report.analysis or '尚未生成智能分析报告。')}</div>
 
   <div class="foot">

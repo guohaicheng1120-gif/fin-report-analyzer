@@ -212,7 +212,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { changePassword, getMe, getSystemInfo, uploadAvatar } from './api/client'
-import { authToken, clearAuth, currentUser, updateUser } from './utils/auth'
+import { authToken, clearAuth, currentUser, setAuth, updateUser } from './utils/auth'
 import { fmtTime } from './utils/format'
 import { useViewMode } from './composables/useViewMode'
 
@@ -257,8 +257,11 @@ async function onChangePassword() {
   }
   pwdSaving.value = true
   try {
-    await changePassword(pwdForm.value.old, pwdForm.value.next)
-    pwdSuccess.value = '密码修改成功，下次登录请使用新密码。'
+    const res = await changePassword(pwdForm.value.old, pwdForm.value.next)
+    if (res?.access_token && currentUser.value) {
+      setAuth(res.access_token, currentUser.value)
+    }
+    pwdSuccess.value = '密码修改成功，旧设备凭证已自动失效。'
     pwdForm.value = { old: '', next: '', confirm: '' }
   } catch (err) {
     pwdError.value = err.message
@@ -291,6 +294,7 @@ async function onAvatarSelect(e) {
 
 function onLogout() {
   showProfile.value = false
+  setViewMode('pro')
   clearAuth()
   router.replace('/login')
 }
@@ -306,7 +310,7 @@ onMounted(async () => {
       const me = await getMe()
       updateUser(me)
     } catch {
-      clearAuth()
+      // 401 已由 Axios 拦截器统一清理并跳转登录，瞬断/5xx 不误清登录态
     }
   }
 })

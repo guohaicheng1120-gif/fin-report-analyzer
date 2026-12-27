@@ -22,8 +22,10 @@ class LocalStorage(BaseStorage):
         os.makedirs(self.root, exist_ok=True)
 
     def _path(self, key: str) -> str:
+        if not key or not str(key).strip():
+            raise ValueError("非法的存储路径")
         path = os.path.abspath(os.path.join(self.root, key))
-        if not path.startswith(self.root):
+        if os.path.commonpath([self.root, path]) != self.root or path == self.root:
             raise ValueError("非法的存储路径")
         return path
 
@@ -71,7 +73,11 @@ class S3Storage(BaseStorage):
         self.client.put_object(Bucket=self.bucket, Key=key, Body=data, ContentType=ctype)
 
     def load(self, key: str) -> bytes:
-        return self.client.get_object(Bucket=self.bucket, Key=key)["Body"].read()
+        body = self.client.get_object(Bucket=self.bucket, Key=key)["Body"]
+        try:
+            return body.read()
+        finally:
+            body.close()
 
     def delete(self, key: str) -> None:
         self.client.delete_object(Bucket=self.bucket, Key=key)

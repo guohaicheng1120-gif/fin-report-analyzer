@@ -67,26 +67,40 @@ def _to_yi(v: Any):
         return None
 
 
+def _safe_text(val: Any) -> str:
+    """清除 XML 非法控制字符并防范 Excel 公式注入（CWE-1236）。"""
+    from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+
+    if val is None:
+        return ""
+    s = ILLEGAL_CHARACTERS_RE.sub("", str(val))
+    if s and s[0] in ("=", "+", "-", "@", "\t", "\r"):
+        s = "'" + s
+    return s
+
+
 def build_report_xlsx(report: Report) -> bytes:
     """生成包含 5 个专业 Sheet 的 .xlsx 财务分析工作簿（兼容多币种与 AI 研报核验）。"""
+    from ..analysis.indicators import compute_altman_z
+
     wb = Workbook()
     currency = ((report.financials or {}).get("currency") or "CNY").upper()
-    yi_unit = _CUR_YI_MAP.get(currency, "亿元")
+    yi_unit = _CUR_YI_MAP.get(currency, f"亿{currency}")
 
     # ------------------------------------------------------------------
     # Sheet 1: 概览与风险
     # ------------------------------------------------------------------
     ws1 = wb.active
     ws1.title = "概览与风险"
-    ws1["A1"] = f"{report.company_name or report.filename} ({report.stock_code or '—'}) {report.year or ''} 年度财务分析工作簿"
+    ws1["A1"] = _safe_text(f"{report.company_name or report.filename} ({report.stock_code or '—'}) {report.year or ''} 年度财务分析工作簿")
     ws1["A1"].font = _TITLE_FONT
     ws1.merge_cells("A1:E1")
     ws1.row_dimensions[1].height = 28
 
     meta_rows = [
-        ("公司全称", report.full_name or report.company_name or "—", "股票代码", report.stock_code or "—"),
+        ("公司全称", _safe_text(report.full_name or report.company_name or "—"), "股票代码", _safe_text(report.stock_code or "—")),
         ("报告年度", str(report.year or "—"), "原文页数", f"{report.page_count or '—'} 页"),
-        ("原文单位", report.unit or "元", "PDF解析 / 总耗时", f"{report.parse_seconds or '—'}s / {report.total_seconds or '—'}s"),
+        ("原文单位", _safe_text(report.unit or "元"), "PDF解析 / 总耗时", f"{report.parse_seconds or '—'}s / {report.total_seconds or '—'}s"),
     ]
     for idx, (k1, v1, k2, v2) in enumerate(meta_rows, start=3):
         ws1.cell(idx, 1, k1).font = _BOLD_FONT
@@ -123,11 +137,14 @@ def build_report_xlsx(report: Report) -> bytes:
             ws1.cell(row, c).border = _BORDER
 
     z_info = (report.indicators or {}).get("altman_z") or {}
+    if not z_info and report.financials:
+        cur_map = {k: (v or {}).get("current") for k, v in ((report.financials or {}).get("items") or {}).items()}
+        z_info = compute_altman_z(cur_map, is_financial=bool((report.indicators or {}).get("is_financial_company")))
     if z_info:
         row += 1
         ws1.cell(row, 1, "Altman Z″ 财务安全评分").font = _BOLD_FONT
         ws1.cell(row, 2, z_info.get("score") if z_info.get("score") is not None else "不适用").font = _BOLD_FONT
-        ws1.cell(row, 3, f"{z_info.get('zone', '')} {z_info.get('summary') or z_info.get('reason') or ''}".strip()).font = _BODY_FONT
+        ws1.cell(row, 3, _safe_text(f"{z_info.get('zone', '')} {z_info.get('summary') or z_info.get('reason') or ''}".strip())).font = _BODY_FONT
         for c in range(1, 4):
             ws1.cell(row, c).border = _BORDER
 
@@ -178,9 +195,9 @@ def build_report_xlsx(report: Report) -> bytes:
                 c1.fill = _HIGH_FILL
             elif lv == "medium":
                 c1.fill = _MED_FILL
-            ws1.cell(row, 2, r.get("category", "")).font = _BODY_FONT
-            ws1.cell(row, 3, r.get("title", "")).font = _BOLD_FONT
-            c4 = ws1.cell(row, 4, r.get("detail", ""))
+            ws1.cell(row, 2, _safe_text(r.get("category", ""))).font = _BODY_FONT
+            ws1.cell(row, 3, _safe_text(r.get("title", ""))).font = _BOLD_FONT
+            c4 = ws1.cell(row, 4, _safe_text(r.get("detail", "")))
             c4.font = _BODY_FONT
             c4.alignment = Alignment(wrap_text=True)
             for c in range(1, 5):
@@ -197,19 +214,23 @@ def build_report_xlsx(report: Report) -> bytes:
     st_names = {"balance": "资产负债表", "income": "利润表", "cashflow": "现金流量表"}
     items = (report.financials or {}).get("items") or {}
     for item in items.values():
-        cur_yi = _to_yi(item.get("current"))
-        prev_yi = _to_yi(item.get("previous"))
+        if not isinstance(item, dict):
+            continue
+        raw_cur = item.get("current")
+        raw_prev = item.get("previous")
+        cur_yi = _to_yi(raw_cur)
+        prev_yi = _to_yi(raw_prev)
         yoy = None
-        if cur_yi is not None and prev_yi is not None and prev_yi != 0:
-            yoy = round((cur_yi - prev_yi) / abs(prev_yi) * 100, 2)
+        if raw_cur is not None and raw_prev is not None and raw_prev != 0:
+            yoy = round((float(raw_cur) - float(raw_prev)) / abs(float(raw_prev)) * 100, 2)
         ws2.append([
             st_names.get(item.get("statement"), ""),
-            item.get("name", ""),
+            _safe_text(item.get("name", "")),
             cur_yi,
             prev_yi,
             yoy,
             f"第{item['page']}页" if item.get("page") else "—",
-            item.get("source") or "—",
+            _safe_text(item.get("source") or "—"),
         ])
         r_idx = ws2.max_row
         for c in range(1, 8):
@@ -275,7 +296,7 @@ def build_report_xlsx(report: Report) -> bytes:
     ws4 = wb.create_sheet("业务与关联方")
     bp = report.business_profile or {}
     ws4.cell(1, 1, "主营业务概况").font = _SECTION_FONT
-    ws4.cell(2, 1, bp.get("summary") or "尚未提取业务画像").alignment = Alignment(wrap_text=True)
+    ws4.cell(2, 1, _safe_text(bp.get("summary") or "尚未提取业务画像")).alignment = Alignment(wrap_text=True)
     ws4.merge_cells("A2:D2")
     ws4.row_dimensions[2].height = 42
 
@@ -283,10 +304,12 @@ def build_report_xlsx(report: Report) -> bytes:
     ws4.append(["产品 / 业务", "业务说明", "收入占比", "引用页码"])
     _style_header(ws4, 5, 4)
     for p in bp.get("products") or []:
+        if not isinstance(p, dict):
+            continue
         ws4.append([
-            p.get("name", ""),
-            p.get("description", ""),
-            p.get("revenue_share", "—"),
+            _safe_text(p.get("name", "")),
+            _safe_text(p.get("description", "")),
+            _safe_text(p.get("revenue_share", "—")),
             f"第{p['page']}页" if p.get("page") else "—",
         ])
         for c in range(1, 5):
@@ -298,13 +321,15 @@ def build_report_xlsx(report: Report) -> bytes:
     ws4.append(["关联方名称", "关联关系", "交易内容与金额", "引用页码"])
     _style_header(ws4, r_rp + 1, 4)
     for rp in bp.get("related_parties") or []:
+        if not isinstance(rp, dict):
+            continue
         rel = rp.get("relationship") or rp.get("relation") or ""
         tx = rp.get("transaction_type") or rp.get("transaction") or ""
         amt = rp.get("amount") or ""
         ws4.append([
-            rp.get("name", ""),
-            rel,
-            f"{tx} {amt}".strip(),
+            _safe_text(rp.get("name", "")),
+            _safe_text(rel),
+            _safe_text(f"{tx} {amt}".strip()),
             f"第{rp['page']}页" if rp.get("page") else "—",
         ])
         for c in range(1, 5):
@@ -341,7 +366,7 @@ def build_report_xlsx(report: Report) -> bytes:
     for para in (report.analysis or "尚未生成智能分析报告。").splitlines():
         if not para.strip():
             continue
-        cell = ws5.cell(row_a, 1, para.strip())
+        cell = ws5.cell(row_a, 1, _safe_text(para.strip()))
         cell.font = _BODY_FONT
         cell.alignment = Alignment(wrap_text=True, vertical="top")
         ws5.merge_cells(start_row=row_a, start_column=1, end_row=row_a, end_column=4)
@@ -369,7 +394,7 @@ def build_compare_xlsx(reports: List[Report]) -> bytes:
     ws1.row_dimensions[1].height = 28
 
     headers = ["指标 / 科目"] + [
-        f"{r.company_name or r.filename} ({r.year or '—'}) [{((r.financials or {}).get('currency') or 'CNY').upper()}]"
+        _safe_text(f"{r.company_name or r.filename} ({r.year or '—'}) [{((r.financials or {}).get('currency') or 'CNY').upper()}]")
         for r in reports
     ]
     ws1.append([])
@@ -388,7 +413,10 @@ def build_compare_xlsx(reports: List[Report]) -> bytes:
     for label, key in fin_rows:
         row_vals = [label]
         for r in reports:
-            v = ((r.financials or {}).get("items") or {}).get(key, {}).get("current")
+            f_items = (r.financials or {}).get("items") or {}
+            v = (f_items.get(key) or {}).get("current")
+            if key == "revenue" and v is None:
+                v = (f_items.get("total_revenue") or {}).get("current")
             row_vals.append(round(v / 1e8, 2) if v is not None else None)
         ws1.append(row_vals)
         for c in range(1, len(headers) + 1):
