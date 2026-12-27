@@ -455,6 +455,17 @@
 
         <!-- Tab 3: 财务数据（含原文页码引用） -->
         <div v-else-if="activeTab === 'financials'" key="financials">
+          <div class="card extract-quality-bar">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+              <span class="badge badge-done">核心科目完整度 {{ extractStats.pct }}%</span>
+              <span class="muted" style="font-size:13px">
+                已抽取核心科目 <strong>{{ extractStats.filled }}/{{ extractStats.total }}</strong> 项 ·
+                会计恒等式校验通过 <strong>{{ extractStats.checksPassed }}/{{ extractStats.checksTotal }}</strong> 项 ·
+                原文单位：{{ report.unit || '元' }}（{{ reportCurrency }}）
+              </span>
+            </div>
+            <span class="muted" style="font-size:12px">点击右侧「📄 P页码」可直接滑出原始 PDF 扫描页核验数字真伪</span>
+          </div>
           <div class="card" v-for="st in statements" :key="st.key">
             <div class="card-title">
               <span>{{ st.label }}</span>
@@ -613,6 +624,9 @@
                 <div v-if="altmanZ.note" class="altman-note">
                   注：<span class="math-eq"><var>X</var><sub>2</sub></span> 采用净资产留存代理估算，仅供参考。
                 </div>
+                <div v-if="altmanZ.wc_caveat" class="alert alert-info" style="margin:10px 0 0;font-size:12.5px">
+                  {{ altmanZ.wc_caveat }}
+                </div>
               </div>
 
               <div class="altman-score-box" :class="`altman-${altmanZ.level}`">
@@ -635,7 +649,16 @@
 
           <div class="card">
             <div class="card-title" style="flex-wrap:wrap">
-              <span>全部财务指标（{{ filteredIndicators.length }} 项）</span>
+              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+                <span>全部财务指标（{{ filteredIndicators.length }} / {{ indicatorRows.length }} 项）</span>
+                <input
+                  v-model.trim="indSearch"
+                  type="text"
+                  class="search-input"
+                  style="height:30px;width:190px;font-size:12.5px"
+                  placeholder="筛选指标名 / 公式…"
+                />
+              </div>
               <div class="pill-group">
                 <button
                   v-for="c in categoryFilters"
@@ -656,7 +679,7 @@
                     <th>指标名称</th>
                     <th class="num">本期</th>
                     <th class="num">上期</th>
-                    <th class="m-hide">计算公式</th>
+                    <th class="m-hide">计算公式与代入实算核验</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -665,6 +688,7 @@
                     <td>
                       <strong>{{ row.name }}</strong>
                       <div class="m-ind-formula" v-html="formatFormulaHtml(row.formula)"></div>
+                      <div v-if="row.calc_detail" class="m-ind-formula" style="color:var(--text-secondary)">实算：{{ row.calc_detail }}</div>
                     </td>
                     <td class="num">
                       <span v-if="row.applicable === false" class="badge badge-medium">{{ row.na_reason || '不适用' }}</span>
@@ -674,7 +698,21 @@
                       <span v-if="row.applicable === false" class="muted">—</span>
                       <span v-else>{{ fmtNum(row.previous, row.unit) }}</span>
                     </td>
-                    <td class="muted m-hide" v-html="formatFormulaHtml(row.formula)"></td>
+                    <td class="muted m-hide">
+                      <div v-html="formatFormulaHtml(row.formula)"></div>
+                      <div v-if="row.calc_detail || row.source_pages?.length" class="ind-calc-proof">
+                        <span v-if="row.calc_detail" class="ind-calc-text">实算：{{ row.calc_detail }}</span>
+                        <button
+                          v-for="pg in (row.source_pages || [])"
+                          :key="pg"
+                          type="button"
+                          class="cite-mini-btn"
+                          @click="openPage(pg, row.name)"
+                        >
+                          P{{ pg }}
+                        </button>
+                      </div>
+                    </td>
                   </tr>
                 </tbody>
               </table>
@@ -692,18 +730,45 @@
             <!-- 综合估值结论横幅 -->
             <div class="card">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap">
-                <div>
+                <div style="flex:1;min-width:260px">
                   <div class="muted" style="margin-bottom:4px">
                     {{ valuation.market === 'US' ? '所属美股同业篮子' : '所属申万二级行业' }}：<strong>{{ valuation.industry_name }}</strong>（样本 {{ valuation.industry_peer_count }} 家）
                     <span v-if="valuation.trade_date"> · 行情截止：{{ valuation.trade_date }}</span>
                     <span class="badge badge-low" style="margin-left:6px">{{ valuation.quote_currency || 'CNY' }}</span>
                   </div>
                   <div style="font-size:15px">{{ valuation.assessment.summary }}</div>
+                  <div class="val-rel-pills">
+                    <span class="badge badge-low">估值锚：{{ valuation.assessment.anchor }}</span>
+                    <span
+                      v-if="valuation.assessment.vs_hist_median_pct != null"
+                      class="badge"
+                      :class="valuation.assessment.vs_hist_median_pct <= -10 ? 'badge-done' : valuation.assessment.vs_hist_median_pct >= 15 ? 'badge-high' : 'badge-low'"
+                    >
+                      相对近5年中位：{{ valuation.assessment.vs_hist_median_pct > 0 ? '+' : '' }}{{ valuation.assessment.vs_hist_median_pct }}%
+                    </span>
+                    <span
+                      v-if="valuation.assessment.vs_industry_median_pct != null"
+                      class="badge"
+                      :class="valuation.assessment.vs_industry_median_pct <= -10 ? 'badge-done' : valuation.assessment.vs_industry_median_pct >= 15 ? 'badge-high' : 'badge-low'"
+                    >
+                      相对行业中位：{{ valuation.assessment.vs_industry_median_pct > 0 ? '+' : '' }}{{ valuation.assessment.vs_industry_median_pct }}%
+                    </span>
+                    <span
+                      v-if="valuation.assessment.vs_industry_mean_pct != null"
+                      class="badge badge-low"
+                    >
+                      相对行业均值：{{ valuation.assessment.vs_industry_mean_pct > 0 ? '+' : '' }}{{ valuation.assessment.vs_industry_mean_pct }}%
+                    </span>
+                  </div>
                 </div>
                 <div class="val-rating" :class="`rating-${valuation.assessment.rating_code}`">
                   <div style="font-size:12px;opacity:.8">综合估值分档</div>
                   <div style="font-size:24px;font-weight:700">{{ valuation.assessment.rating }}</div>
                 </div>
+              </div>
+              <div v-if="valuation.sources?.length" class="val-sources-foot">
+                <span style="font-weight:500;color:var(--text-secondary)">数据引用依据：</span>
+                <span>{{ valuation.sources.join(' · ') }}</span>
               </div>
             </div>
 
@@ -814,7 +879,9 @@
                       <strong>{{ fmtNum(valuation.dcf.fcf_yi, ` ${valYiUnit}`) }}</strong>
                     </div>
                   </div>
-                  <div class="muted" style="font-size:11.5px;margin-bottom:8px;line-height:1.45">
+                  <div class="muted" style="font-size:11.5px;margin-bottom:8px;line-height:1.5">
+                    显性 5 年现值 <strong>{{ fmtNum(valuation.dcf.pv_stage1_yi, ` ${valYiUnit}`) }}</strong> +
+                    永续终值现值 <strong>{{ fmtNum(valuation.dcf.pv_terminal_yi, ` ${valYiUnit}`) }}</strong> ·
                     假设：WACC = {{ valuation.dcf.wacc_pct }}%、前 5 年 FCF 增速 = {{ valuation.dcf.growth_5y_pct }}%（{{ valuation.dcf.growth_source }}）、永续增速 = {{ valuation.dcf.terminal_growth_pct }}%。
                   </div>
                 </template>
@@ -861,7 +928,10 @@
 
             <!-- 行业估值统计与头部同业表 -->
             <div class="card">
-              <div class="card-title">与历史分位及申万二级行业均值/中位数明细对照</div>
+              <div class="card-title">
+                <span>{{ valuation.market === 'US' ? '与历史参考及美股同业篮子均值/中位数明细对照' : '与历史分位及申万二级行业均值/中位数明细对照' }}</span>
+                <span v-if="valuation.history_5y?.is_price_proxy" class="badge badge-medium">美股历史列按现期 EPS 价格反推参考</span>
+              </div>
               <div class="table-wrap">
                 <table>
                   <thead>
@@ -965,6 +1035,11 @@
                     评估区间：{{ sustainability.years.join(' / ') }}（共 {{ sustainability.years.length }} 年）
                   </div>
                   <div style="font-size:15px">{{ sustainability.summary }}</div>
+                  <div v-if="!sustainability.enough_years && report.stock_code" style="margin-top:10px" class="no-print">
+                    <router-link :to="{ path: '/', query: { fetch: report.stock_code } }" class="btn btn-primary btn-sm">
+                      一键去补齐 {{ report.company_name || report.stock_code }} 近 3～5 年年报 →
+                    </router-link>
+                  </div>
                 </div>
                 <div class="val-rating" :class="`sus-${sustainability.level}`">
                   <div style="font-size:12px;opacity:.8">可持续性得分</div>
@@ -987,7 +1062,7 @@
                 <div class="kpi-value">{{ fmtNum(sustainability.ocf_cagr, '%') }}</div>
               </div>
               <div class="kpi-card">
-                <div class="kpi-label">近 3 年累计净现比</div>
+                <div class="kpi-label">近 {{ Math.min(3, sustainability.years.length) }} 年累计净现比</div>
                 <div class="kpi-value">{{ fmtNum(sustainability.cumulative_cash_to_profit, ' 倍') }}</div>
               </div>
             </div>
@@ -1030,9 +1105,24 @@
                   <tbody>
                     <tr v-for="row in sustainability.series" :key="row.year">
                       <td><strong>{{ row.year }}</strong></td>
-                      <td class="num">{{ fmtAmount(row.revenue, susCurrency) }}</td>
-                      <td class="num">{{ fmtAmount(row.net_profit, susCurrency) }}</td>
-                      <td class="num">{{ fmtAmount(row.operating_cash_flow, susCurrency) }}</td>
+                      <td class="num">
+                        <div>{{ fmtAmount(row.revenue, susCurrency) }}</div>
+                        <div v-if="row.revenue_yoy != null" class="sus-yoy" :class="row.revenue_yoy >= 0 ? 'trend-up' : 'trend-down'">
+                          {{ row.revenue_yoy >= 0 ? '+' : '' }}{{ row.revenue_yoy }}%
+                        </div>
+                      </td>
+                      <td class="num">
+                        <div>{{ fmtAmount(row.net_profit, susCurrency) }}</div>
+                        <div v-if="row.net_profit_yoy != null" class="sus-yoy" :class="row.net_profit_yoy >= 0 ? 'trend-up' : 'trend-down'">
+                          {{ row.net_profit_yoy >= 0 ? '+' : '' }}{{ row.net_profit_yoy }}%
+                        </div>
+                      </td>
+                      <td class="num">
+                        <div>{{ fmtAmount(row.operating_cash_flow, susCurrency) }}</div>
+                        <div v-if="row.ocf_yoy != null" class="sus-yoy" :class="row.ocf_yoy >= 0 ? 'trend-up' : 'trend-down'">
+                          {{ row.ocf_yoy >= 0 ? '+' : '' }}{{ row.ocf_yoy }}%
+                        </div>
+                      </td>
                       <td class="num">{{ fmtNum(row.cash_to_profit, ' 倍') }}</td>
                       <td class="num">{{ fmtNum(row.gross_margin, '%') }}</td>
                       <td class="num">{{ fmtNum(row.roe, '%') }}</td>
@@ -1222,6 +1312,7 @@ const reportLoading = ref(true)
 const error = ref('')
 const activeTab = ref(modeInfo.value.defaultTab || 'overview')
 const categoryFilter = ref('all')
+const indSearch = ref('')
 const chatBoxEl = ref(null)
 let timer = null
 let alive = true
@@ -1637,11 +1728,48 @@ const dupontTreeOption = computed(() => {
     ],
   }
 })
-const filteredIndicators = computed(() =>
-  categoryFilter.value === 'all'
-    ? indicatorRows.value
-    : indicatorRows.value.filter((r) => r.category === categoryFilter.value)
-)
+const CORE_EXTRACT_KEYS = [
+  'cash', 'accounts_receivable', 'inventory', 'current_assets', 'fixed_assets', 'total_assets',
+  'current_liabilities', 'total_liabilities', 'total_equity', 'parent_equity',
+  'revenue', 'operating_cost', 'selling_expense', 'admin_expense', 'finance_expense',
+  'operating_profit', 'total_profit', 'net_profit', 'parent_net_profit',
+  'operating_cash_flow', 'investing_cash_flow', 'financing_cash_flow',
+]
+
+const extractStats = computed(() => {
+  const f = finItems.value
+  const total = CORE_EXTRACT_KEYS.length
+  const filled = CORE_EXTRACT_KEYS.filter((k) => {
+    if (k === 'revenue') return f.revenue?.current != null || f.total_revenue?.current != null
+    return f[k]?.current != null
+  }).length
+  const validChecks = checks.value.filter((c) => c.passed !== null)
+  const checksPassed = validChecks.filter((c) => c.passed === true).length
+  return {
+    filled,
+    total,
+    pct: total ? Math.round((filled / total) * 100) : 0,
+    checksPassed,
+    checksTotal: validChecks.length,
+  }
+})
+
+const filteredIndicators = computed(() => {
+  let rows =
+    categoryFilter.value === 'all'
+      ? indicatorRows.value
+      : indicatorRows.value.filter((r) => r.category === categoryFilter.value)
+  const kw = indSearch.value.trim().toLowerCase()
+  if (kw) {
+    rows = rows.filter(
+      (r) =>
+        (r.name || '').toLowerCase().includes(kw) ||
+        (r.formula || '').toLowerCase().includes(kw) ||
+        (r.key || '').toLowerCase().includes(kw)
+    )
+  }
+  return rows
+})
 const scores = computed(() => report.value?.indicators?.scores || {})
 const risks = computed(() => report.value?.risks || [])
 
@@ -2809,6 +2937,57 @@ onBeforeUnmount(() => {
 .altman-safe { background: #265949; }
 .altman-warning { background: #8c6230; }
 .altman-danger { background: #8c3b3b; }
+.extract-quality-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 18px;
+}
+.ind-calc-proof {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 3px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+.ind-calc-text {
+  font-variant-numeric: tabular-nums;
+}
+.cite-mini-btn {
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid #bfdbfe;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.cite-mini-btn:hover {
+  background: #dbeafe;
+}
+.val-rel-pills {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+.val-sources-foot {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.55;
+}
+.sus-yoy {
+  font-size: 11px;
+  margin-top: 1px;
+}
 @media (max-width: 768px) {
   .altman-factors {
     grid-template-columns: repeat(2, minmax(0, 1fr));

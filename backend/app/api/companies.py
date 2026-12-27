@@ -196,13 +196,15 @@ def compare_reports(
         raise HTTPException(status_code=404, detail="未找到足够的已完成财报")
 
     compare_keys = [
-        "gross_margin", "net_margin", "roe", "roa", "debt_ratio",
-        "current_ratio", "revenue_growth", "net_profit_growth", "cash_to_profit",
+        "gross_margin", "net_margin", "period_expense_ratio", "roe", "roa",
+        "debt_ratio", "current_ratio", "interest_coverage",
+        "revenue_growth", "net_profit_growth", "cash_to_profit", "free_cash_flow",
     ]
     series = []
     for r in ordered:
         fin = (r.financials or {}).get("items", {})
-        ind_map = {x["key"]: x for x in (r.indicators or {}).get("items", [])}
+        ind_block = r.indicators or {}
+        ind_map = {x["key"]: x for x in ind_block.get("items", [])}
         series.append({
             "report_id": r.id,
             "label": f"{r.company_name or r.filename} ({r.year or '—'})",
@@ -210,7 +212,9 @@ def compare_reports(
             "stock_code": r.stock_code,
             "year": r.year,
             "currency": ((r.financials or {}).get("currency") or "CNY").upper(),
-            "scores": (r.indicators or {}).get("scores", {}),
+            "is_financial_company": bool(ind_block.get("is_financial_company")),
+            "scores": ind_block.get("scores", {}),
+            "dupont": (ind_block.get("dupont") or {}).get("current") or {},
             "financials": {
                 k: (
                     (fin.get("revenue") or {}).get("current")

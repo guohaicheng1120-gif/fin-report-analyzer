@@ -1,11 +1,11 @@
-"""财务指标体系：盈利能力、成长能力、偿债能力、营运能力、现金流质量五大类共 28 项指标 + 杜邦分解。
+"""财务指标体系：盈利能力、成长能力、偿债能力、营运能力、现金流质量五大类共 30 项指标 + 杜邦分解 + Altman Z''。
 
 输入为两期数据：cur（本期）与 prev（上期），均为 {科目key: 金额(元)} 字典。
-三年复合增速（CAGR）在多年度上下文中由 compute_cagr_3y 计算并注入。
+三年复合增速（CAGR）在多年度上下文中由 compute_cagr 计算并注入。
 """
 import math
 import re
-from typing import Callable, Dict, List, NamedTuple, Optional
+from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
 Values = Dict[str, Optional[float]]
 
@@ -256,7 +256,160 @@ _FCF_CURRENCY_UNIT = {
 }
 
 
-def build_indicator_table(cur: Values, prev: Values, is_financial: bool = False, currency: str = "CNY") -> List[dict]:
+_INDICATOR_SOURCE_ITEMS: Dict[str, Tuple[str, ...]] = {
+    "roe": ("parent_net_profit", "net_profit", "parent_equity", "total_equity"),
+    "roa": ("net_profit", "total_assets"),
+    "gross_margin": ("revenue", "operating_cost"),
+    "net_margin": ("net_profit", "revenue"),
+    "operating_margin": ("operating_profit", "revenue"),
+    "period_expense_ratio": ("selling_expense", "admin_expense", "rd_expense", "finance_expense", "revenue"),
+    "rd_ratio": ("rd_expense", "revenue"),
+    "revenue_growth": ("revenue",),
+    "net_profit_growth": ("net_profit",),
+    "parent_net_profit_growth": ("parent_net_profit",),
+    "total_assets_growth": ("total_assets",),
+    "equity_growth": ("total_equity",),
+    "revenue_cagr_3y": ("revenue",),
+    "net_profit_cagr_3y": ("net_profit",),
+    "debt_ratio": ("total_liabilities", "total_assets"),
+    "current_ratio": ("current_assets", "current_liabilities"),
+    "quick_ratio": ("current_assets", "inventory", "current_liabilities"),
+    "cash_ratio": ("cash", "current_liabilities"),
+    "interest_coverage": ("total_profit", "interest_expense", "finance_expense"),
+    "equity_multiplier": ("total_liabilities", "total_equity"),
+    "financial_leverage": ("total_assets", "total_equity"),
+    "receivable_turnover": ("revenue", "accounts_receivable"),
+    "inventory_turnover": ("operating_cost", "inventory"),
+    "total_asset_turnover": ("revenue", "total_assets"),
+    "current_asset_turnover": ("revenue", "current_assets"),
+    "fixed_asset_turnover": ("revenue", "fixed_assets"),
+    "cash_to_profit": ("operating_cash_flow", "net_profit"),
+    "sales_cash_ratio": ("operating_cash_flow", "revenue"),
+    "cash_flow_ratio": ("operating_cash_flow", "current_liabilities"),
+    "cash_to_assets": ("operating_cash_flow", "total_assets"),
+    "free_cash_flow": ("operating_cash_flow", "capex"),
+}
+
+
+def _fmt_yi_short(v: Optional[float], u_yi: str = "亿元") -> str:
+    if v is None:
+        return "—"
+    return f"{v / 1e8:,.2f}{u_yi}"
+
+
+def build_calc_detail(key: str, cur: Values, prev: Values, val: Optional[float], u_yi: str = "亿元") -> Optional[str]:
+    """生成可供人工一步复核的代入实算明细，证明计算结果与手工核算一致。"""
+    if val is None:
+        return None
+    f = lambda x: _fmt_yi_short(x, u_yi)
+    rev = _revenue(cur)
+    prev_rev = _revenue(prev)
+    if key == "roe":
+        num = cur.get("parent_net_profit") if cur.get("parent_net_profit") is not None else cur.get("net_profit")
+        eq_key = "parent_equity" if cur.get("parent_equity") is not None else "total_equity"
+        avg_eq = _avg(cur, prev, eq_key)
+        return f"{f(num)} ÷ 平均净资产 {f(avg_eq)} × 100% = {val:.2f}%"
+    if key == "roa":
+        return f"{f(cur.get('net_profit'))} ÷ 平均总资产 {f(_avg(cur, prev, 'total_assets'))} × 100% = {val:.2f}%"
+    if key == "gross_margin":
+        return f"({f(rev)} − {f(cur.get('operating_cost'))}) ÷ {f(rev)} × 100% = {val:.2f}%"
+    if key == "net_margin":
+        return f"{f(cur.get('net_profit'))} ÷ {f(rev)} × 100% = {val:.2f}%"
+    if key == "operating_margin":
+        return f"{f(cur.get('operating_profit'))} ÷ {f(rev)} × 100% = {val:.2f}%"
+    if key == "period_expense_ratio":
+        exp = sum(cur.get(k) or 0 for k in ("selling_expense", "admin_expense", "rd_expense", "finance_expense"))
+        return f"四项期间费用合计 {f(exp)} ÷ {f(rev)} × 100% = {val:.2f}%"
+    if key == "rd_ratio":
+        return f"{f(cur.get('rd_expense'))} ÷ {f(rev)} × 100% = {val:.2f}%"
+    if key == "revenue_growth":
+        return f"({f(rev)} − {f(prev_rev)}) ÷ |{f(prev_rev)}| × 100% = {val:.2f}%"
+    if key == "net_profit_growth":
+        return f"({f(cur.get('net_profit'))} − {f(prev.get('net_profit'))}) ÷ |{f(prev.get('net_profit'))}| × 100% = {val:.2f}%"
+    if key == "parent_net_profit_growth":
+        return f"({f(cur.get('parent_net_profit'))} − {f(prev.get('parent_net_profit'))}) ÷ |{f(prev.get('parent_net_profit'))}| × 100% = {val:.2f}%"
+    if key == "total_assets_growth":
+        return f"({f(cur.get('total_assets'))} − {f(prev.get('total_assets'))}) ÷ |{f(prev.get('total_assets'))}| × 100% = {val:.2f}%"
+    if key == "equity_growth":
+        return f"({f(cur.get('total_equity'))} − {f(prev.get('total_equity'))}) ÷ |{f(prev.get('total_equity'))}| × 100% = {val:.2f}%"
+    if key == "revenue_cagr_3y":
+        base_r = cur.get("_base_rev_3y")
+        base_y = cur.get("_base_year_3y")
+        if base_r and base_y:
+            return f"({f(rev)} ÷ {base_y}年 {f(base_r)})^(1/3) − 1 = {val:.2f}%"
+        return f"近 3 年营收复合增速 = {val:.2f}%"
+    if key == "net_profit_cagr_3y":
+        base_np = cur.get("_base_np_3y")
+        base_y = cur.get("_base_year_3y")
+        if base_np and base_y:
+            return f"({f(cur.get('net_profit'))} ÷ {base_y}年 {f(base_np)})^(1/3) − 1 = {val:.2f}%"
+        return f"近 3 年净利润复合增速 = {val:.2f}%"
+    if key == "debt_ratio":
+        return f"{f(cur.get('total_liabilities'))} ÷ {f(cur.get('total_assets'))} × 100% = {val:.2f}%"
+    if key == "current_ratio":
+        return f"{f(cur.get('current_assets'))} ÷ {f(cur.get('current_liabilities'))} = {val:.2f}倍"
+    if key == "quick_ratio":
+        inv = cur.get("inventory") or 0
+        return f"({f(cur.get('current_assets'))} − {f(inv)}) ÷ {f(cur.get('current_liabilities'))} = {val:.2f}倍"
+    if key == "cash_ratio":
+        return f"{f(cur.get('cash'))} ÷ {f(cur.get('current_liabilities'))} = {val:.2f}倍"
+    if key == "interest_coverage":
+        ie = cur.get("interest_expense")
+        if ie is None or ie <= 0:
+            ie = cur.get("finance_expense")
+        return f"({f(cur.get('total_profit'))} + {f(ie)}) ÷ {f(ie)} = {val:.2f}倍"
+    if key == "equity_multiplier":
+        return f"{f(cur.get('total_liabilities'))} ÷ {f(cur.get('total_equity'))} = {val:.2f}倍"
+    if key == "financial_leverage":
+        return f"{f(cur.get('total_assets'))} ÷ {f(cur.get('total_equity'))} = {val:.2f}倍"
+    if key == "receivable_turnover":
+        return f"{f(rev)} ÷ 平均应收账款 {f(_avg(cur, prev, 'accounts_receivable'))} = {val:.2f}次"
+    if key == "inventory_turnover":
+        return f"{f(cur.get('operating_cost'))} ÷ 平均存货 {f(_avg(cur, prev, 'inventory'))} = {val:.2f}次"
+    if key == "total_asset_turnover":
+        return f"{f(rev)} ÷ 平均总资产 {f(_avg(cur, prev, 'total_assets'))} = {val:.2f}次"
+    if key == "current_asset_turnover":
+        return f"{f(rev)} ÷ 平均流动资产 {f(_avg(cur, prev, 'current_assets'))} = {val:.2f}次"
+    if key == "fixed_asset_turnover":
+        return f"{f(rev)} ÷ 平均固定资产 {f(_avg(cur, prev, 'fixed_assets'))} = {val:.2f}次"
+    if key == "cash_to_profit":
+        return f"{f(cur.get('operating_cash_flow'))} ÷ {f(cur.get('net_profit'))} = {val:.2f}倍"
+    if key == "sales_cash_ratio":
+        return f"{f(cur.get('operating_cash_flow'))} ÷ {f(rev)} × 100% = {val:.2f}%"
+    if key == "cash_flow_ratio":
+        return f"{f(cur.get('operating_cash_flow'))} ÷ {f(cur.get('current_liabilities'))} = {val:.2f}倍"
+    if key == "cash_to_assets":
+        return f"{f(cur.get('operating_cash_flow'))} ÷ 平均总资产 {f(_avg(cur, prev, 'total_assets'))} × 100% = {val:.2f}%"
+    if key == "free_cash_flow":
+        cap = cur.get("capex") or 0
+        return f"{f(cur.get('operating_cash_flow'))} − {f(cap)} = {val:.2f}{u_yi}"
+    return None
+
+
+def collect_indicator_pages(key: str, fin_items: Optional[Dict[str, dict]]) -> List[int]:
+    """返回计算该财务指标所用科目的原文 PDF 页码列表（去重升序）。"""
+    if not fin_items:
+        return []
+    pages = set()
+    for item_key in _INDICATOR_SOURCE_ITEMS.get(key, ()):
+        entry = fin_items.get(item_key)
+        if isinstance(entry, dict) and entry.get("page"):
+            try:
+                pg = int(entry["page"])
+                if pg > 0:
+                    pages.add(pg)
+            except (TypeError, ValueError):
+                pass
+    return sorted(pages)[:4]
+
+
+def build_indicator_table(
+    cur: Values,
+    prev: Values,
+    is_financial: bool = False,
+    currency: str = "CNY",
+    fin_items: Optional[Dict[str, dict]] = None,
+) -> List[dict]:
     """生成本期与上期的指标对比表；若为金融企业，对不适用的非金融指标标注“金融业不适用”。"""
     now = compute_indicators(cur, prev)
     before = compute_indicators(prev, {})
@@ -265,6 +418,7 @@ def build_indicator_table(cur: Values, prev: Values, is_financial: bool = False,
     rows = []
     for ind in INDICATORS:
         na = is_financial and (ind.key in FINANCIAL_NA_KEYS)
+        val = None if na else now[ind.key]
         rows.append({
             "key": ind.key,
             "name": ind.name,
@@ -272,10 +426,12 @@ def build_indicator_table(cur: Values, prev: Values, is_financial: bool = False,
             "category_name": CATEGORIES[ind.category],
             "unit": fcf_unit if ind.key == "free_cash_flow" else ind.unit,
             "formula": ind.formula,
-            "value": None if na else now[ind.key],
+            "value": val,
             "previous": None if (na or ind.category == "growth") else before[ind.key],
             "applicable": not na,
             "na_reason": "金融业不适用" if na else None,
+            "calc_detail": None if na else build_calc_detail(ind.key, cur, prev, val, u_yi=fcf_unit),
+            "source_pages": [] if na else collect_indicator_pages(ind.key, fin_items),
         })
     return rows
 
@@ -425,6 +581,7 @@ def compute_altman_z(cur: Values, is_financial: bool = False) -> dict:
     x4 = te / tl
 
     z = round(6.56 * x1 + 3.26 * x2 + 6.72 * x3 + 1.05 * x4, 2)
+    wc_caveat = None
     if z > 2.60:
         zone, level = "安全区", "safe"
         summary = f"Z″ = {z:.2f}（> 2.60），处于财务安全区，偿债缓冲充足、财务困境风险较低。"
@@ -434,6 +591,12 @@ def compute_altman_z(cur: Values, is_financial: bool = False) -> dict:
     else:
         zone, level = "高风险区", "danger"
         summary = f"Z″ = {z:.2f}（< 1.10），处于财务困境高风险区，建议重点核查偿债与现金流压力。"
+        ocf = cur.get("operating_cash_flow")
+        if x1 < 0 and tp > 0 and (ocf is None or ocf > 0):
+            wc_caveat = (
+                "行业结构提示：该公司主营持续盈利且现金流为正，Z″ 偏低主要由负营运资本（X₁ < 0，常见于强产业链占款能力的消费品或重资产通信/公用企业）拉低，"
+                "建议结合经营现金流净额与利息保障倍数综合评估偿债安全性。"
+            )
 
     return {
         "applicable": True,
@@ -449,4 +612,5 @@ def compute_altman_z(cur: Values, is_financial: bool = False) -> dict:
             "x4_eq_tl": round(x4, 4),
         },
         "note": "注：X₂ 采用净资产留存代理估算，仅供参考。" if used_proxy else None,
+        "wc_caveat": wc_caveat,
     }

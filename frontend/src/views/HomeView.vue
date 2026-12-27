@@ -241,12 +241,24 @@
         </div>
 
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-          <input
-            v-model.trim="searchText"
-            type="text"
-            placeholder="模糊搜公司 / 代码 / 年份（如 茅台 2025）…"
-            class="search-input"
-          />
+          <div class="search-wrap">
+            <input
+              v-model.trim="searchText"
+              type="text"
+              placeholder="模糊搜公司 / 代码 / 年份（如 茅台 2025）…"
+              class="search-input"
+              style="padding-right:28px"
+            />
+            <button
+              v-if="searchText"
+              type="button"
+              class="search-clear-btn"
+              title="清除搜索词"
+              @click="searchText = ''"
+            >
+              ×
+            </button>
+          </div>
           <select v-model="sortBy" class="sort-select">
             <option value="year_desc">按财报年度降序</option>
             <option value="created_desc">按上传时间最新</option>
@@ -331,7 +343,14 @@
       </div>
       </Transition>
 
-      <div v-if="!filteredReports.length" class="muted" style="text-align:center;padding:36px 0">
+      <div v-if="initialLoading" class="skeleton-box">
+        <div class="skeleton-bar" style="width:38%"></div>
+        <div class="skeleton-bar" style="width:100%;height:44px"></div>
+        <div class="skeleton-bar" style="width:100%;height:44px"></div>
+        <div class="skeleton-bar" style="width:86%;height:44px"></div>
+      </div>
+
+      <div v-else-if="!filteredReports.length" class="muted" style="text-align:center;padding:36px 0">
         {{ reports.length ? '没有符合筛选条件的财报。' : '暂无财报记录，请在上方从巨潮资讯网一键获取或手动上传 PDF。' }}
       </div>
 
@@ -569,7 +588,7 @@
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import {
   batchDeleteReports,
   batchReanalyzeReports,
@@ -588,8 +607,10 @@ import {
 } from '../api/client'
 import { fmtFileSize, fmtTime } from '../utils/format'
 
+const route = useRoute()
 const router = useRouter()
 const reports = ref([])
+const initialLoading = ref(true)
 const stats = ref(null)
 const error = ref('')
 const notice = ref('')
@@ -1166,6 +1187,8 @@ async function load() {
     }
   } catch (e) {
     if (alive && seq === loadSeq) error.value = e.message
+  } finally {
+    if (alive && seq === loadSeq) initialLoading.value = false
   }
 }
 
@@ -1238,6 +1261,18 @@ async function onDelete(id) {
 onMounted(() => {
   alive = true
   load()
+  const fetchCode = String(route.query.fetch || '').trim()
+  if (fetchCode) {
+    if (/^[A-Za-z]/.test(fetchCode)) {
+      importMode.value = 'sec'
+      secQuery.value = fetchCode
+      onSecSearch(false)
+    } else {
+      importMode.value = 'cninfo'
+      cnQuery.value = fetchCode
+      onCninfoSearch(false)
+    }
+  }
 })
 onBeforeUnmount(() => {
   alive = false
@@ -1256,6 +1291,31 @@ onBeforeUnmount(() => {
   border: 1px solid var(--border-strong);
   border-radius: 10px;
   font-size: 13.5px;
+}
+.search-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.search-clear-btn {
+  position: absolute;
+  right: 7px;
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.08);
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.search-clear-btn:hover {
+  background: rgba(15, 23, 42, 0.16);
+  color: var(--text);
 }
 .fuzzy-chip {
   border: 1px solid var(--border);

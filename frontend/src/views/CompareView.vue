@@ -26,6 +26,13 @@
       </div>
 
       <template v-if="trend">
+        <div class="grid-4" style="margin-bottom:20px" v-if="trendHighlights.length">
+          <div class="kpi-card" v-for="h in trendHighlights" :key="h.label">
+            <div class="kpi-label">{{ h.label }}</div>
+            <div class="kpi-value">{{ h.value }}</div>
+            <div class="kpi-sub">{{ h.sub }}</div>
+          </div>
+        </div>
         <div class="grid-2">
           <div class="card">
             <div class="card-title">营业收入与净利润趋势（{{ trendYiUnit }}）</div>
@@ -122,9 +129,20 @@
           </div>
         </div>
 
+        <div class="card" v-if="peerDupontOption">
+          <div class="card-title">
+            <span>同业盈利效率与杜邦三因子横向对比（ROE / 销售净利率 / 资产周转率 / 权益乘数）</span>
+            <span class="muted">跨币种比率指标可直接横向比较</span>
+          </div>
+          <EChartBox :option="peerDupontOption" height="300px" />
+        </div>
+
         <div class="card">
           <div class="card-title" style="flex-wrap:wrap">
-            <span>核心财务指标横向对比表</span>
+            <div>
+              <span>核心财务指标横向对比表</span>
+              <span class="muted" style="margin-left:8px;font-weight:400;font-size:12px">绿色标注该行横向最优值</span>
+            </div>
             <button class="btn btn-sm" :disabled="activePeerIds.length < 2" @click="onExportCompareXlsx">导出对比表 (.xlsx)</button>
           </div>
           <div class="table-wrap">
@@ -138,8 +156,14 @@
               <tbody>
                 <tr v-for="row in peerTableRows" :key="row.label">
                   <td><strong>{{ row.label }}</strong></td>
-                  <td v-for="item in peerData.items" :key="item.report_id" class="num">
+                  <td
+                    v-for="item in peerData.items"
+                    :key="item.report_id"
+                    class="num"
+                    :class="{ 'best-cell': isBestPeerCell(row, item) }"
+                  >
                     {{ row.format(item) }}
+                    <span v-if="isBestPeerCell(row, item)" class="best-dot" title="该行最优">★</span>
                   </td>
                 </tr>
               </tbody>
@@ -486,22 +510,100 @@ const peerScaleOption = computed(() => {
   }
 })
 
+const trendHighlights = computed(() => {
+  const t = trend.value
+  if (!t || !t.years?.length) return []
+  const lastIdx = t.years.length - 1
+  const lastYear = t.years[lastIdx]
+  const revCagr = t.indicators?.revenue_cagr_3y?.values?.[lastIdx]
+  const npCagr = t.indicators?.net_profit_cagr_3y?.values?.[lastIdx]
+  const lastRoe = t.indicators?.roe?.values?.[lastIdx]
+  const lastFcf = t.indicators?.free_cash_flow?.values?.[lastIdx]
+  const fcfUnit = t.indicators?.free_cash_flow?.unit || trendYiUnit.value
+  return [
+    {
+      label: '覆盖财报区间',
+      value: t.years.length > 1 ? `${t.years[0]}–${lastYear}` : `${lastYear} 年`,
+      sub: `共 ${t.years.length} 个连续年度数据点`,
+    },
+    {
+      label: '营收 3 年复合增速 (CAGR)',
+      value: fmtNum(revCagr, '%'),
+      sub: revCagr != null ? `${lastYear - 3}→${lastYear} 年化增速` : '补齐 4 年数据自动计算',
+    },
+    {
+      label: '净利润 3 年复合增速 (CAGR)',
+      value: fmtNum(npCagr, '%'),
+      sub: npCagr != null ? `${lastYear - 3}→${lastYear} 年化增速` : '补齐 4 年数据自动计算',
+    },
+    {
+      label: `最新 ROE / 自由现金流 (${lastYear})`,
+      value: `${fmtNum(lastRoe, '%')} / ${fmtNum(lastFcf, ` ${fcfUnit}`)}`,
+      sub: `期间费用率 ${fmtNum(t.indicators?.period_expense_ratio?.values?.[lastIdx], '%')}`,
+    },
+  ]
+})
+
+const peerDupontOption = computed(() => {
+  const items = peerData.value?.items || []
+  if (items.length < 2) return null
+  return {
+    tooltip: { trigger: 'axis', axisPointer: { type: 'shadow', shadowStyle: { color: 'rgba(15,23,42,0.035)' } } },
+    legend: cleanLegend(['ROE (%)', '销售净利率 (%)', '资产周转率 (次)', '权益乘数 (倍)']),
+    grid: { left: 14, right: 16, top: 42, bottom: 16, containLabel: true },
+    xAxis: {
+      ...cleanXAxis(items.map((i) => peerAxisLabel(i)), {
+        axisLabel: { color: '#334155', fontSize: 12, fontWeight: 500, interval: 0, rotate: 0, margin: 12, lineHeight: 16 },
+      }),
+      triggerEvent: true,
+      _fullLabels: items.map((i) => ({ title: i.label })),
+    },
+    yAxis: [
+      cleanYAxis({ name: '%' }),
+      cleanYAxis({ name: '次 / 倍', splitLine: { show: false } }),
+    ],
+    series: [
+      { name: 'ROE (%)', type: 'bar', barMaxWidth: 20, yAxisIndex: 0, data: items.map((i) => i.dupont?.roe ?? i.indicators?.roe ?? null), itemStyle: { color: '#1e293b', borderRadius: [5, 5, 0, 0] } },
+      { name: '销售净利率 (%)', type: 'bar', barMaxWidth: 20, yAxisIndex: 0, data: items.map((i) => i.dupont?.net_margin ?? i.indicators?.net_margin ?? null), itemStyle: { color: '#5b7699', borderRadius: [5, 5, 0, 0] } },
+      { name: '资产周转率 (次)', type: 'line', smooth: true, symbolSize: 6, yAxisIndex: 1, data: items.map((i) => i.dupont?.asset_turnover ?? null), lineStyle: { width: 2.2, color: '#6b9080' }, itemStyle: { color: '#6b9080' } },
+      { name: '权益乘数 (倍)', type: 'line', smooth: true, symbolSize: 6, yAxisIndex: 1, data: items.map((i) => i.dupont?.equity_multiplier ?? null), lineStyle: { width: 2.2, type: 'dashed', color: '#b58b5a' }, itemStyle: { color: '#b58b5a' } },
+    ],
+  }
+})
+
 const peerTableRows = [
-  { label: '营业收入', format: (i) => fmtAmount(i.financials.revenue, i.currency) },
-  { label: '净利润', format: (i) => fmtAmount(i.financials.net_profit, i.currency) },
-  { label: '经营现金流净额', format: (i) => fmtAmount(i.financials.operating_cash_flow, i.currency) },
-  { label: '资产总计', format: (i) => fmtAmount(i.financials.total_assets, i.currency) },
-  { label: '毛利率', format: (i) => fmtNum(i.indicators.gross_margin, '%') },
-  { label: '销售净利率', format: (i) => fmtNum(i.indicators.net_margin, '%') },
-  { label: '净资产收益率 (ROE)', format: (i) => fmtNum(i.indicators.roe, '%') },
-  { label: '总资产收益率 (ROA)', format: (i) => fmtNum(i.indicators.roa, '%') },
-  { label: '资产负债率', format: (i) => fmtNum(i.indicators.debt_ratio, '%') },
-  { label: '流动比率', format: (i) => fmtNum(i.indicators.current_ratio, ' 倍') },
-  { label: '营业收入增长率', format: (i) => fmtNum(i.indicators.revenue_growth, '%') },
-  { label: '净利润增长率', format: (i) => fmtNum(i.indicators.net_profit_growth, '%') },
-  { label: '净利润现金含量', format: (i) => fmtNum(i.indicators.cash_to_profit, ' 倍') },
-  { label: '风险信号数', format: (i) => `${i.risk_count} 条` },
+  { label: '营业收入', dir: 'high', sameCurrencyOnly: true, val: (i) => i.financials.revenue, format: (i) => fmtAmount(i.financials.revenue, i.currency) },
+  { label: '净利润', dir: 'high', sameCurrencyOnly: true, val: (i) => i.financials.net_profit, format: (i) => fmtAmount(i.financials.net_profit, i.currency) },
+  { label: '经营现金流净额', dir: 'high', sameCurrencyOnly: true, val: (i) => i.financials.operating_cash_flow, format: (i) => fmtAmount(i.financials.operating_cash_flow, i.currency) },
+  { label: '自由现金流', dir: 'high', sameCurrencyOnly: true, val: (i) => i.indicators.free_cash_flow, format: (i) => fmtNum(i.indicators.free_cash_flow, ` ${currencyYiUnit(i.currency)}`) },
+  { label: '资产总计', dir: null, val: (i) => i.financials.total_assets, format: (i) => fmtAmount(i.financials.total_assets, i.currency) },
+  { label: '毛利率', dir: 'high', val: (i) => i.indicators.gross_margin, format: (i) => fmtNum(i.indicators.gross_margin, '%') },
+  { label: '销售净利率', dir: 'high', val: (i) => i.indicators.net_margin, format: (i) => fmtNum(i.indicators.net_margin, '%') },
+  { label: '期间费用率', dir: 'low', val: (i) => i.indicators.period_expense_ratio, format: (i) => fmtNum(i.indicators.period_expense_ratio, '%') },
+  { label: '净资产收益率 (ROE)', dir: 'high', val: (i) => i.indicators.roe, format: (i) => fmtNum(i.indicators.roe, '%') },
+  { label: '总资产收益率 (ROA)', dir: 'high', val: (i) => i.indicators.roa, format: (i) => fmtNum(i.indicators.roa, '%') },
+  { label: '资产负债率', dir: 'low', val: (i) => i.is_financial_company ? null : i.indicators.debt_ratio, format: (i) => fmtNum(i.indicators.debt_ratio, '%') },
+  { label: '流动比率', dir: 'high', val: (i) => i.indicators.current_ratio, format: (i) => fmtNum(i.indicators.current_ratio, ' 倍') },
+  { label: '利息保障倍数', dir: 'high', val: (i) => i.indicators.interest_coverage, format: (i) => fmtNum(i.indicators.interest_coverage, ' 倍') },
+  { label: '营业收入增长率', dir: 'high', val: (i) => i.indicators.revenue_growth, format: (i) => fmtNum(i.indicators.revenue_growth, '%') },
+  { label: '净利润增长率', dir: 'high', val: (i) => i.indicators.net_profit_growth, format: (i) => fmtNum(i.indicators.net_profit_growth, '%') },
+  { label: '净利润现金含量', dir: 'high', val: (i) => i.indicators.cash_to_profit, format: (i) => fmtNum(i.indicators.cash_to_profit, ' 倍') },
+  { label: '风险信号数', dir: 'low', val: (i) => i.risk_count, format: (i) => `${i.risk_count} 条` },
 ]
+
+function isBestPeerCell(row, item) {
+  if (!row.dir) return false
+  if (row.sameCurrencyOnly && peerHasMixedCurrency.value) return false
+  const items = peerData.value?.items || []
+  const vals = items.map((x) => row.val(x)).filter((v) => typeof v === 'number' && Number.isFinite(v))
+  if (vals.length < 2) return false
+  const cur = row.val(item)
+  if (typeof cur !== 'number' || !Number.isFinite(cur)) return false
+  const target = row.dir === 'high' ? Math.max(...vals) : Math.min(...vals)
+  // 若全部相等则不高亮，避免无意义全绿
+  if (Math.max(...vals) === Math.min(...vals)) return false
+  return cur === target
+}
 
 async function loadTrend() {
   if (!selectedCode.value) return
@@ -863,6 +965,17 @@ onBeforeUnmount(() => {
 }
 .cite-chip:hover {
   background: #dbeafe;
+}
+.best-cell {
+  background: rgba(5, 150, 105, 0.06);
+  color: #047857;
+  font-weight: 600;
+}
+.best-dot {
+  margin-left: 3px;
+  font-size: 10px;
+  color: #059669;
+  vertical-align: 1px;
 }
 @media (max-width: 768px) {
   .cmp-bubble {

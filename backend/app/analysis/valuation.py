@@ -662,6 +662,14 @@ def compute_valuation(
         terminal_growth_pct=terminal_growth_pct,
     )
 
+    sources = [
+        f"行情与市值：{'用户自定义手工情景参数' if is_manual else ('东方财富实时行情接口' if is_ashare else '腾讯美股行情接口')}"
+        + (f"（截止 {str(latest.get('TRADE_DATE') or '')[:10]}）" if latest.get("TRADE_DATE") else ""),
+        f"行业对照：{'申万二级行业「' + (latest.get('BOARD_NAME') or '未识别') + '」' + str(len(peers)) + ' 家成分股' if is_ashare else '美股同业篮子「' + (latest.get('BOARD_NAME') or '未识别') + '」' + str(len(peers)) + ' 家代表公司'}",
+        f"历史估值分位：{'基于当前 EPS/BPS 按近 5 年复权股价反推（仅作趋势参考）' if is_price_proxy else '近 5 年日度 PE(TTM)/PB(MRQ)/PS(TTM) 真实估值序列'}",
+        f"财务基数：公司已解析最新年度财报三大报表（报告币种 {(report_currency or 'CNY').upper()}）",
+    ]
+
     return {
         "stock_code": stock_code,
         "company_name": company_name or latest.get("SECURITY_NAME_ABBR") or stock_code,
@@ -675,6 +683,7 @@ def compute_valuation(
         "industry_name": latest.get("BOARD_NAME") or "未识别",
         "industry_code": latest.get("BOARD_CODE"),
         "industry_peer_count": len(peers),
+        "sources": sources,
         "quote": {
             "price": round(price, 2) if price is not None else None,
             "total_shares_yi": round(total_shares / 1e8, 4) if total_shares is not None else None,
@@ -696,6 +705,7 @@ def compute_valuation(
         "fair_value": fair_value,
         "dcf": dcf,
         "history_5y": {
+            "is_price_proxy": is_price_proxy,
             "pe": {**pe_hist_stats, "percentile": pe_pct, "vs_median_pct": _rel_pct(pe_ttm, pe_hist_stats["median"])},
             "pb": {**pb_hist_stats, "percentile": pb_pct, "vs_median_pct": _rel_pct(pb, pb_hist_stats["median"])},
             "ps": {**ps_hist_stats, "percentile": ps_pct, "vs_median_pct": _rel_pct(ps, ps_hist_stats["median"])},

@@ -14,7 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..analysis.business_profile import extract_business_profile
-from ..analysis.indicators import compute_altman_z
+from ..analysis.indicators import build_calc_detail, collect_indicator_pages, compute_altman_z
 from ..auth import get_current_user
 from ..config import settings
 from ..database import SessionLocal, get_db
@@ -34,7 +34,7 @@ from ..schemas import (
 from ..services.excel_export import build_report_xlsx
 from ..services.html_export import build_report_html_brief
 from ..services.pdf_preview import evict_cache as evict_preview_cache, render_page_preview_lazy
-from ..services.pipeline import collect_excerpts, recover_stale_reports
+from ..services.pipeline import collect_excerpts, lookup_3y_cagr, recover_stale_reports, split_periods
 from ..services.task_log import record_log
 from ..storage import get_storage
 from ..tasks import dispatch
@@ -258,13 +258,50 @@ def batch_reanalyze_reports(
 def get_report(report_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     report = _get_report(db, report_id, current_user.id)
     detail = ReportDetail.model_validate(report)
-    # 兼容历史已解析报告：动态补齐 Altman Z'' 评分与报告引用核验
-    if detail.financials and detail.indicators and not detail.indicators.get("altman_z"):
+    # 兼容历史已解析报告：动态补齐三年复合增速、代入实算明细/页码引用、Altman Z'' 注解与报告引用核验
+    if detail.financials and detail.indicators:
         items = detail.financials.get("items") or {}
-        cur = {k: v.get("current") for k, v in items.items()}
+        cur, prev = split_periods(items)
         is_fin = bool(detail.indicators.get("is_financial_company"))
-        detail.indicators = dict(detail.indicators)
-        detail.indicators["altman_z"] = compute_altman_z(cur, is_financial=is_fin)
+        currency = (detail.financials.get("currency") or "CNY").upper()
+        u_yi = {
+            "CNY": "亿元", "USD": "亿美元", "HKD": "亿港元", "EUR": "亿欧元",
+            "TWD": "亿新台币", "JPY": "亿日元", "GBP": "亿英镑", "DKK": "亿丹麦克朗",
+        }.get(currency, f"亿{currency}")
+
+        ind_copy = dict(detail.indicators)
+        rows = list(ind_copy.get("items") or [])
+        needs_cagr = any(
+            isinstance(r, dict) and r.get("key") in ("revenue_cagr_3y", "net_profit_cagr_3y") and r.get("value") is None
+            for r in rows
+        )
+        extra_cagr = lookup_3y_cagr(db, report, items) if needs_cagr else {}
+        if extra_cagr:
+            cur.update(extra_cagr)
+
+        enriched_rows = []
+        for r in rows:
+            if not isinstance(r, dict):
+                enriched_rows.append(r)
+                continue
+            rc = dict(r)
+            key = rc.get("key")
+            if key == "revenue_cagr_3y" and rc.get("value") is None and extra_cagr.get("_revenue_cagr_3y") is not None:
+                rc["value"] = round(float(extra_cagr["_revenue_cagr_3y"]), 4)
+            elif key == "net_profit_cagr_3y" and rc.get("value") is None and extra_cagr.get("_net_profit_cagr_3y") is not None:
+                rc["value"] = round(float(extra_cagr["_net_profit_cagr_3y"]), 4)
+            if rc.get("applicable", True) and rc.get("value") is not None and not rc.get("calc_detail"):
+                rc["calc_detail"] = build_calc_detail(key, cur, prev, rc["value"], u_yi=u_yi)
+            if rc.get("applicable", True) and not rc.get("source_pages"):
+                rc["source_pages"] = collect_indicator_pages(key, items)
+            enriched_rows.append(rc)
+        ind_copy["items"] = enriched_rows
+
+        az = ind_copy.get("altman_z")
+        if not az or (az.get("applicable") and "wc_caveat" not in az):
+            ind_copy["altman_z"] = compute_altman_z(cur, is_financial=is_fin)
+        detail.indicators = ind_copy
+
     if detail.status == "done" and detail.analysis:
         detail.analysis_verification = llm.verify_analysis_citations(
             detail.analysis,

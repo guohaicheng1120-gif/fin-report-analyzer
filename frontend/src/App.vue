@@ -209,7 +209,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { changePassword, getMe, getSystemInfo, uploadAvatar } from './api/client'
 import { authToken, clearAuth, currentUser, setAuth, updateUser } from './utils/auth'
@@ -299,7 +299,14 @@ function onLogout() {
   router.replace('/login')
 }
 
+function onGlobalKeydown(e) {
+  if (e.key === 'Escape' && showProfile.value) {
+    showProfile.value = false
+  }
+}
+
 onMounted(async () => {
+  window.addEventListener('keydown', onGlobalKeydown)
   try {
     sysInfo.value = await getSystemInfo()
   } catch {
@@ -313,6 +320,10 @@ onMounted(async () => {
       // 401 已由 Axios 拦截器统一清理并跳转登录，瞬断/5xx 不误清登录态
     }
   }
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onGlobalKeydown)
 })
 </script>
 

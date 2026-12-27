@@ -392,3 +392,144 @@ def test_regenerate_analysis_no_name_error_and_token_revocation_on_pwd_change():
             assert updated.analysis and len(updated.analysis) > 20
         finally:
             db.close()
+
+
+# ---------------------------------------------------------------------------
+# 5. 任务书核心指标增强回归测试（三年 CAGR 自动回填、实算明细/页码溯源、Altman Z'' 注解与估值依据）
+# ---------------------------------------------------------------------------
+
+
+def test_3y_cagr_backfill_calc_detail_source_pages_and_altman_wc_caveat():
+    from app.analysis.indicators import build_indicator_table, compute_altman_z
+
+    # 1. 指标代入实算明细与页码溯源
+    cur = {
+        "total_assets": 3000e8, "total_liabilities": 1000e8, "total_equity": 2000e8, "parent_equity": 1900e8,
+        "current_assets": 800e8, "current_liabilities": 1200e8, "retained_earnings": 400e8,
+        "revenue": 1500e8, "operating_cost": 900e8, "total_profit": 300e8, "interest_expense": 15e8,
+        "net_profit": 240e8, "parent_net_profit": 230e8, "operating_cash_flow": 320e8, "capex": 40e8,
+    }
+    prev = {"total_assets": 2800e8, "total_equity": 1800e8, "parent_equity": 1700e8, "revenue": 1300e8, "net_profit": 200e8}
+    fin_items = {
+        "revenue": {"current": 1500e8, "previous": 1300e8, "page": 80},
+        "net_profit": {"current": 240e8, "previous": 200e8, "page": 80},
+        "parent_net_profit": {"current": 230e8, "previous": 190e8, "page": 80},
+        "parent_equity": {"current": 1900e8, "previous": 1700e8, "page": 78},
+        "total_equity": {"current": 2000e8, "previous": 1800e8, "page": 78},
+    }
+    rows = {r["key"]: r for r in build_indicator_table(cur, prev, is_financial=False, currency="CNY", fin_items=fin_items)}
+    assert rows["roe"]["calc_detail"] and "÷" in rows["roe"]["calc_detail"]
+    assert rows["roe"]["source_pages"] == [78, 80]
+
+    # 2. Altman Z'' 在盈利且现金流为正、但负营运资本拉低得分时输出行业结构提示
+    az = compute_altman_z(
+        {
+            "total_assets": 1000e8,
+            "total_liabilities": 750e8,
+            "total_equity": 250e8,
+            "current_assets": 200e8,
+            "current_liabilities": 500e8,  # X1 = -0.30 -> 6.56 * -0.30 = -1.97
+            "retained_earnings": 100e8,
+            "total_profit": 100e8,
+            "interest_expense": 5e8,
+            "operating_cash_flow": 180e8,
+        },
+        is_financial=False,
+    )
+    assert az["applicable"] is True and az["level"] == "danger"
+    assert az["wc_caveat"] and "负营运资本" in az["wc_caveat"]
+
+    # 3. 批量导入乱序场景：先写入 2025 年报（此时无 3 年 CAGR），后写入 2022 年报 -> GET 2025 自动补齐 3 年 CAGR & 实算明细
+    with TestClient(app) as client:
+        username = f"cagr_{uuid.uuid4().hex[:8]}"
+        tok = client.post("/api/auth/register", json={"username": username, "password": "password123"}).json()["access_token"]
+        hdr = {"Authorization": f"Bearer {tok}"}
+
+        db = SessionLocal()
+        try:
+            u = db.query(User).filter(User.username == username).first()
+            r2025 = Report(
+                user_id=u.id,
+                filename="600519_2025.pdf",
+                storage_key="cagr_2025.pdf",
+                status="done",
+                company_name="测试茅台",
+                stock_code="600519",
+                year=2025,
+                page_count=140,
+                financials={
+                    "currency": "CNY",
+                    "items": {
+                        "revenue": {"name": "营业收入", "current": 133.1e8, "previous": 121e8, "page": 80},
+                        "net_profit": {"name": "净利润", "current": 66.55e8, "previous": 60.5e8, "page": 80},
+                        "total_equity": {"name": "所有者权益", "current": 200e8, "previous": 180e8, "page": 78},
+                        "total_assets": {"name": "资产总计", "current": 300e8, "previous": 280e8, "page": 78},
+                        "total_liabilities": {"name": "负债合计", "current": 100e8, "previous": 100e8, "page": 78},
+                    },
+                },
+                indicators={
+                    "is_financial_company": False,
+                    "items": [
+                        {"key": "revenue_cagr_3y", "name": "营业收入三年复合增速(CAGR)", "category": "growth", "category_name": "成长能力", "unit": "%", "formula": "...", "value": None, "previous": None, "applicable": True},
+                        {"key": "net_profit_cagr_3y", "name": "净利润三年复合增速(CAGR)", "category": "growth", "category_name": "成长能力", "unit": "%", "formula": "...", "value": None, "previous": None, "applicable": True},
+                    ],
+                    "scores": {"solvency": 80, "profitability": 90, "operation": 70, "growth": 80, "cashflow": 85},
+                    "dupont": {"current": {"roe": 35.0, "net_margin": 50.0, "asset_turnover": 0.46, "equity_multiplier": 1.52}, "previous": {}},
+                },
+                risks=[],
+            )
+            r2022 = Report(
+                user_id=u.id,
+                filename="600519_2022.pdf",
+                storage_key="cagr_2022.pdf",
+                status="done",
+                company_name="测试茅台",
+                stock_code="600519",
+                year=2022,
+                page_count=130,
+                financials={
+                    "currency": "CNY",
+                    "items": {
+                        "revenue": {"name": "营业收入", "current": 100e8, "previous": 90e8, "page": 75},
+                        "net_profit": {"name": "净利润", "current": 50e8, "previous": 45e8, "page": 75},
+                    },
+                },
+                indicators={"is_financial_company": False, "items": [], "scores": {}, "dupont": {"current": {}, "previous": {}}},
+                risks=[],
+            )
+            db.add_all([r2025, r2022])
+            db.commit()
+            db.refresh(r2025)
+            db.refresh(r2022)
+            id_2025, id_2022 = r2025.id, r2022.id
+        finally:
+            db.close()
+
+        # GET /api/reports/{id_2025} 应自动补齐 3 年 CAGR (100 -> 133.1 = 10.0%) 及实算明细
+        resp = client.get(f"/api/reports/{id_2025}", headers=hdr)
+        assert resp.status_code == 200
+        ind_map = {x["key"]: x for x in resp.json()["indicators"]["items"]}
+        assert ind_map["revenue_cagr_3y"]["value"] == pytest.approx(10.0, abs=0.05)
+        assert ind_map["net_profit_cagr_3y"]["value"] == pytest.approx(10.0, abs=0.05)
+        assert "2022年" in (ind_map["revenue_cagr_3y"].get("calc_detail") or "")
+        assert ind_map["revenue_cagr_3y"].get("source_pages") == [80]
+
+        # GET /api/companies/compare 应返回扩展后的 dupont 与 period_expense_ratio/free_cash_flow
+        cmp_resp = client.get(f"/api/companies/compare?report_ids={id_2025},{id_2022}", headers=hdr)
+        assert cmp_resp.status_code == 200
+        item0 = cmp_resp.json()["items"][0]
+        assert "dupont" in item0 and item0["dupont"]["roe"] == 35.0
+        assert "period_expense_ratio" in item0["indicators"]
+        assert "free_cash_flow" in item0["indicators"]
+
+    # 4. 估值输出附带 sources 引用依据与 is_price_proxy 字段
+    val = compute_valuation(
+        stock_code="600519",
+        company_name="测试茅台",
+        latest_financials={"revenue": 1000e8, "net_profit": 500e8, "parent_net_profit": 500e8, "total_equity": 2000e8, "parent_equity": 2000e8},
+        manual_price=1500.0,
+        manual_total_shares_yi=12.56,
+        fetch_market=False,
+    )
+    assert isinstance(val.get("sources"), list) and len(val["sources"]) >= 3
+    assert "is_price_proxy" in val["history_5y"]

@@ -30,7 +30,7 @@ def read_pages(path: str) -> List[str]:
             try:
                 textpage = page.get_textpage()
                 try:
-                    pages.append(clean_text(textpage.get_text_range()))
+                    pages.append(clean_text(textpage.get_text_bounded()))
                 finally:
                     textpage.close()
             finally:

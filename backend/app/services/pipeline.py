@@ -178,7 +178,7 @@ def build_indicators(
     if extra_cur:
         cur.update(extra_cur)
     is_fin = detect_financial_company(company_name, full_name, cur)
-    rows = build_indicator_table(cur, prev, is_financial=is_fin, currency=currency)
+    rows = build_indicator_table(cur, prev, is_financial=is_fin, currency=currency, fin_items=financials)
     values = compute_indicators(cur, prev)
     dupont = compute_dupont(cur, prev)
     altman_z = compute_altman_z(cur, is_financial=is_fin)
@@ -191,7 +191,7 @@ def build_indicators(
     }, detect_risks(cur, prev, values, is_financial=is_fin, currency=currency)
 
 
-def _lookup_3y_cagr(db, report: Report, cur_values: Dict[str, dict]) -> dict:
+def lookup_3y_cagr(db, report: Report, cur_values: Dict[str, dict]) -> dict:
     """若同用户已解析过该公司 3 年前的数据，自动计算营收与净利润三年复合增速(CAGR)。"""
     if not report.stock_code or not report.year:
         return {}
@@ -210,18 +210,88 @@ def _lookup_3y_cagr(db, report: Report, cur_values: Dict[str, dict]) -> dict:
     for p in peers:
         items = (p.financials or {}).get("items") or {}
         if p.year == target_year:
-            base_data = {k: v.get("current") for k, v in items.items()}
+            base_data = {k: v.get("current") for k, v in items.items() if isinstance(v, dict)}
             break
         if p.year == target_year + 1 and base_data is None:
-            base_data = {k: v.get("previous") for k, v in items.items()}
+            base_data = {k: v.get("previous") for k, v in items.items() if isinstance(v, dict)}
     if not base_data:
         return {}
-    cur_rev = cur_values["revenue"]["current"] or cur_values["total_revenue"]["current"]
-    base_rev = base_data.get("revenue") or base_data.get("total_revenue")
+    cur_rev = (cur_values.get("revenue") or {}).get("current")
+    if cur_rev is None:
+        cur_rev = (cur_values.get("total_revenue") or {}).get("current")
+    base_rev = base_data.get("revenue") if base_data.get("revenue") is not None else base_data.get("total_revenue")
+    cur_np = (cur_values.get("net_profit") or {}).get("current")
+    base_np = base_data.get("net_profit")
     return {
         "_revenue_cagr_3y": compute_cagr(cur_rev, base_rev, 3),
-        "_net_profit_cagr_3y": compute_cagr(cur_values["net_profit"]["current"], base_data.get("net_profit"), 3),
+        "_net_profit_cagr_3y": compute_cagr(cur_np, base_np, 3),
+        "_base_rev_3y": base_rev,
+        "_base_np_3y": base_np,
+        "_base_year_3y": target_year,
     }
+
+
+def _lookup_3y_cagr(db, report: Report, cur_values: Dict[str, dict]) -> dict:
+    return lookup_3y_cagr(db, report, cur_values)
+
+
+def backfill_peer_3y_cagr(db, report: Report) -> None:
+    """当较早年份年报解析完成后，自动为同公司 2~3 年后的已解析年报回填三年复合增速(CAGR)。"""
+    if not report.stock_code or not report.year:
+        return
+    try:
+        newer = (
+            db.query(Report)
+            .filter(
+                Report.user_id == report.user_id,
+                Report.stock_code == report.stock_code,
+                Report.status == "done",
+                Report.year.in_([report.year + 2, report.year + 3]),
+            )
+            .all()
+        )
+        changed = False
+        for nr in newer:
+            fin_items = (nr.financials or {}).get("items") or {}
+            ind_block = nr.indicators or {}
+            rows = ind_block.get("items") or []
+            if not fin_items or not rows:
+                continue
+            needs = any(
+                r.get("key") in ("revenue_cagr_3y", "net_profit_cagr_3y") and r.get("value") is None
+                for r in rows
+            )
+            if not needs:
+                continue
+            extra = lookup_3y_cagr(db, nr, fin_items)
+            if not extra:
+                continue
+            cur_map, prev_map = split_periods(fin_items)
+            cur_map.update(extra)
+            currency = (nr.financials or {}).get("currency") or "CNY"
+            u_yi = {
+                "CNY": "亿元", "USD": "亿美元", "HKD": "亿港元", "EUR": "亿欧元",
+                "TWD": "亿新台币", "JPY": "亿日元", "GBP": "亿英镑", "DKK": "亿丹麦克朗",
+            }.get(currency.upper(), f"亿{currency.upper()}")
+            from ..analysis.indicators import build_calc_detail
+
+            new_rows = []
+            for r in rows:
+                rc = dict(r)
+                if rc.get("key") == "revenue_cagr_3y" and rc.get("value") is None and extra.get("_revenue_cagr_3y") is not None:
+                    rc["value"] = round(float(extra["_revenue_cagr_3y"]), 4)
+                    rc["calc_detail"] = build_calc_detail("revenue_cagr_3y", cur_map, prev_map, rc["value"], u_yi=u_yi)
+                elif rc.get("key") == "net_profit_cagr_3y" and rc.get("value") is None and extra.get("_net_profit_cagr_3y") is not None:
+                    rc["value"] = round(float(extra["_net_profit_cagr_3y"]), 4)
+                    rc["calc_detail"] = build_calc_detail("net_profit_cagr_3y", cur_map, prev_map, rc["value"], u_yi=u_yi)
+                new_rows.append(rc)
+            nr.indicators = {**ind_block, "items": new_rows}
+            changed = True
+        if changed:
+            db.commit()
+    except Exception as e:
+        logger.debug("回填同公司三年复合增速忽略异常：%s", e)
+        db.rollback()
 
 
 def _is_english_chunks(chunks: List[tuple]) -> bool:
@@ -375,6 +445,7 @@ def process_report(report_id: int) -> None:
             PIPELINE_TOTAL_SECONDS.observe(total_sec)
             REPORTS_PROCESSED.labels(status="success").inc()
             _set(db, report, business_profile=biz_profile, analysis=analysis, status="done", progress="完成", total_seconds=total_sec)
+            backfill_peer_3y_cagr(db, report)
             _sync_queued_logs(db, report.id, "success")
             record_log(
                 db,
@@ -483,6 +554,7 @@ def process_report(report_id: int) -> None:
         PIPELINE_TOTAL_SECONDS.observe(total_sec)
         REPORTS_PROCESSED.labels(status="success").inc()
         _set(db, report, business_profile=biz_profile, analysis=analysis, status="done", progress="完成", total_seconds=total_sec)
+        backfill_peer_3y_cagr(db, report)
         _sync_queued_logs(db, report.id, "success")
         target_label = f"{report.company_name or report.filename} ({report.year or '—'})"
         record_log(
