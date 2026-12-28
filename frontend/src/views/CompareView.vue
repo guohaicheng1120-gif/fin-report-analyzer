@@ -115,6 +115,28 @@
       </div>
 
       <template v-if="peerData && peerData.items.length >= 2">
+        <!-- 多公司对比 PK 决策裁判结论卡（随 专业 / 小白 / 尽调 / 风控 自动切换话术） -->
+        <div v-if="peerVerdict" class="card peer-verdict-card">
+          <div class="card-title" style="flex-wrap:wrap;margin-bottom:8px">
+            <span>{{ peerVerdict.title }}</span>
+            <span class="badge badge-done">已对比 {{ peerData.items.length }} 份财报</span>
+          </div>
+          <p class="pv-headline">{{ peerVerdict.headline }}</p>
+          <div v-if="peerVerdict.awards.length" class="pv-awards">
+            <div v-for="a in peerVerdict.awards" :key="a.tag" class="pv-award-box">
+              <div class="muted" style="font-size:11.5px">{{ a.tag }}</div>
+              <div class="pv-award-winner">{{ a.winner }}</div>
+              <div class="pv-award-val">{{ a.value }}</div>
+            </div>
+          </div>
+          <ul v-if="peerVerdict.guides.length" class="pv-guides">
+            <li v-for="(g, i) in peerVerdict.guides" :key="i">{{ g }}</li>
+          </ul>
+          <div class="muted" style="font-size:11.5px;margin-top:8px">
+            以上对比裁判基于已解析年报量化数据生成，仅作决策参考，不构成直接投资建议。
+          </div>
+        </div>
+
         <div v-if="peerHasMixedCurrency" class="alert alert-info">
           提示：所选财报包含不同报告币种（{{ peerCurrencies.join(' / ') }}），下表金额已按各自原币种标注，比率类指标（毛利率、ROE、负债率等）可直接跨市场横向对比。
         </div>
@@ -249,9 +271,10 @@ import PdfCitationDrawer from '../components/PdfCitationDrawer.vue'
 import { currencyYiUnit, fmtAmount, fmtNum } from '../utils/format'
 import { escapeHtml, renderSafeMarkdown } from '../utils/sanitize'
 import { useViewMode } from '../composables/useViewMode'
+import { evaluatePeerComparisonVerdict } from '../utils/decisionEngine'
 
 const route = useRoute()
-const { isInvestor } = useViewMode()
+const { viewMode, isInvestor } = useViewMode()
 const mode = ref('trend')
 const companies = ref([])
 const selectedCode = ref('')
@@ -325,6 +348,7 @@ const peerCurrencies = computed(() => Array.from(new Set((peerData.value?.items 
 const peerHasMixedCurrency = computed(() => peerCurrencies.value.length > 1)
 const peerSingleYiUnit = computed(() => currencyYiUnit(peerCurrencies.value[0] || 'CNY'))
 const activePeerIds = computed(() => (peerData.value?.items || []).map((i) => i.report_id))
+const peerVerdict = computed(() => evaluatePeerComparisonVerdict(peerData.value?.items || [], viewMode.value))
 
 let trendSeq = 0
 let peerSeq = 0
@@ -976,6 +1000,59 @@ onBeforeUnmount(() => {
   font-size: 10px;
   color: #059669;
   vertical-align: 1px;
+}
+.peer-verdict-card {
+  border-color: var(--border-strong);
+  background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+}
+.pv-headline {
+  margin: 0 0 12px;
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.6;
+}
+.pv-awards {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.pv-award-box {
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+.pv-award-winner {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+  margin-top: 3px;
+}
+.pv-award-val {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #047857;
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
+.pv-guides {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--text-secondary);
+}
+@media (max-width: 900px) {
+  .pv-awards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 560px) {
+  .pv-awards {
+    grid-template-columns: 1fr;
+  }
 }
 @media (max-width: 768px) {
   .cmp-bubble {

@@ -156,9 +156,10 @@
 
       <!-- 非专业模式下的轻提示条（专业模式默认纯净无干扰） -->
       <Transition name="soft-fade">
-        <div v-if="currentUser && !isPro" class="mode-context-bar no-print">
+        <div v-if="currentUser && !isPro" class="mode-context-bar no-print" :class="`mode-bar-${viewMode}`">
           <div class="mode-context-left">
             <span class="mode-context-tag">{{ modeInfo.label }}</span>
+            <span v-if="modeInfo.audience" class="mode-audience-pill">面向：{{ modeInfo.audience }}</span>
             <span class="mode-context-desc">{{ modeInfo.tagline }}</span>
           </div>
           <button type="button" class="mode-reset-btn" @click="setViewMode('pro')">返回专业全量模式</button>
@@ -387,7 +388,8 @@ onBeforeUnmount(() => {
 .mode-pill:hover {
   color: var(--text);
 }
-.mode-pill.active {
+.mode-pill.active,
+.mode-pill.active:hover {
   background: #0f172a;
   color: #ffffff;
   box-shadow: 0 2px 6px rgba(15, 23, 42, 0.16);
@@ -435,6 +437,37 @@ onBeforeUnmount(() => {
   background: #0f172a;
   color: #ffffff;
   letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+.mode-audience-pill {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  background: rgba(15, 23, 42, 0.05);
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.mode-bar-retail {
+  background: linear-gradient(90deg, rgba(5, 150, 105, 0.07) 0%, #ffffff 70%);
+  border-color: rgba(5, 150, 105, 0.24);
+}
+.mode-bar-retail .mode-context-tag {
+  background: #047857;
+}
+.mode-bar-investor {
+  background: linear-gradient(90deg, rgba(29, 78, 216, 0.07) 0%, #ffffff 70%);
+  border-color: rgba(29, 78, 216, 0.22);
+}
+.mode-bar-investor .mode-context-tag {
+  background: #1e40af;
+}
+.mode-bar-risk {
+  background: linear-gradient(90deg, rgba(185, 28, 28, 0.07) 0%, #ffffff 70%);
+  border-color: rgba(185, 28, 28, 0.22);
+}
+.mode-bar-risk .mode-context-tag {
+  background: #991b1b;
 }
 .mode-context-desc {
   font-size: 12.5px;

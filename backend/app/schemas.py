@@ -50,7 +50,7 @@ class CompareChatRequest(BaseModel):
 
 
 class ReanalyzeRequest(BaseModel):
-    perspective: str = Field("investor", pattern="^(investor|credit|growth)$")
+    perspective: str = Field("investor", pattern="^(investor|credit|growth|plain)$")
 
 
 class ChatSource(BaseModel):

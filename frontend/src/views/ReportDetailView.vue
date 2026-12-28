@@ -108,41 +108,71 @@
       </div>
 
       <template v-else>
-        <!-- 非专业模式下的角色专属速读卡（专业模式默认纯净原样呈现） -->
+        <!-- 非专业模式下的角色专属决策卡（专业模式默认纯净原样呈现） -->
         <Transition name="soft-fade" mode="out-in">
-          <!-- 1. 大众选股模式：一分钟白话读懂 -->
-          <div v-if="isRetail" key="rd-retail" class="card persona-brief-card no-print">
+          <!-- 1. 小白选股决策模式：明确参考动作 + 10 万元大白话账本 + 买前加分/避坑清单 -->
+          <div v-if="isRetail" key="rd-retail" class="card persona-brief-card retail-decision-card no-print">
             <div class="card-title" style="flex-wrap:wrap;margin-bottom:10px">
-              <span>一分钟白话读懂 · {{ report.company_name }}</span>
-              <span class="badge" :class="retailBrief.badgeClass">{{ retailBrief.verdictTag }}</span>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                <span>小白一页决策指南 · {{ report.company_name }}</span>
+                <span class="badge" :class="retailDecision.badgeClass">{{ retailDecision.lightLabel }}</span>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <button
+                  type="button"
+                  class="btn btn-primary btn-sm"
+                  :disabled="reanalyzing"
+                  @click="onStartPlainAi"
+                >
+                  {{ reanalyzing ? 'AI 解读生成中…' : '一键生成小白大白话 AI 解读' }}
+                </button>
+                <router-link :to="{ path: '/compare', query: { ids: String(report.id) } }" class="btn btn-sm">和同行 PK →</router-link>
+              </div>
+            </div>
+
+            <div class="retail-action-banner" :class="`ra-${retailDecision.tier}`">
+              <div class="ra-title">决策参考：{{ retailDecision.actionTitle }}</div>
+              <div class="ra-desc">{{ retailDecision.actionHint }}</div>
+            </div>
+
+            <div class="muted" style="font-size:12px;font-weight:600;margin:12px 0 8px;color:var(--text-secondary)">
+              假如把这家公司当成自家生意（或拿出 10 万元投资）的大白话账本：
             </div>
             <div class="persona-brief-grid">
-              <div class="persona-brief-box">
-                <div class="muted" style="font-size:12px">赚钱能力</div>
-                <div class="persona-brief-text">{{ retailBrief.profitText }}</div>
-              </div>
-              <div class="persona-brief-box">
-                <div class="muted" style="font-size:12px">真金白银（现金流）</div>
-                <div class="persona-brief-text">{{ retailBrief.cashText }}</div>
-              </div>
-              <div class="persona-brief-box">
-                <div class="muted" style="font-size:12px">债务安不安全</div>
-                <div class="persona-brief-text">{{ retailBrief.debtText }}</div>
-              </div>
-              <div class="persona-brief-box">
-                <div class="muted" style="font-size:12px">排雷提示</div>
-                <div class="persona-brief-text">{{ retailBrief.riskText }}</div>
+              <div v-for="card in retailDecision.tenWanCards" :key="card.title" class="persona-brief-box" :class="`pb-${card.tone}`">
+                <div class="muted" style="font-size:11.5px">{{ card.title }}</div>
+                <div class="pb-headline">{{ card.headline }}</div>
+                <div class="persona-brief-text">{{ card.sub }}</div>
               </div>
             </div>
+
+            <div class="procon-grid">
+              <div class="procon-box pro-box">
+                <div class="procon-title">✅ 买前加分项（值得看重的亮点）</div>
+                <ul>
+                  <li v-for="(p, i) in retailDecision.pros" :key="i">{{ p }}</li>
+                </ul>
+              </div>
+              <div class="procon-box con-box">
+                <div class="procon-title">⚠️ 买前避坑 / 需留意的点</div>
+                <ul>
+                  <li v-for="(c, i) in retailDecision.cons" :key="i">{{ c }}</li>
+                </ul>
+              </div>
+            </div>
+
             <div class="muted" style="font-size:11.5px;margin-top:10px">
-              已为你优先保留通俗解读、估值与问答页签；原始三大表与公式明细可随时点顶部「返回专业全量模式」查看。本内容仅基于公开财报量化分析，不构成投资建议。
+              已优先保留通俗解读、估值与问答页签；原始三大表与公式明细可点顶部「返回专业全量模式」查看。本结论基于公开财报量化规则推理，仅供学习与决策参考，不构成投资建议。
             </div>
           </div>
 
-          <!-- 2. 机构尽调模式：商业模式与战略寻标速览 -->
+          <!-- 2. 机构尽调模式：立项建议 + 四维尽调核查清单 -->
           <div v-else-if="isInvestor" key="rd-investor" class="card persona-brief-card no-print">
             <div class="card-title" style="flex-wrap:wrap;margin-bottom:10px">
-              <span>机构尽调摘要 · 商业模式与长期护城河</span>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                <span>机构立项尽调核查卡 · {{ report.company_name }}</span>
+                <span class="badge" :class="investorDecision.badgeClass">{{ investorDecision.stageLabel }}（匹配度 {{ investorDecision.fit }}/100）</span>
+              </div>
               <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
                 <router-link :to="{ path: '/compare', query: { ids: String(report.id) } }" class="btn btn-sm">去同业横向对比 →</router-link>
                 <button type="button" class="btn btn-primary btn-sm" @click="switchTab('business')">看产业链与关联方</button>
@@ -150,49 +180,34 @@
             </div>
             <p class="persona-brief-lead">{{ investorBrief.moatSummary }}</p>
             <div class="persona-brief-grid">
-              <div class="persona-brief-box">
-                <div class="muted" style="font-size:12px">核心盈利护城河</div>
-                <div class="persona-brief-text">{{ investorBrief.marginLine }}</div>
-              </div>
-              <div class="persona-brief-box">
-                <div class="muted" style="font-size:12px">持续盈利能力</div>
-                <div class="persona-brief-text">{{ investorBrief.susLine }}</div>
-              </div>
-              <div class="persona-brief-box">
-                <div class="muted" style="font-size:12px">估值安全边际</div>
-                <div class="persona-brief-text">{{ investorBrief.valLine }}</div>
-              </div>
-              <div class="persona-brief-box">
-                <div class="muted" style="font-size:12px">关联交易与治理</div>
-                <div class="persona-brief-text">{{ investorBrief.relLine }}</div>
+              <div v-for="chk in investorDecision.checklist" :key="chk.label" class="persona-brief-box">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+                  <span class="muted" style="font-size:12px">{{ chk.label }}</span>
+                  <span class="chk-dot" :class="`chk-${chk.status}`">{{ chk.status === 'pass' ? '达标' : chk.status === 'warn' ? '关注' : '偏弱' }}</span>
+                </div>
+                <div class="persona-brief-text">{{ chk.text }}</div>
               </div>
             </div>
           </div>
 
-          <!-- 3. 风控信贷模式：偿债与信用排雷审查卡 -->
+          <!-- 3. 风控信贷模式：授信准入结论 + 五道偿债安全底线核查 -->
           <div v-else-if="isRisk" key="rd-risk" class="card persona-brief-card no-print">
             <div class="card-title" style="flex-wrap:wrap;margin-bottom:10px">
-              <span>信贷风控安全审查卡</span>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                <span>信贷授信与排雷底线审查卡</span>
+                <span class="badge" :class="riskDecision.badgeClass">{{ riskDecision.verdict }}</span>
+              </div>
               <span class="badge" :class="altmanBadgeClass">
                 {{ altmanZ?.applicable ? `Altman Z″ = ${altmanZ.score} · ${altmanZ.zone}` : (isFinancialCompany ? '金融业适用资本监管框架' : '偿债核查') }}
               </span>
             </div>
-            <div class="persona-brief-grid">
-              <div class="persona-brief-box">
-                <div class="muted" style="font-size:12px">资产负债率</div>
-                <div class="persona-brief-text">{{ riskBrief.debtLine }}</div>
-              </div>
-              <div class="persona-brief-box">
-                <div class="muted" style="font-size:12px">短期偿债安全垫</div>
-                <div class="persona-brief-text">{{ riskBrief.liqLine }}</div>
-              </div>
-              <div class="persona-brief-box">
-                <div class="muted" style="font-size:12px">现金流还本付息力</div>
-                <div class="persona-brief-text">{{ riskBrief.ocfLine }}</div>
-              </div>
-              <div class="persona-brief-box">
-                <div class="muted" style="font-size:12px">异常风控信号</div>
-                <div class="persona-brief-text">{{ riskBrief.alertLine }}</div>
+            <div class="risk-check-grid">
+              <div v-for="chk in riskDecision.checklist" :key="chk.label" class="persona-brief-box">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+                  <span class="muted" style="font-size:12px">{{ chk.label }}</span>
+                  <span class="chk-dot" :class="`chk-${chk.status}`">{{ chk.status === 'pass' ? '安全' : chk.status === 'warn' ? '警惕' : '红线' }}</span>
+                </div>
+                <div class="persona-brief-text">{{ chk.text }}</div>
               </div>
             </div>
           </div>
@@ -1304,6 +1319,7 @@ import PdfCitationDrawer from '../components/PdfCitationDrawer.vue'
 import { currencyBaseUnit, currencyYiUnit, fmtAmount, fmtNum, fmtYoY } from '../utils/format'
 import { escapeHtml, renderSafeMarkdown } from '../utils/sanitize'
 import { useViewMode } from '../composables/useViewMode'
+import { evaluateInvestorDecision, evaluateRetailDecision, evaluateRiskDecision } from '../utils/decisionEngine'
 
 const route = useRoute()
 const { viewMode, modeInfo, isRetail, isInvestor, isRisk } = useViewMode()
@@ -1385,6 +1401,38 @@ const visibleTabs = computed(() => {
 })
 
 const indVal = (key) => indicatorRows.value.find((i) => i.key === key)?.value
+
+const reportDecisionInput = computed(() => {
+  const riskList = risks.value || []
+  return {
+    roe: indVal('roe'),
+    net_margin: indVal('net_margin'),
+    gross_margin: indVal('gross_margin'),
+    debt_ratio: indVal('debt_ratio'),
+    cash_to_profit: indVal('cash_to_profit'),
+    revenue_growth: indVal('revenue_growth'),
+    net_profit_growth: indVal('net_profit_growth'),
+    current_ratio: indVal('current_ratio'),
+    interest_coverage: indVal('interest_coverage'),
+    is_financial_company: isFinancialCompany.value,
+    scores: scores.value,
+    risk_count: riskList.length,
+    high_risk_count: riskList.filter((r) => r.level === 'high').length,
+    altman_z_score: altmanZ.value?.applicable ? altmanZ.value.score : null,
+    altman_z_level: altmanZ.value?.applicable ? altmanZ.value.level : null,
+  }
+})
+
+const retailDecision = computed(() => evaluateRetailDecision(reportDecisionInput.value, valuation.value))
+const investorDecision = computed(() =>
+  evaluateInvestorDecision(reportDecisionInput.value, valuation.value, sustainability.value, businessProfile.value)
+)
+const riskDecision = computed(() => evaluateRiskDecision(reportDecisionInput.value))
+
+function onStartPlainAi() {
+  perspective.value = 'plain'
+  onStartStreamReanalyze()
+}
 
 const retailBrief = computed(() => {
   const roe = indVal('roe')
@@ -2062,6 +2110,7 @@ const analysisHtml = computed(() => renderMdWithCitations(report.value?.analysis
 // 流式智能分析报告 + 多视角
 const perspectives = [
   { key: 'investor', label: '价值投资者' },
+  { key: 'plain', label: '小白大白话' },
   { key: 'credit', label: '信贷风控审计' },
   { key: 'growth', label: '成长股研究员' },
 ]
@@ -2651,23 +2700,104 @@ onBeforeUnmount(() => {
   font-size: 13px;
   color: var(--primary);
 }
-@media (max-width: 900px) {
-  .grid-3 {
-    grid-template-columns: 1fr;
-  }
+.retail-decision-card {
+  border-color: rgba(5, 150, 105, 0.22);
 }
-@media (max-width: 640px) {
-  .dupont-flow {
-    flex-direction: column;
-  }
-  .dupont-op {
-    justify-content: center;
-    font-size: 18px;
-    line-height: 1;
-  }
-  .chat-bubble {
-    max-width: 92%;
-  }
+.retail-action-banner {
+  padding: 12px 15px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: #ffffff;
+}
+.ra-green {
+  background: rgba(5, 150, 105, 0.06);
+  border-color: rgba(5, 150, 105, 0.24);
+}
+.ra-yellow {
+  background: rgba(217, 119, 6, 0.06);
+  border-color: rgba(217, 119, 6, 0.24);
+}
+.ra-red {
+  background: rgba(220, 38, 38, 0.06);
+  border-color: rgba(220, 38, 38, 0.24);
+}
+.ra-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+}
+.ra-desc {
+  font-size: 13px;
+  color: var(--text-secondary);
+  margin-top: 3px;
+  line-height: 1.55;
+}
+.pb-headline {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+  margin-top: 4px;
+  line-height: 1.4;
+}
+.pb-good {
+  border-top: 2px solid #059669;
+}
+.pb-warn {
+  border-top: 2px solid #d97706;
+}
+.procon-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+.procon-box {
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 11px 14px;
+}
+.pro-box {
+  border-color: rgba(5, 150, 105, 0.2);
+}
+.con-box {
+  border-color: rgba(217, 119, 6, 0.24);
+}
+.procon-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+  margin-bottom: 6px;
+}
+.procon-box ul {
+  margin: 0;
+  padding-left: 17px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+.risk-check-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+.chk-dot {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+}
+.chk-pass {
+  background: rgba(5, 150, 105, 0.1);
+  color: #047857;
+}
+.chk-warn {
+  background: rgba(217, 119, 6, 0.12);
+  color: #b45309;
+}
+.chk-fail {
+  background: rgba(220, 38, 38, 0.1);
+  color: #b91c1c;
 }
 .dupont-flow {
   display: flex;
@@ -2729,6 +2859,33 @@ onBeforeUnmount(() => {
   background: #fff;
   border: 1px solid var(--border);
   font-size: 14px;
+}
+@media (max-width: 960px) {
+  .risk-check-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 900px) {
+  .grid-3,
+  .procon-grid {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 640px) {
+  .risk-check-grid {
+    grid-template-columns: 1fr;
+  }
+  .dupont-flow {
+    flex-direction: column;
+  }
+  .dupont-op {
+    justify-content: center;
+    font-size: 18px;
+    line-height: 1;
+  }
+  .chat-bubble {
+    max-width: 92%;
+  }
 }
 .chat-msg.user .chat-bubble {
   background: var(--ink);

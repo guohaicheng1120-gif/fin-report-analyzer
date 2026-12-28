@@ -8,12 +8,17 @@
       <div class="card">
         <div class="card-title" style="flex-wrap:wrap;margin-bottom:0">
           <div>
-            <span style="font-size:18px">总览仪表盘与任务监控</span>
-            <span class="muted" style="margin-left:10px;font-weight:400">汇总当前账号已解析上市公司的核心指标排行与异步任务日志</span>
+            <span style="font-size:18px">
+              {{ isRetail ? '小白选股决策中心' : isInvestor ? '机构投资寻标工作台' : isRisk ? '信贷风控排雷审查台' : '总览仪表盘与任务监控' }}
+            </span>
+            <span class="muted" style="margin-left:10px;font-weight:400">
+              {{ isRetail ? '四象限直观选出「既会赚钱又安全」的标的，直接给出红绿灯决策参考' : isInvestor ? '按投资策略聚焦盈利护城河与成长动能，一键圈选标的发起横向尽调' : isRisk ? '聚焦杠杆与现金流安全垫，一眼排查高负债低回款违约隐患' : '汇总当前账号已解析上市公司的核心指标排行与异步任务日志' }}
+            </span>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
             <button class="btn btn-sm" @click="load">刷新数据</button>
-            <button class="btn btn-primary btn-sm" @click="enterFullscreen">进入全屏大屏</button>
+            <button v-if="isPro" class="btn btn-primary btn-sm" @click="enterFullscreen">进入全屏大屏</button>
+            <router-link v-else to="/compare" class="btn btn-primary btn-sm">进入多公司对比 PK →</router-link>
           </div>
         </div>
       </div>
@@ -21,8 +26,8 @@
       <div v-if="loading && !dash" class="card muted">加载中…</div>
 
       <template v-else-if="dash">
-        <!-- 4 项总览指标 -->
-        <div class="grid-4" style="margin-bottom:20px">
+        <!-- 4 项总览指标（专业模式保留原样全量工程+财务概览；非专业模式展示角色专属精简决策统计） -->
+        <div v-if="isPro" class="grid-4" style="margin-bottom:20px">
           <div class="kpi-card kpi-accent-blue">
             <div class="kpi-label">覆盖上市公司 / 已完成财报</div>
             <div class="kpi-value">{{ dash.summary.company_count }} <span class="muted" style="font-size:14px">家 / {{ dash.summary.report_count }} 份</span></div>
@@ -52,14 +57,26 @@
         </div>
 
         <template v-else>
+          <!-- 非专业模式专属：四象限决策矩阵气泡图（一眼看出“谁在黄金区 / 谁在高危区”） -->
+          <div v-if="!isPro && quadrantOption" class="card quadrant-card">
+            <div class="card-title" style="flex-wrap:wrap">
+              <div>
+                <span>{{ quadrantMeta.title }}</span>
+                <span class="muted" style="margin-left:8px;font-weight:400;font-size:12.5px">{{ quadrantMeta.subtitle }}</span>
+              </div>
+              <span class="badge" :class="quadrantMeta.badgeClass">{{ quadrantMeta.zoneHint }}</span>
+            </div>
+            <EChartBox :option="quadrantOption" height="330px" />
+          </div>
+
           <!-- 非专业模式：角色专属智能筛选 / 寻标 / 风控排雷面板（专业模式保持原样纯净） -->
           <Transition name="soft-fade" mode="out-in">
-            <!-- 1. 大众选股模式：多因子基本面筛选 + 白话排雷卡片 -->
+            <!-- 1. 小白选股决策模式：多因子筛选 + 明确决策动作 + 大白话亮点/避坑 -->
             <div v-if="isRetail" key="mode-retail" class="card persona-panel">
               <div class="card-title" style="flex-wrap:wrap">
                 <div>
-                  <span>基本面智能选股筛选</span>
-                  <span class="muted" style="margin-left:8px;font-weight:400;font-size:12.5px">按白马盈利、低负债与风险状况一键筛出优质标的</span>
+                  <span>小白选股红绿灯决策榜</span>
+                  <span class="muted" style="margin-left:8px;font-weight:400;font-size:12.5px">不仅给数据，更直接给出参考动作、10 万元体感与避坑提示</span>
                 </div>
                 <span class="badge badge-low">共筛选出 {{ retailRanked.length }} / {{ dash.companies.length }} 家</span>
               </div>
@@ -79,32 +96,34 @@
                 当前筛选条件下暂无符合标的，可点击「全部标的」放宽条件。
               </div>
               <div v-else class="persona-card-grid">
-                <div v-for="c in retailRanked" :key="c.report_id" class="persona-item-card">
+                <div v-for="c in retailRanked" :key="c.report_id" class="persona-item-card" :class="`p-tier-${c._dec.tier}`">
                   <div class="persona-item-head">
                     <div>
                       <strong class="persona-name">{{ c.company_name }}</strong>
                       <code class="persona-code">{{ c.stock_code }}</code>
                     </div>
-                    <span class="badge" :class="c._lightClass">{{ c._lightLabel }}</span>
+                    <span class="badge" :class="c._dec.badgeClass">{{ c._dec.lightLabel }}</span>
                   </div>
-                  <div class="persona-score-line">
-                    <span class="persona-score-num">{{ c._overallScore }}</span>
-                    <span class="muted" style="font-size:12px">/ 100 综合基本面分 · {{ c.year || '最新' }}年报</span>
+                  <div class="persona-action-title">{{ c._dec.actionTitle }}</div>
+                  <p class="persona-verdict">{{ c._dec.actionHint }}</p>
+                  <div class="persona-procon-mini">
+                    <div class="pp-pro">✓ {{ c._dec.pros[0] }}</div>
+                    <div class="pp-con">! {{ c._dec.cons[0] }}</div>
                   </div>
-                  <p class="persona-verdict">{{ c._plainSummary }}</p>
                   <div class="persona-metrics-mini">
+                    <span>综合分 <strong>{{ c._dec.overall }}</strong></span>
                     <span>ROE <strong>{{ fmtNum(c.roe, '%') }}</strong></span>
-                    <span>净利率 <strong>{{ fmtNum(c.net_margin, '%') }}</strong></span>
+                    <span>净现比 <strong>{{ fmtNum(c.cash_to_profit, ' 倍') }}</strong></span>
                     <span>负债率 <strong>{{ fmtNum(c.debt_ratio, '%') }}</strong></span>
-                    <span>风险 <strong>{{ c.risk_count }} 条</strong></span>
                   </div>
                   <div class="persona-item-foot">
-                    <router-link :to="`/reports/${c.report_id}`" class="btn btn-primary btn-sm">白话拆解 →</router-link>
+                    <router-link :to="`/reports/${c.report_id}`" class="btn btn-primary btn-sm">看 10 万账本诊断 →</router-link>
+                    <router-link :to="{ path: '/compare', query: { ids: String(c.report_id) } }" class="btn btn-sm">同行 PK</router-link>
                   </div>
                 </div>
               </div>
               <div class="persona-disclaimer">
-                合规提示：以上基本面筛选与评分仅基于已入库上市公司公开年报的客观量化指标计算，不构成任何证券投资或买卖建议。
+                合规提示：以上选股参考与分级均基于上市公司公开年报量化指标规则推理生成，仅作学习与决策参考，不构成任何直接买卖建议。
               </div>
             </div>
 
@@ -209,8 +228,8 @@
             </div>
           </Transition>
 
-          <!-- 排行榜图表 -->
-          <div class="grid-2">
+          <!-- 排行榜图表（非专业模式下已展示更直观的四象限决策矩阵与角色卡片；专业模式完整保留排行榜与全量摘要表） -->
+          <div v-if="isPro" class="grid-2">
             <div class="card">
               <div class="card-title">净资产收益率 (ROE) 排行榜</div>
               <EChartBox :option="roeBarOption" height="300px" />
@@ -221,7 +240,7 @@
             </div>
           </div>
 
-          <div class="card">
+          <div v-if="isPro" class="card">
             <div class="card-title" style="flex-wrap:wrap">
               <span>各公司最新一期核心财务摘要（{{ filteredCompanies.length }} / {{ dash.companies.length }} 家）</span>
               <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
@@ -321,8 +340,8 @@
           </div>
         </template>
 
-        <!-- 云原生组件实时健康与可观测性 -->
-        <div class="card" v-if="health">
+        <!-- 云原生组件实时健康与可观测性（仅专业模式显示，避免干扰小白/尽调/风控决策视图） -->
+        <div class="card" v-if="isPro && health">
           <div class="card-title" style="flex-wrap:wrap">
             <span>云原生运行状态与可观测性监控</span>
             <span class="badge" :class="health.status === 'healthy' ? 'badge-done' : 'badge-high'">
@@ -361,8 +380,8 @@
           </div>
         </div>
 
-        <!-- 任务与解析日志 -->
-        <div class="card">
+        <!-- 任务与解析日志（仅专业模式显示） -->
+        <div v-if="isPro" class="card">
           <div class="card-title">
             <span>财报抓取与解析任务日志（最近 {{ logs.length }} 条）</span>
             <button class="btn btn-sm" @click="load">刷新日志</button>
@@ -542,9 +561,10 @@ import EChartBox from '../components/EChartBox.vue'
 import { currencyYiUnit, fmtNum, fmtTime } from '../utils/format'
 import { escapeHtml } from '../utils/sanitize'
 import { useViewMode } from '../composables/useViewMode'
+import { evaluateRetailDecision } from '../utils/decisionEngine'
 
 const router = useRouter()
-const { isRetail, isInvestor, isRisk } = useViewMode()
+const { isPro, isRetail, isInvestor, isRisk } = useViewMode()
 const dash = ref(null)
 const logs = ref([])
 const health = ref(null)
@@ -583,36 +603,190 @@ const retailRanked = computed(() => {
     if (retailFilter.value === 'zero_risk') return (c.risk_count ?? 0) === 0
     return true
   })
+  const tierOrder = { green: 0, yellow: 1, red: 2 }
   return filtered
+    .map((c) => ({ ...c, _dec: evaluateRetailDecision(c) }))
+    .sort((a, b) => tierOrder[a._dec.tier] - tierOrder[b._dec.tier] || b._dec.overall - a._dec.overall)
+})
+
+const quadrantMeta = computed(() => {
+  if (isRetail.value) {
+    return {
+      title: '小白选股四象限矩阵：赚钱能力 × 财务安全度',
+      subtitle: '气泡越大代表综合分越高，越靠近右上角代表「既会赚钱又稳健安全」',
+      zoneHint: '右上角 = 🟢 黄金优选区',
+      badgeClass: 'badge-done',
+    }
+  }
+  if (isInvestor.value) {
+    return {
+      title: '机构寻标四象限矩阵：盈利护城河 (ROE) × 成长动能 (营收增速)',
+      subtitle: '一眼识别高盈利高成长标的，点击下方卡片可直接勾选发起横向尽调',
+      zoneHint: '右上角 = 🟢 成长护城河龙头',
+      badgeClass: 'badge-low',
+    }
+  }
+  return {
+    title: '信贷风控排雷矩阵：资产负债率 × 现金造血力 (净现比)',
+    subtitle: '左上角为低杠杆强回款安全区，右下角为高杠杆低回款高危警戒区',
+    zoneHint: '右下角 = 🔴 高危排雷警戒区',
+    badgeClass: 'badge-high',
+  }
+})
+
+const quadrantOption = computed(() => {
+  const list = dash.value?.companies || []
+  if (!list.length) return null
+
+  if (isRetail.value) {
+    const pts = list
+      .filter((c) => c.roe != null)
+      .map((c) => {
+        const dec = evaluateRetailDecision(c)
+        const safety = c.is_financial_company
+          ? Math.max(40, Math.min(95, (c.scores?.solvency ?? 70) - (c.high_risk_count || 0) * 15))
+          : Math.max(5, Math.min(98, Math.round(100 - (c.debt_ratio ?? 50) * 0.85 - (c.risk_count || 0) * 6)))
+        const color = dec.tier === 'green' ? '#059669' : dec.tier === 'red' ? '#dc2626' : '#d97706'
+        return {
+          name: c.company_name,
+          value: [Number(c.roe.toFixed(2)), safety, dec.overall],
+          itemStyle: { color, opacity: 0.86, borderColor: '#ffffff', borderWidth: 2 },
+          _meta: { code: c.stock_code, action: dec.actionTitle, dr: c.debt_ratio, ctp: c.cash_to_profit },
+        }
+      })
+    if (!pts.length) return null
+    return {
+      tooltip: {
+        trigger: 'item',
+        formatter: (p) => {
+          const m = p.data._meta || {}
+          return `<div style="font-weight:600;margin-bottom:4px">${escapeHtml(p.name)} <span style="color:#94a3b8;font-weight:400">${escapeHtml(m.code)}</span></div>
+            <div style="color:#0f172a;font-weight:600;margin-bottom:4px">${escapeHtml(m.action)}</div>
+            <div>ROE（赚钱力）：<strong>${p.value[0]}%</strong> · 安全度：<strong>${p.value[1]} 分</strong></div>
+            <div>负债率：${m.dr != null ? `${m.dr}%` : '—'} · 净现比：${m.ctp != null ? `${m.ctp} 倍` : '—'}</div>`
+        },
+      },
+      grid: { left: 18, right: 26, top: 28, bottom: 24, containLabel: true },
+      xAxis: {
+        type: 'value',
+        name: '赚钱能力 ROE (%)',
+        nameLocation: 'middle',
+        nameGap: 26,
+        splitLine: { lineStyle: { color: '#f1f5f9', type: 'dashed' } },
+      },
+      yAxis: {
+        type: 'value',
+        name: '财务安全度',
+        min: 0,
+        max: 100,
+        splitLine: { lineStyle: { color: '#f1f5f9', type: 'dashed' } },
+      },
+      series: [
+        {
+          type: 'scatter',
+          symbolSize: (val) => Math.max(20, Math.min(44, (val[2] || 60) * 0.44)),
+          label: { show: true, position: 'top', formatter: (p) => shortName(p.name, '', 6), color: '#334155', fontSize: 11.5, fontWeight: 500 },
+          markLine: {
+            silent: true,
+            symbol: 'none',
+            lineStyle: { color: '#cbd5e1', type: 'dashed' },
+            label: { color: '#94a3b8', fontSize: 11 },
+            data: [{ xAxis: 15, name: '高盈利线 15%' }, { yAxis: 55, name: '安全中线' }],
+          },
+          data: pts,
+        },
+      ],
+    }
+  }
+
+  if (isInvestor.value) {
+    const pts = list
+      .filter((c) => c.roe != null)
+      .map((c) => {
+        const revG = c.revenue_growth ?? 0
+        const fit = Math.round(((c.scores?.profitability ?? 60) + (c.scores?.growth ?? 60) + (c.scores?.cashflow ?? 60)) / 3)
+        const color = c.roe >= 15 && revG >= 5 ? '#1d4ed8' : c.roe >= 12 ? '#5b7699' : '#94a3b8'
+        return {
+          name: c.company_name,
+          value: [Number(c.roe.toFixed(2)), Number(revG.toFixed(2)), fit],
+          itemStyle: { color, opacity: 0.85, borderColor: '#ffffff', borderWidth: 2 },
+          _meta: { code: c.stock_code, nm: c.net_margin, gm: c.gross_margin },
+        }
+      })
+    if (!pts.length) return null
+    return {
+      tooltip: {
+        trigger: 'item',
+        formatter: (p) => {
+          const m = p.data._meta || {}
+          return `<div style="font-weight:600;margin-bottom:4px">${escapeHtml(p.name)} <span style="color:#94a3b8;font-weight:400">${escapeHtml(m.code)}</span></div>
+            <div>ROE：<strong>${p.value[0]}%</strong> · 营收增速：<strong>${p.value[1]}%</strong></div>
+            <div>毛利率：${m.gm != null ? `${m.gm}%` : '—'} · 净利率：${m.nm != null ? `${m.nm}%` : '—'}</div>`
+        },
+      },
+      grid: { left: 18, right: 26, top: 28, bottom: 24, containLabel: true },
+      xAxis: { type: 'value', name: '盈利护城河 ROE (%)', nameLocation: 'middle', nameGap: 26, splitLine: { lineStyle: { color: '#f1f5f9', type: 'dashed' } } },
+      yAxis: { type: 'value', name: '营收增速 (%)', splitLine: { lineStyle: { color: '#f1f5f9', type: 'dashed' } } },
+      series: [
+        {
+          type: 'scatter',
+          symbolSize: (val) => Math.max(20, Math.min(44, (val[2] || 60) * 0.44)),
+          label: { show: true, position: 'top', formatter: (p) => shortName(p.name, '', 6), color: '#334155', fontSize: 11.5, fontWeight: 500 },
+          markLine: {
+            silent: true,
+            symbol: 'none',
+            lineStyle: { color: '#cbd5e1', type: 'dashed' },
+            data: [{ xAxis: 15 }, { yAxis: 5 }],
+          },
+          data: pts,
+        },
+      ],
+    }
+  }
+
+  // 风控排雷矩阵：资产负债率(%) × 净现比(倍)
+  const pts = list
+    .filter((c) => c.debt_ratio != null)
     .map((c) => {
-      const score = avgFiveScores(c)
-      const tags = []
-      if ((c.roe ?? 0) >= 15) tags.push(`盈利出色 (ROE ${fmtNum(c.roe, '%')})`)
-      else if ((c.roe ?? 0) >= 8) tags.push(`盈利稳健 (ROE ${fmtNum(c.roe, '%')})`)
-      else tags.push(`盈利偏弱 (ROE ${fmtNum(c.roe, '%')})`)
-
-      if (!c.is_financial_company && c.debt_ratio != null) {
-        if (c.debt_ratio <= 45) tags.push('负债安全垫厚')
-        else if (c.debt_ratio >= 70) tags.push('负债偏高需留意')
+      const ctp = c.cash_to_profit != null ? Math.max(-1, Math.min(3, c.cash_to_profit)) : 0
+      const highRisk = !c.is_financial_company && (c.debt_ratio >= 70 || (c.high_risk_count || 0) >= 2)
+      const color = highRisk ? '#dc2626' : c.debt_ratio <= 50 && ctp >= 0.8 ? '#059669' : '#d97706'
+      return {
+        name: c.company_name,
+        value: [Number(c.debt_ratio.toFixed(2)), Number(ctp.toFixed(2)), (c.risk_count || 0) + 1],
+        itemStyle: { color, opacity: 0.86, borderColor: '#ffffff', borderWidth: 2 },
+        _meta: { code: c.stock_code, risks: c.risk_count, high: c.high_risk_count, z: c.altman_z_score },
       }
-      if ((c.risk_count ?? 0) === 0) tags.push('暂未触发财务异常')
-      else tags.push(`检出 ${c.risk_count} 项风险提示`)
-
-      let lightLabel = '稳健关注'
-      let lightClass = 'badge-low'
-      if (score >= 75 && (c.risk_count ?? 0) <= 1) {
-        lightLabel = '绿灯 · 质地优良'
-        lightClass = 'badge-done'
-      } else if (score < 55 || (c.risk_count ?? 0) >= 3) {
-        lightLabel = '红灯 · 谨慎排雷'
-        lightClass = 'badge-high'
-      } else if ((c.risk_count ?? 0) >= 2) {
-        lightLabel = '黄灯 · 留意风险'
-        lightClass = 'badge-medium'
-      }
-      return { ...c, _overallScore: score, _plainSummary: tags.join(' · '), _lightLabel: lightLabel, _lightClass: lightClass }
     })
-    .sort((a, b) => b._overallScore - a._overallScore)
+  if (!pts.length) return null
+  return {
+    tooltip: {
+      trigger: 'item',
+      formatter: (p) => {
+        const m = p.data._meta || {}
+        return `<div style="font-weight:600;margin-bottom:4px">${escapeHtml(p.name)} <span style="color:#94a3b8;font-weight:400">${escapeHtml(m.code)}</span></div>
+          <div>资产负债率：<strong>${p.value[0]}%</strong> · 净现比：<strong>${p.value[1]} 倍</strong></div>
+          <div>风险信号：${m.risks ?? 0} 条（高危 ${m.high ?? 0} 条）${m.z != null ? ` · Z″ = ${m.z}` : ''}</div>`
+      },
+    },
+    grid: { left: 18, right: 26, top: 28, bottom: 24, containLabel: true },
+    xAxis: { type: 'value', name: '资产负债率 (%)', nameLocation: 'middle', nameGap: 26, min: 0, max: 100, splitLine: { lineStyle: { color: '#f1f5f9', type: 'dashed' } } },
+    yAxis: { type: 'value', name: '净现比 (倍)', splitLine: { lineStyle: { color: '#f1f5f9', type: 'dashed' } } },
+    series: [
+      {
+        type: 'scatter',
+        symbolSize: (val) => Math.max(20, Math.min(44, 18 + (val[2] || 1) * 5)),
+        label: { show: true, position: 'top', formatter: (p) => shortName(p.name, '', 6), color: '#334155', fontSize: 11.5, fontWeight: 500 },
+        markLine: {
+          silent: true,
+          symbol: 'none',
+          lineStyle: { color: '#cbd5e1', type: 'dashed' },
+          data: [{ xAxis: 65, name: '高杠杆警戒' }, { yAxis: 0.8, name: '健康回款线' }],
+        },
+        data: pts,
+      },
+    ],
+  }
 })
 
 const investorRanked = computed(() => {
@@ -1441,5 +1615,38 @@ onBeforeUnmount(() => {
   .screen-grid {
     grid-template-columns: 1fr;
   }
+}
+.quadrant-card {
+  border-color: var(--border-strong);
+}
+.p-tier-green {
+  border-left: 3px solid #059669;
+}
+.p-tier-yellow {
+  border-left: 3px solid #d97706;
+}
+.p-tier-red {
+  border-left: 3px solid #dc2626;
+}
+.persona-action-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+.persona-procon-mini {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11.8px;
+  line-height: 1.45;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: var(--surface-subtle);
+}
+.pp-pro {
+  color: #047857;
+}
+.pp-con {
+  color: #b45309;
 }
 </style>

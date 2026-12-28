@@ -139,9 +139,40 @@ PERSPECTIVES = {
         ),
         "focus": "重点分析营收与利润增速质量、主营产品与新业务增长引擎、研发费用与毛利率趋势以及未来成长空间。",
     },
+    "plain": {
+        "label": "小白大白话决策视角",
+        "system": (
+            "你是一位极其擅长用大白话给普通投资新手讲清一家上市公司的理财顾问。"
+            "严禁堆砌晦涩财务黑话；凡提到任何财务比率（如 ROE、毛利率、净现比、负债率），必须顺手用生活化比喻翻译成普通人一听就懂的话，"
+            "并且明确给出结构化的参考判断与买前注意事项，同时客观保留关键数值和原文页码便于核验。"
+        ),
+        "focus": "用通俗大白话回答：公司靠什么赚钱、赚钱能力强不强、赚到的钱是不是真进兜里了、欠债安不安全、买之前要避哪些坑、适合哪类普通人关注。",
+    },
 }
 
 ANALYSIS_SYSTEM = PERSPECTIVES["investor"]["system"]
+
+PLAIN_ANALYSIS_PROMPT = """请用【普通小白也能一分钟看懂的大白话】，为下面这家公司写一份通俗决策参考解读。
+
+{summary}
+
+【年报原文摘录】
+{excerpts}
+
+要求：
+1. 使用 Markdown 格式，严格按以下 4 个接地气的板块展开：
+   ## 一、一句话结论：这是一家什么样的公司？
+   （用大白话讲清它卖什么赚钱、今年赚了多少营业收入和净利润，并标注原文页码如（第12页））
+   ## 二、普通人最关心的 3 个核心问题
+   - **赚钱厉不厉害？**（把 ROE、毛利率、净利率翻译成“每 100 块生意/股东本钱能净赚几块”）
+   - **赚的钱是不是真金白银？**（用经营现金流和净利润对比，说明是不是“真钱进兜”还是“纸面富贵”）
+   - **欠债安不安全？**（结合资产负债率说明还债压力大不大）
+   ## 三、买前必看的「加分项」与「避坑点」
+   （分别用列表写 2~3 条最实在的亮点与风险隐患，并注明原文页码）
+   ## 四、决策参考建议（适合谁关注？）
+   （明确说明更适合稳健吃息、成长观察还是建议先观望避坑，80~120 字）
+2. 金额保持与给定数据一致的货币单位并保留两位小数（如 1688.38 亿元 / 34.40%），确保真实可核查。
+3. 严禁编造数据，总字数控制在 550~850 字，亲切清晰，末尾注明“仅供学习与决策参考，不构成直接投资建议”。"""
 
 ANALYSIS_PROMPT = """请根据以下资料，从【{perspective_label}】撰写一份该公司年度财务分析报告。
 分析侧重点：{perspective_focus}
@@ -175,17 +206,21 @@ def _build_analysis_messages(
     p = PERSPECTIVES.get(perspective) or PERSPECTIVES["investor"]
     summary = build_data_summary(meta, financials, indicators, risks)
     excerpt_text = "\n\n".join(f"[第{e['page']}页] {e['content']}" for e in excerpts)[:2800]
+    if perspective == "plain":
+        user_content = PLAIN_ANALYSIS_PROMPT.format(
+            summary=summary,
+            excerpts=excerpt_text or "（无）",
+        )
+    else:
+        user_content = ANALYSIS_PROMPT.format(
+            perspective_label=p["label"],
+            perspective_focus=p["focus"],
+            summary=summary,
+            excerpts=excerpt_text or "（无）",
+        )
     return [
         {"role": "system", "content": p["system"]},
-        {
-            "role": "user",
-            "content": ANALYSIS_PROMPT.format(
-                perspective_label=p["label"],
-                perspective_focus=p["focus"],
-                summary=summary,
-                excerpts=excerpt_text or "（无）",
-            ),
-        },
+        {"role": "user", "content": user_content},
     ]
 
 
@@ -214,7 +249,11 @@ def stream_generate_analysis(
     """流式生成智能分析报告，用于 SSE 实时打字机展示。"""
     if not is_configured():
         fallback = template_analysis(
-            meta, indicators, risks, note="（当前未配置大语言模型 API Key，以下为规则引擎自动生成的报告。）"
+            meta,
+            indicators,
+            risks,
+            note="（当前未配置大语言模型 API Key，以下为规则引擎自动生成的报告。）",
+            perspective=perspective,
         )
         for i in range(0, len(fallback), 32):
             yield fallback[i:i + 32]
@@ -366,7 +405,41 @@ def verify_analysis_citations(
     }
 
 
-def template_analysis(meta: dict, indicators: List[dict], risks: List[dict], note: str = "") -> str:
+def template_analysis(meta: dict, indicators: List[dict], risks: List[dict], note: str = "", perspective: str = "investor") -> str:
+    if perspective == "plain":
+        imap = {r.get("key"): r.get("value") for r in indicators if isinstance(r, dict)}
+        name = meta.get("company_name") or "该公司"
+        roe = imap.get("roe")
+        nm = imap.get("net_margin")
+        ctp = imap.get("cash_to_profit")
+        dr = imap.get("debt_ratio")
+        high_r = [r for r in risks if isinstance(r, dict) and r.get("level") == "high"]
+        out = [f"# {name}（{meta.get('year') or ''}）小白大白话决策速读", ""]
+        if note:
+            out += [f"> {note}", ""]
+        out += ["## 一、普通人最关心的 3 个核心问题", ""]
+        if roe is not None:
+            out.append(f"- **赚钱能力**：股东每投入 100 元本钱，一年大约净赚 **{roe:.2f} 元**（ROE {roe:.2f}%，净利率 {f'{nm:.2f}%' if nm is not None else '—'}）。")
+        if ctp is not None:
+            out.append(f"- **现金含金量**：账面每赚 1 元净利润，实际收回 **{ctp:.2f} 元**真金白银（{'回款非常扎实' if ctp >= 0.9 else '部分利润仍在应收或存货中'}）。")
+        if dr is not None:
+            out.append(f"- **负债压力**：总家底里有 **{dr:.2f}%** 是借来的（{'债担较轻，安全性高' if dr <= 50 else '杠杆中等，需结合现金流观察' if dr <= 68 else '负债偏重，需警惕偿债压力'}）。")
+        out += ["", "## 二、买前排雷提示", ""]
+        if risks:
+            for r in risks[:5]:
+                out.append(f"- **{r.get('title', '')}**：{r.get('detail', '')}")
+        else:
+            out.append("- 规则引擎未扫描出明显异常财务风险信号。")
+        out += ["", "## 三、一句话决策参考", ""]
+        if high_r:
+            out.append(f"- 当前检出 **{len(high_r)} 项高危风险信号**，建议新手先谨慎观望、逐条核查上方排雷项，切忌盲目买入。")
+        elif roe is not None and roe >= 15 and (ctp is None or ctp >= 0.8):
+            out.append("- 基本面赚钱能力突出、现金流较扎实，属于质地较好的白马特征，可结合「估值与行业对比」页判断当前价格是否划算后再决定。")
+        else:
+            out.append("- 基本面表现中规中矩，建议多结合「盈利可持续性」与「多公司横向对比」挑选同行业更稳健的龙头标的。")
+        out += ["", "---", "*本解读基于公开财报量化规则生成，仅供学习与决策参考，不构成直接投资建议。*"]
+        return "\n".join(out)
+
     by_cat: Dict[str, List[dict]] = {}
     for row in indicators:
         if isinstance(row, dict):

@@ -17,7 +17,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import * as echarts from 'echarts/core'
-import { BarChart, LineChart, RadarChart, TreeChart } from 'echarts/charts'
+import { BarChart, LineChart, RadarChart, ScatterChart, TreeChart } from 'echarts/charts'
 import {
   GridComponent,
   LegendComponent,
@@ -32,6 +32,7 @@ echarts.use([
   BarChart,
   LineChart,
   RadarChart,
+  ScatterChart,
   TreeChart,
   GridComponent,
   LegendComponent,

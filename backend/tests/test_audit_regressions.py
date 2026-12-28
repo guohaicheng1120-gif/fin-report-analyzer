@@ -533,3 +533,69 @@ def test_3y_cagr_backfill_calc_detail_source_pages_and_altman_wc_caveat():
     )
     assert isinstance(val.get("sources"), list) and len(val["sources"]) >= 3
     assert "is_price_proxy" in val["history_5y"]
+
+
+def test_plain_perspective_and_enriched_dashboard_decision_metrics():
+    from app.llm.service import PERSPECTIVES, template_analysis
+    from app.schemas import ReanalyzeRequest
+
+    assert "plain" in PERSPECTIVES
+    req = ReanalyzeRequest(perspective="plain")
+    assert req.perspective == "plain"
+    plain_md = template_analysis(
+        {"company_name": "贵州茅台", "year": 2025},
+        [
+            {"key": "roe", "value": 34.4, "unit": "%", "name": "ROE", "category_name": "盈利能力"},
+            {"key": "net_margin", "value": 50.5, "unit": "%", "name": "净利率", "category_name": "盈利能力"},
+            {"key": "cash_to_profit", "value": 0.92, "unit": "倍", "name": "净现比", "category_name": "现金流质量"},
+            {"key": "debt_ratio", "value": 16.4, "unit": "%", "name": "资产负债率", "category_name": "偿债能力"},
+        ],
+        [],
+        perspective="plain",
+    )
+    assert "小白大白话" in plain_md and "34.40 元" in plain_md
+
+    with TestClient(app) as client:
+        username = f"dash_{uuid.uuid4().hex[:8]}"
+        tok = client.post("/api/auth/register", json={"username": username, "password": "password123"}).json()["access_token"]
+        hdr = {"Authorization": f"Bearer {tok}"}
+        db = SessionLocal()
+        try:
+            u = db.query(User).filter(User.username == username).first()
+            rep = Report(
+                user_id=u.id,
+                filename="600519_2025.pdf",
+                storage_key="dash_2025.pdf",
+                status="done",
+                company_name="贵州茅台",
+                stock_code="600519",
+                year=2025,
+                page_count=143,
+                financials={"currency": "CNY", "items": {"revenue": {"current": 1688e8}, "net_profit": {"current": 853e8}, "operating_cash_flow": {"current": 615e8}}},
+                indicators={
+                    "is_financial_company": False,
+                    "items": [
+                        {"key": "roe", "value": 34.4},
+                        {"key": "net_margin", "value": 50.5},
+                        {"key": "gross_margin", "value": 91.9},
+                        {"key": "debt_ratio", "value": 16.4},
+                        {"key": "cash_to_profit", "value": 0.72},
+                        {"key": "revenue_growth", "value": 12.1},
+                    ],
+                    "scores": {"solvency": 92, "profitability": 98, "operation": 70, "growth": 78, "cashflow": 75},
+                    "altman_z": {"applicable": True, "score": 14.3, "level": "safe"},
+                },
+                risks=[{"level": "low", "title": "提示风险", "detail": "细节"}],
+            )
+            db.add(rep)
+            db.commit()
+        finally:
+            db.close()
+
+        d = client.get("/api/companies/dashboard", headers=hdr)
+        assert d.status_code == 200
+        comp = d.json()["companies"][0]
+        assert comp["cash_to_profit"] == 0.72
+        assert comp["revenue_growth"] == 12.1
+        assert comp["altman_z_score"] == 14.3
+        assert comp["high_risk_count"] == 0

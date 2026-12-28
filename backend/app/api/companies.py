@@ -101,6 +101,11 @@ def company_dashboard(current_user: User = Depends(get_current_user), db: Sessio
         nm = ind_map.get("net_margin")
         gm = ind_map.get("gross_margin")
         dr = ind_map.get("debt_ratio")
+        ctp = ind_map.get("cash_to_profit")
+        rev_g = ind_map.get("revenue_growth")
+        np_g = ind_map.get("net_profit_growth")
+        cr = ind_map.get("current_ratio")
+        ic = ind_map.get("interest_coverage")
         if roe is not None:
             roes.append(roe)
         if nm is not None:
@@ -113,6 +118,9 @@ def company_dashboard(current_user: User = Depends(get_current_user), db: Sessio
         rev = rev_cur if rev_cur is not None else (fin.get("total_revenue") or {}).get("current")
         np_ = (fin.get("net_profit") or {}).get("current")
         ocf = (fin.get("operating_cash_flow") or {}).get("current")
+        altman = (r.indicators or {}).get("altman_z") or {}
+        risk_list = r.risks or []
+        high_r_cnt = sum(1 for x in risk_list if isinstance(x, dict) and x.get("level") == "high")
         company_cards.append({
             "report_id": r.id,
             "stock_code": r.stock_code or "—",
@@ -127,9 +135,18 @@ def company_dashboard(current_user: User = Depends(get_current_user), db: Sessio
             "net_margin": round(nm, 2) if nm is not None else None,
             "gross_margin": round(gm, 2) if gm is not None else None,
             "debt_ratio": round(dr, 2) if dr is not None else None,
+            "cash_to_profit": round(ctp, 2) if ctp is not None else None,
+            "revenue_growth": round(rev_g, 2) if rev_g is not None else None,
+            "net_profit_growth": round(np_g, 2) if np_g is not None else None,
+            "current_ratio": round(cr, 2) if cr is not None else None,
+            "interest_coverage": round(ic, 2) if ic is not None else None,
+            "altman_z_score": altman.get("score") if altman.get("applicable") else None,
+            "altman_z_level": altman.get("level") if altman.get("applicable") else None,
             "scores": (r.indicators or {}).get("scores", {}),
             "dupont": (r.indicators or {}).get("dupont"),
-            "risk_count": len(r.risks or []),
+            "risk_count": len(risk_list),
+            "high_risk_count": high_r_cnt,
+            "risk_titles": [x.get("title") for x in risk_list[:3] if isinstance(x, dict) and x.get("title")],
         })
 
     def _avg(vals):

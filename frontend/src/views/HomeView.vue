@@ -3,8 +3,117 @@
     <div v-if="error" class="alert alert-error">{{ error }}</div>
     <div v-if="notice" class="alert alert-info">{{ notice }}</div>
 
-    <!-- 顶部统计概览 -->
-    <div class="grid-4" style="margin-bottom:20px" v-if="stats">
+    <!-- 非专业模式：首页首屏直接呈现对应角色的决策工作台（切模式即刻大变身，专业模式保持 100% 原样） -->
+    <Transition name="soft-fade" mode="out-in">
+      <!-- 1. 小白选股决策台 -->
+      <div v-if="isRetail && homeDashCompanies.length" key="home-retail" class="card home-persona-card home-persona-retail">
+        <div class="card-title" style="flex-wrap:wrap">
+          <div>
+            <span style="font-size:16.5px">小白选股决策榜 · 一眼看懂谁能重点关注、谁要避坑</span>
+            <span class="muted" style="margin-left:8px;font-weight:400;font-size:12.5px">把 30 项专业指标翻译成红绿灯建议与「投 10 万」大白话</span>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <span class="badge badge-done">🟢 优选 {{ homeRetailSummary.green }} 家</span>
+            <span class="badge badge-medium">🟡 观察 {{ homeRetailSummary.yellow }} 家</span>
+            <span class="badge badge-high">🔴 避坑 {{ homeRetailSummary.red }} 家</span>
+          </div>
+        </div>
+        <div class="hp-grid">
+          <div v-for="c in homeRetailCards" :key="c.report_id" class="hp-card" :class="`hp-tier-${c._dec.tier}`">
+            <div class="hp-head">
+              <div>
+                <strong class="hp-name">{{ c.company_name }}</strong>
+                <code class="hp-code">{{ c.stock_code }}</code>
+              </div>
+              <span class="badge" :class="c._dec.badgeClass">{{ c._dec.lightLabel }}</span>
+            </div>
+            <div class="hp-action">{{ c._dec.actionTitle }}</div>
+            <ul class="hp-bullets">
+              <li>{{ c._dec.tenWanCards[0].headline }}</li>
+              <li>{{ c._dec.tenWanCards[1].headline }}</li>
+            </ul>
+            <div class="hp-foot">
+              <router-link :to="`/reports/${c.report_id}`" class="btn btn-primary btn-sm">看 10 万账本诊断 →</router-link>
+              <router-link
+                v-if="homeDashCompanies.length >= 2"
+                :to="{ path: '/compare', query: { ids: String(c.report_id) } }"
+                class="btn btn-sm"
+              >
+                和同行 PK
+              </router-link>
+            </div>
+          </div>
+        </div>
+        <div class="hp-foot-bar">
+          <span class="muted" style="font-size:11.5px">提示：仅基于公开财报量化规则，不构成直接买卖建议；点击顶部「大屏」可查看四象限选股气泡图。</span>
+          <router-link to="/dashboard" class="btn btn-sm">打开小白四象限选股图 →</router-link>
+        </div>
+      </div>
+
+      <!-- 2. 机构尽调寻标台 -->
+      <div v-else-if="isInvestor && homeDashCompanies.length" key="home-investor" class="card home-persona-card home-persona-investor">
+        <div class="card-title" style="flex-wrap:wrap">
+          <div>
+            <span style="font-size:16.5px">机构尽调寻标工作台 · 优先立项标的池</span>
+            <span class="muted" style="margin-left:8px;font-weight:400;font-size:12.5px">按盈利护城河、现金流质量与成长性自动排位</span>
+          </div>
+          <router-link to="/compare" class="btn btn-primary btn-sm">进入多标的横向尽调 →</router-link>
+        </div>
+        <div class="hp-grid">
+          <div v-for="(c, idx) in homeInvestorCards" :key="c.report_id" class="hp-card">
+            <div class="hp-head">
+              <div>
+                <span class="hp-rank">#{{ idx + 1 }}</span>
+                <strong class="hp-name">{{ c.company_name }}</strong>
+                <code class="hp-code">{{ c.stock_code }}</code>
+              </div>
+              <span class="badge" :class="c._inv.badgeClass">{{ c._inv.stageLabel }}</span>
+            </div>
+            <div class="hp-action">综合尽调匹配度 {{ c._inv.fit }} / 100 · {{ c.year || '最新' }}年报</div>
+            <ul class="hp-bullets">
+              <li>{{ c._inv.checklist[0].text }}</li>
+              <li>{{ c._inv.checklist[1].text }}</li>
+            </ul>
+            <div class="hp-foot">
+              <router-link :to="`/reports/${c.report_id}`" class="btn btn-primary btn-sm">进入尽调档案 →</router-link>
+              <router-link :to="{ path: '/compare', query: { ids: String(c.report_id) } }" class="btn btn-sm">同业对比</router-link>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 3. 信贷风控排雷台 -->
+      <div v-else-if="isRisk && homeDashCompanies.length" key="home-risk" class="card home-persona-card home-persona-risk">
+        <div class="card-title" style="flex-wrap:wrap">
+          <div>
+            <span style="font-size:16.5px">信贷风控排雷台 · 按风险暴露从高到低审查</span>
+            <span class="muted" style="margin-left:8px;font-weight:400;font-size:12.5px">高杠杆、低回款或触发预警的主体自动置顶提示</span>
+          </div>
+          <router-link to="/dashboard" class="btn btn-sm">查看风控四象限矩阵 →</router-link>
+        </div>
+        <div class="hp-grid">
+          <div v-for="c in homeRiskCards" :key="c.report_id" class="hp-card" :class="`hp-risk-${c._rk.riskTier}`">
+            <div class="hp-head">
+              <div>
+                <strong class="hp-name">{{ c.company_name }}</strong>
+                <code class="hp-code">{{ c.stock_code }}</code>
+              </div>
+              <span class="badge" :class="c._rk.badgeClass">{{ c._rk.verdict }}</span>
+            </div>
+            <ul class="hp-bullets">
+              <li>{{ c._rk.checklist[0].text }}</li>
+              <li>{{ c._rk.checklist[2].text }} · 异常信号 {{ c.risk_count }} 条</li>
+            </ul>
+            <div class="hp-foot">
+              <router-link :to="`/reports/${c.report_id}`" class="btn btn-primary btn-sm">进入授信核查 →</router-link>
+            </div>
+          </div>
+        </div>
+      </div>
+    </Transition>
+
+    <!-- 顶部统计概览（小白模式下隐藏偏工程的解析耗时卡片，聚焦资产池概况） -->
+    <div class="grid-4" style="margin-bottom:20px" v-if="stats && !isRetail">
       <div class="kpi-card kpi-accent-blue">
         <div class="kpi-label">已完成 / 已上传财报</div>
         <div class="kpi-value">{{ stats.done_reports }} <span class="muted" style="font-size:14px">/ {{ stats.total_reports }}</span></div>
@@ -596,6 +705,7 @@ import {
   deleteReport,
   fetchCninfoReports,
   fetchSecReports,
+  getDashboard,
   getReportStats,
   listCninfoAnnouncements,
   listReports,
@@ -606,10 +716,14 @@ import {
   uploadReport,
 } from '../api/client'
 import { fmtFileSize, fmtTime } from '../utils/format'
+import { useViewMode } from '../composables/useViewMode'
+import { evaluateInvestorDecision, evaluateRetailDecision, evaluateRiskDecision } from '../utils/decisionEngine'
 
 const route = useRoute()
 const router = useRouter()
+const { viewMode: appViewMode, isPro, isRetail, isInvestor, isRisk } = useViewMode()
 const reports = ref([])
+const homeDashCompanies = ref([])
 const initialLoading = ref(true)
 const stats = ref(null)
 const error = ref('')
@@ -1170,14 +1284,62 @@ function clearPollTimer() {
   }
 }
 
+const homeRetailCards = computed(() => {
+  const rankOrder = { green: 0, yellow: 1, red: 2 }
+  return homeDashCompanies.value
+    .map((c) => ({ ...c, _dec: evaluateRetailDecision(c) }))
+    .sort((a, b) => rankOrder[a._dec.tier] - rankOrder[b._dec.tier] || b._dec.overall - a._dec.overall)
+})
+
+const homeRetailSummary = computed(() => {
+  const list = homeRetailCards.value
+  return {
+    green: list.filter((x) => x._dec.tier === 'green').length,
+    yellow: list.filter((x) => x._dec.tier === 'yellow').length,
+    red: list.filter((x) => x._dec.tier === 'red').length,
+  }
+})
+
+const homeInvestorCards = computed(() =>
+  homeDashCompanies.value
+    .map((c) => ({ ...c, _inv: evaluateInvestorDecision(c) }))
+    .sort((a, b) => b._inv.fit - a._inv.fit)
+)
+
+const homeRiskCards = computed(() => {
+  const tierOrder = { high: 0, medium: 1, safe: 2 }
+  return homeDashCompanies.value
+    .map((c) => ({ ...c, _rk: evaluateRiskDecision(c) }))
+    .sort((a, b) => tierOrder[a._rk.riskTier] - tierOrder[b._rk.riskTier] || (b.high_risk_count || 0) - (a.high_risk_count || 0))
+})
+
+async function loadHomePersonaData() {
+  if (isPro.value) return
+  try {
+    const d = await getDashboard()
+    if (alive) homeDashCompanies.value = d?.companies || []
+  } catch {
+    // 忽略首页决策板附加拉取异常
+  }
+}
+
+watch(appViewMode, (m) => {
+  if (m !== 'pro' && !homeDashCompanies.value.length) {
+    loadHomePersonaData()
+  }
+})
+
 async function load() {
   const seq = ++loadSeq
   clearPollTimer()
   try {
-    const [list, st] = await Promise.all([listReports(), getReportStats()])
+    const reqs = [listReports(), getReportStats()]
+    if (!isPro.value) reqs.push(getDashboard().catch(() => null))
+    const [list, st, dashRes] = await Promise.all(reqs)
     if (!alive || seq !== loadSeq) return
     reports.value = list
     stats.value = st
+    if (dashRes?.companies) homeDashCompanies.value = dashRes.companies
     // 清理已不存在的选中项
     const validIds = new Set(list.map((r) => r.id))
     selectedIds.value = selectedIds.value.filter((id) => validIds.has(id))
@@ -1561,6 +1723,100 @@ onBeforeUnmount(() => {
   display: flex;
   gap: 8px;
   padding-top: 4px;
+}
+.home-persona-card {
+  border-width: 1px;
+  background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+}
+.home-persona-retail {
+  border-color: rgba(5, 150, 105, 0.24);
+}
+.home-persona-investor {
+  border-color: rgba(29, 78, 216, 0.22);
+}
+.home-persona-risk {
+  border-color: rgba(185, 28, 28, 0.22);
+}
+.hp-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 12px;
+}
+.hp-card {
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.hp-tier-green {
+  border-left: 3px solid #059669;
+}
+.hp-tier-yellow {
+  border-left: 3px solid #d97706;
+}
+.hp-tier-red,
+.hp-risk-high {
+  border-left: 3px solid #dc2626;
+}
+.hp-risk-medium {
+  border-left: 3px solid #d97706;
+}
+.hp-risk-safe {
+  border-left: 3px solid #059669;
+}
+.hp-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+.hp-rank {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--primary);
+  margin-right: 5px;
+}
+.hp-name {
+  font-size: 14.5px;
+  color: var(--text);
+}
+.hp-code {
+  margin-left: 5px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.hp-action {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+.hp-bullets {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 12.2px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+.hp-foot {
+  margin-top: auto;
+  padding-top: 6px;
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.hp-foot-bar {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 @media (max-width: 768px) {
   .cn-input,
