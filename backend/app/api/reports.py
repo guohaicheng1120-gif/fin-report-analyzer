@@ -11,7 +11,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Pa
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response, StreamingResponse
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer, load_only
 
 from ..analysis.business_profile import extract_business_profile
 from ..analysis.indicators import build_calc_detail, collect_indicator_pages, compute_altman_z
@@ -21,6 +21,7 @@ from ..database import SessionLocal, get_db
 from ..llm import retriever, service as llm
 from ..metrics import RAG_QUERIES
 from ..models import ChatMessageRecord, Report, TaskLog, TextChunk, User
+from ..parser.utils import currency_yi_unit
 from ..schemas import (
     BatchIdsRequest,
     ChatHistoryItem,
@@ -144,7 +145,21 @@ def list_task_logs(limit: int = 50, current_user: User = Depends(get_current_use
 
 @router.get("/stats", summary="当前用户财报统计概览")
 def report_stats(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    rows = db.query(Report).filter(Report.user_id == current_user.id).all()
+    rows = (
+        db.query(Report)
+        .options(
+            load_only(
+                Report.id,
+                Report.status,
+                Report.stock_code,
+                Report.parse_seconds,
+                Report.total_seconds,
+                Report.risks,
+            )
+        )
+        .filter(Report.user_id == current_user.id)
+        .all()
+    )
     done = [r for r in rows if r.status == "done"]
     parse_times = [r.parse_seconds for r in done if r.parse_seconds is not None]
     total_times = [r.total_seconds for r in done if r.total_seconds is not None]
@@ -171,7 +186,17 @@ def list_reports(
     db: Session = Depends(get_db),
 ):
     recover_stale_reports(db, stale_minutes=6, user_id=current_user.id)
-    query = db.query(Report).filter(Report.user_id == current_user.id)
+    query = (
+        db.query(Report)
+        .options(
+            defer(Report.financials),
+            defer(Report.indicators),
+            defer(Report.risks),
+            defer(Report.business_profile),
+            defer(Report.analysis),
+        )
+        .filter(Report.user_id == current_user.id)
+    )
     if stock_code:
         query = query.filter(Report.stock_code == stock_code)
     if status:
@@ -190,7 +215,18 @@ def batch_delete_reports(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    rows = db.query(Report).filter(Report.user_id == current_user.id, Report.id.in_(req.ids)).all()
+    rows = (
+        db.query(Report)
+        .options(
+            defer(Report.financials),
+            defer(Report.indicators),
+            defer(Report.risks),
+            defer(Report.business_profile),
+            defer(Report.analysis),
+        )
+        .filter(Report.user_id == current_user.id, Report.id.in_(req.ids))
+        .all()
+    )
     storage = get_storage()
     deleted = 0
     for report in rows:
@@ -218,7 +254,18 @@ def batch_reprocess_reports(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    rows = db.query(Report).filter(Report.user_id == current_user.id, Report.id.in_(req.ids)).all()
+    rows = (
+        db.query(Report)
+        .options(
+            defer(Report.financials),
+            defer(Report.indicators),
+            defer(Report.risks),
+            defer(Report.business_profile),
+            defer(Report.analysis),
+        )
+        .filter(Report.user_id == current_user.id, Report.id.in_(req.ids))
+        .all()
+    )
     count = 0
     for report in rows:
         stale = report.updated_at and (datetime.now() - report.updated_at) > timedelta(minutes=5)
@@ -244,7 +291,18 @@ def batch_reanalyze_reports(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    rows = db.query(Report).filter(Report.user_id == current_user.id, Report.id.in_(req.ids), Report.status == "done").all()
+    rows = (
+        db.query(Report)
+        .options(
+            defer(Report.financials),
+            defer(Report.indicators),
+            defer(Report.risks),
+            defer(Report.business_profile),
+            defer(Report.analysis),
+        )
+        .filter(Report.user_id == current_user.id, Report.id.in_(req.ids), Report.status == "done")
+        .all()
+    )
     count = 0
     for report in rows:
         report.status, report.progress = "processing", "等待重新生成分析报告"
@@ -264,10 +322,7 @@ def get_report(report_id: int, current_user: User = Depends(get_current_user), d
         cur, prev = split_periods(items)
         is_fin = bool(detail.indicators.get("is_financial_company"))
         currency = (detail.financials.get("currency") or "CNY").upper()
-        u_yi = {
-            "CNY": "亿元", "USD": "亿美元", "HKD": "亿港元", "EUR": "亿欧元",
-            "TWD": "亿新台币", "JPY": "亿日元", "GBP": "亿英镑", "DKK": "亿丹麦克朗",
-        }.get(currency, f"亿{currency}")
+        u_yi = currency_yi_unit(currency)
 
         ind_copy = dict(detail.indicators)
         rows = list(ind_copy.get("items") or [])
@@ -795,7 +850,7 @@ def export_csv(report_id: int, current_user: User = Depends(get_current_user), d
     writer.writerow(["模块", "类别", "项目名称", "本期数值", "上期数值", "单位/说明"])
     st_names = {"balance": "资产负债表", "income": "利润表", "cashflow": "现金流量表"}
     cur_code = ((report.financials or {}).get("currency") or "CNY").upper()
-    yi_unit = llm._CUR_UNIT.get(cur_code, ("亿元", "万元", "元"))[0]
+    yi_unit = currency_yi_unit(cur_code)
     for item in (report.financials.get("items") or {}).values():
         cur = round(item["current"] / 1e8, 4) if item.get("current") is not None else ""
         prev = round(item["previous"] / 1e8, 4) if item.get("previous") is not None else ""

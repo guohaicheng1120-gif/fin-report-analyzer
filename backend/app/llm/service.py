@@ -11,6 +11,7 @@ from typing import Dict, List, Optional
 
 from ..config import settings
 from ..parser.items import ITEM_BY_KEY
+from ..parser.utils import CURRENCY_UNITS, currency_unit_tuple
 
 logger = logging.getLogger(__name__)
 _CLIENT_LOCK = threading.Lock()
@@ -54,23 +55,13 @@ def chat(messages: List[dict], temperature: float = 0.3, max_tokens: int = 2500)
 # ---------------------------------------------------------------------------
 # 数据格式化
 # ---------------------------------------------------------------------------
-_CUR_UNIT = {
-    "CNY": ("亿元", "万元", "元"),
-    "USD": ("亿美元", "万美元", "美元"),
-    "HKD": ("亿港元", "万港元", "港元"),
-    "EUR": ("亿欧元", "万欧元", "欧元"),
-    "TWD": ("亿新台币", "万新台币", "新台币"),
-    "JPY": ("亿日元", "万日元", "日元"),
-    "GBP": ("亿英镑", "万英镑", "英镑"),
-    "DKK": ("亿丹麦克朗", "万丹麦克朗", "丹麦克朗"),
-}
+_CUR_UNIT = CURRENCY_UNITS
 
 
 def fmt_amount(v: Optional[float], currency: str = "CNY") -> str:
     if v is None:
         return "—"
-    cur = (currency or "CNY").upper()
-    u_yi, u_wan, u_base = _CUR_UNIT.get(cur, (f"亿{cur}", f"万{cur}", cur))
+    u_yi, u_wan, u_base = currency_unit_tuple(currency)
     if abs(v) >= 1e8:
         return f"{v / 1e8:.2f}{u_yi}"
     if abs(v) >= 1e4:

@@ -178,7 +178,7 @@
                 <button type="button" class="btn btn-primary btn-sm" @click="switchTab('business')">看产业链与关联方</button>
               </div>
             </div>
-            <p class="persona-brief-lead">{{ investorBrief.moatSummary }}</p>
+            <p class="persona-brief-lead">{{ investorMoatSummary }}</p>
             <div class="persona-brief-grid">
               <div v-for="chk in investorDecision.checklist" :key="chk.label" class="persona-brief-box">
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
@@ -284,7 +284,7 @@
                 </span>
               </div>
               <div class="decision-verdict">
-                {{ riskBrief.ocfLine }}
+                {{ riskOcfLine }}
               </div>
               <div class="decision-sub">
                 资产负债率 {{ fmtNum(indVal('debt_ratio'), '%') }} · 查看偿债与现金流指标 →
@@ -1434,102 +1434,18 @@ function onStartPlainAi() {
   onStartStreamReanalyze()
 }
 
-const retailBrief = computed(() => {
-  const roe = indVal('roe')
-  const nm = indVal('net_margin')
-  const ctp = indVal('cash_to_profit')
-  const dr = indVal('debt_ratio')
-  const riskList = risks.value || []
-  const highCnt = riskList.filter((r) => r.level === 'high').length
-
-  const profitText =
-    roe == null
-      ? '暂缺 ROE 数据，建议结合利润表查看。'
-      : roe >= 15
-        ? `很会赚钱：净资产收益率 ${fmtNum(roe, '%')}（净利率 ${fmtNum(nm, '%')}），属于高盈利水平。`
-        : roe >= 8
-          ? `赚钱稳健：净资产收益率 ${fmtNum(roe, '%')}（净利率 ${fmtNum(nm, '%')}），处于行业中等偏上。`
-          : `盈利偏弱：净资产收益率 ${fmtNum(roe, '%')}（净利率 ${fmtNum(nm, '%')}），需关注增长拐点。`
-
-  const cashText =
-    ctp == null
-      ? '经营现金流数据待补充。'
-      : ctp >= 1
-        ? `真金白银落袋：净现比 ${fmtNum(ctp, ' 倍')}，赚到的利润大多变成了真实回款。`
-        : ctp >= 0.6
-          ? `回款尚可：净现比 ${fmtNum(ctp, ' 倍')}，部分利润体现在应收或存货里。`
-          : `现金偏紧：净现比仅 ${fmtNum(ctp, ' 倍')}，需留意账面利润与实际回款的差距。`
-
-  const debtText = isFinancialCompany.value
-    ? '金融类企业天然高杠杆，需重点看核心资本充足率而非普通负债率。'
-    : dr == null
-      ? '负债率数据待补充。'
-      : dr <= 45
-        ? `财务很宽松：资产负债率仅 ${fmtNum(dr, '%')}，债务压力很小。`
-        : dr <= 65
-          ? `杠杆适中：资产负债率 ${fmtNum(dr, '%')}，处于正常经营区间。`
-          : `债担偏重：资产负债率达 ${fmtNum(dr, '%')}，需结合现金流关注偿债节奏。`
-
-  const riskText =
-    riskList.length === 0
-      ? '未检出明显财务异常规则，整体较为干净。'
-      : highCnt > 0
-        ? `触发 ${riskList.length} 条风险提示（含 ${highCnt} 条高风险），建议先看下方风险清单排雷。`
-        : `触发 ${riskList.length} 条中低风险提示，无高危红灯。`
-
-  let verdictTag = '黄灯 · 中性观察'
-  let badgeClass = 'badge-low'
-  if (highCnt > 0 || (roe != null && roe < 5)) {
-    verdictTag = '红灯 · 谨慎排雷'
-    badgeClass = 'badge-high'
-  } else if ((roe ?? 0) >= 15 && (ctp ?? 1) >= 0.8) {
-    verdictTag = '绿灯 · 基本面扎实'
-    badgeClass = 'badge-done'
-  }
-  return { profitText, cashText, debtText, riskText, verdictTag, badgeClass }
-})
-
-const investorBrief = computed(() => {
-  const roe = indVal('roe')
-  const gm = indVal('gross_margin')
-  const nm = indVal('net_margin')
+const investorMoatSummary = computed(() => {
   const bp = businessProfile.value
-  const moatSummary =
+  return (
     bp?.summary ||
     bp?.business_model ||
     `${report.value?.company_name || ''} 尚未提取主营业务画像，可点击「看产业链与关联方」一键生成商业模式与上下游图谱。`
-  const marginLine = `毛利率 ${fmtNum(gm, '%')} · 净利率 ${fmtNum(nm, '%')} · ROE ${fmtNum(roe, '%')}`
-  const susLine = sustainability.value
-    ? `${sustainability.value.score}/100（${sustainability.value.verdict}）`
-    : '点击「盈利可持续性」查看 3~5 年盈利质量与现金匹配度'
-  const valLine = valuation.value?.assessment
-    ? `${valuation.value.assessment.rating}（PE ${fmtNum(valuation.value.metrics?.pe_ttm, 'x')} · 近5年 ${fmtNum(valuation.value.assessment.hist_percentile, '%')} 分位）`
-    : '点击「估值与行业对比」拉取实时估值与 DCF 安全边际'
-  const relCnt = bp?.related_parties?.length ?? 0
-  const prodCnt = bp?.products?.length ?? 0
-  const relLine = bp ? `已识别 ${prodCnt} 类主营产品与 ${relCnt} 项关联方线索，可点原文页码溯源核查。` : '等待提取主营产品、上下游与关联交易线索。'
-  return { moatSummary, marginLine, susLine, valLine, relLine }
+  )
 })
 
-const riskBrief = computed(() => {
-  const dr = indVal('debt_ratio')
-  const cr = indVal('current_ratio')
-  const ic = indVal('interest_coverage')
+const riskOcfLine = computed(() => {
   const ctp = indVal('cash_to_profit')
-  const riskList = risks.value || []
-  const highCnt = riskList.filter((r) => r.level === 'high').length
-  const medCnt = riskList.filter((r) => r.level === 'medium').length
-
-  return {
-    debtLine: isFinancialCompany.value
-      ? `金融主体（负债率 ${fmtNum(dr, '%')} 不作为风险判据）`
-      : `${fmtNum(dr, '%')}（${dr != null && dr > 70 ? '杠杆偏高' : dr != null && dr <= 50 ? '杠杆安全' : '杠杆可控'}）`,
-    liqLine: isFinancialCompany.value
-      ? '金融企业不适用流动比率'
-      : `流动比率 ${fmtNum(cr, ' 倍')} · 利息保障 ${fmtNum(ic, ' 倍')}`,
-    ocfLine: `净利润现金含量 ${fmtNum(ctp, ' 倍')}（${ctp != null && ctp >= 0.8 ? '造血覆盖良好' : '建议核查经营现金流'}）`,
-    alertLine: `共 ${riskList.length} 条（高风险 ${highCnt} · 中风险 ${medCnt}），请重点复核风险明细与关联方往来。`,
-  }
+  return `净利润现金含量 ${fmtNum(ctp, ' 倍')}（${ctp != null && ctp >= 0.8 ? '造血覆盖良好' : '建议核查经营现金流'}）`
 })
 
 const categoryFilters = [

@@ -9,7 +9,7 @@ import logging
 import re
 import threading
 from collections import OrderedDict
-from typing import List, Optional, Tuple
+from typing import List, Tuple
 
 import jieba
 import pdfplumber
@@ -27,7 +27,7 @@ _GENERIC_STOPWORDS = {
     "管理", "信息", "中国", "国家", "发展", "经营", "年度", "报告", "本期", "上期",
 }
 
-_CACHE_SIZE = 24
+_CACHE_SIZE = 12
 _CACHE: "OrderedDict[Tuple[str, int, str], dict]" = OrderedDict()
 _LOCK = threading.Lock()
 

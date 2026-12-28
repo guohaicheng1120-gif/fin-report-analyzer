@@ -36,7 +36,7 @@ _US_INDUSTRY_BASKETS: List[Tuple[str, List[str]]] = [
 _CACHE: "OrderedDict[str, Tuple[float, dict]]" = OrderedDict()
 _CACHE_LOCK = threading.Lock()
 _CACHE_TTL = 1800  # 30 分钟
-_CACHE_MAX = 128
+_CACHE_MAX = 48
 _CODE_SAFE_RE = re.compile(r"^[A-Za-z0-9._\-]{1,16}$")
 
 

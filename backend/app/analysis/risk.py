@@ -1,6 +1,8 @@
 """基于规则的财务风险识别（不依赖大模型，保证系统在无 API Key 时也能给出风险提示）。"""
 from typing import Dict, List, Optional
 
+from ..parser.utils import currency_yi_unit
+
 Values = Dict[str, Optional[float]]
 
 
@@ -11,18 +13,6 @@ def _g(c: Values, p: Values, key: str) -> Optional[float]:
     return (a - b) / abs(b) * 100
 
 
-_CUR_YI = {
-    "CNY": "亿元",
-    "USD": "亿美元",
-    "HKD": "亿港元",
-    "EUR": "亿欧元",
-    "TWD": "亿新台币",
-    "JPY": "亿日元",
-    "GBP": "亿英镑",
-    "DKK": "亿丹麦克朗",
-}
-
-
 def detect_risks(
     cur: Values,
     prev: Values,
@@ -31,8 +21,7 @@ def detect_risks(
     currency: str = "CNY",
 ) -> List[dict]:
     risks: List[dict] = []
-    cur_code = (currency or "CNY").upper()
-    u_yi = _CUR_YI.get(cur_code, f"亿{cur_code}")
+    u_yi = currency_yi_unit(currency)
 
     def add(level: str, category: str, title: str, detail: str):
         risks.append({"level": level, "category": category, "title": title, "detail": detail})

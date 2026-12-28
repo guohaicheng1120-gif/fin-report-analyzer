@@ -63,6 +63,10 @@ jobs:
           tar --exclude='.git' \
               --exclude='.github' \
               --exclude='backend/samples/*.pdf' \
+              --exclude='backend/tests' \
+              --exclude='backend/data' \
+              --exclude='backend/.venv' \
+              --exclude='**/__pycache__' \
               --exclude='frontend/node_modules' \
               -czf release.tar.gz \
               backend frontend/dist frontend/Dockerfile.prebuilt deploy docker-compose.yml .env.example
@@ -96,13 +100,20 @@ jobs:
             docker compose ps
             PORT=$(grep -E '^HTTP_PORT=' .env 2>/dev/null | cut -d= -f2 | tr -d '\r' || true)
             PORT=${PORT:-80}
+            HEALTH_OK=0
             for i in $(seq 1 15); do
               if curl -fsS "http://127.0.0.1:${PORT}/api/health" >/dev/null 2>&1; then
-                echo "Health check passed!"
-                exit 0
+                HEALTH_OK=1
+                break
               fi
               sleep 2
             done
+            if [ "${HEALTH_OK}" -eq 1 ]; then
+              echo "Health check passed!"
+              docker image prune -f >/dev/null 2>&1 || true
+              docker builder prune --filter "until=24h" -f >/dev/null 2>&1 || true
+              exit 0
+            fi
             echo "Health check failed!" >&2
             docker compose logs --tail 30 backend frontend
             exit 1

@@ -2,7 +2,7 @@
 import html
 import re
 from datetime import datetime
-from typing import Any, Dict, List
+from typing import Any, List
 
 from ..llm import service as llm
 from ..models import Report

@@ -222,7 +222,7 @@ _TICKER_TTL = 24 * 3600
 
 _FACTS_LOCK = threading.Lock()
 _FACTS_CACHE: Dict[str, Tuple[float, dict]] = {}
-_FACTS_TTL = 1800
+_FACTS_TTL = 900
 
 
 _CIK_RE = re.compile(r"^\d{1,10}$")
@@ -421,7 +421,7 @@ def _get_company_facts(cik10: str) -> dict:
         data = resp.json() or {}
     with _FACTS_LOCK:
         # 限制单进程缓存上限，防止多 prefork Celery worker 缓存过大导致 OOM
-        if len(_FACTS_CACHE) >= 5:
+        if len(_FACTS_CACHE) >= 2:
             oldest = min(_FACTS_CACHE.items(), key=lambda kv: kv[1][0])[0]
             _FACTS_CACHE.pop(oldest, None)
         _FACTS_CACHE[cik10] = (now, data)

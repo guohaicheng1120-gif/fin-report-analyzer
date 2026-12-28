@@ -7,6 +7,8 @@ import math
 import re
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
+from ..parser.utils import currency_yi_unit
+
 Values = Dict[str, Optional[float]]
 
 CATEGORIES = {
@@ -187,10 +189,6 @@ INDICATORS: List[Indicator] = [
 INDICATOR_BY_KEY = {i.key: i for i in INDICATORS}
 
 # 银行 / 保险 / 证券等金融企业不适用的非金融类财务指标（支持中英文）
-FINANCIAL_KEYWORDS = (
-    "银行", "证券", "保险", "信托", "期货", "人寿", "财险", "金融控股",
-    "bank", "bancorp", "jpmorgan", "goldman", "morgan stanley", "citigroup", "wells fargo", "insurance", "financial",
-)
 FINANCIAL_NA_KEYS = {
     "current_ratio",
     "quick_ratio",
@@ -244,24 +242,13 @@ def compute_indicators(cur: Values, prev: Optional[Values] = None) -> Dict[str, 
     return {ind.key: _safe(ind.func, cur, prev) for ind in INDICATORS}
 
 
-_FCF_CURRENCY_UNIT = {
-    "CNY": "亿元",
-    "USD": "亿美元",
-    "HKD": "亿港元",
-    "EUR": "亿欧元",
-    "TWD": "亿新台币",
-    "JPY": "亿日元",
-    "GBP": "亿英镑",
-    "DKK": "亿丹麦克朗",
-}
-
-
 _INDICATOR_SOURCE_ITEMS: Dict[str, Tuple[str, ...]] = {
     "roe": ("parent_net_profit", "net_profit", "parent_equity", "total_equity"),
     "roa": ("net_profit", "total_assets"),
     "gross_margin": ("revenue", "operating_cost"),
     "net_margin": ("net_profit", "revenue"),
     "operating_margin": ("operating_profit", "revenue"),
+    "expense_ratio": ("selling_expense", "admin_expense", "rd_expense", "finance_expense", "revenue"),
     "period_expense_ratio": ("selling_expense", "admin_expense", "rd_expense", "finance_expense", "revenue"),
     "rd_ratio": ("rd_expense", "revenue"),
     "revenue_growth": ("revenue",),
@@ -317,7 +304,7 @@ def build_calc_detail(key: str, cur: Values, prev: Values, val: Optional[float],
         return f"{f(cur.get('net_profit'))} ÷ {f(rev)} × 100% = {val:.2f}%"
     if key == "operating_margin":
         return f"{f(cur.get('operating_profit'))} ÷ {f(rev)} × 100% = {val:.2f}%"
-    if key == "period_expense_ratio":
+    if key in ("expense_ratio", "period_expense_ratio"):
         exp = sum(cur.get(k) or 0 for k in ("selling_expense", "admin_expense", "rd_expense", "finance_expense"))
         return f"四项期间费用合计 {f(exp)} ÷ {f(rev)} × 100% = {val:.2f}%"
     if key == "rd_ratio":
@@ -413,8 +400,7 @@ def build_indicator_table(
     """生成本期与上期的指标对比表；若为金融企业，对不适用的非金融指标标注“金融业不适用”。"""
     now = compute_indicators(cur, prev)
     before = compute_indicators(prev, {})
-    cur_code = (currency or "CNY").upper()
-    fcf_unit = _FCF_CURRENCY_UNIT.get(cur_code, f"亿{cur_code}")
+    fcf_unit = currency_yi_unit(currency)
     rows = []
     for ind in INDICATORS:
         na = is_financial and (ind.key in FINANCIAL_NA_KEYS)

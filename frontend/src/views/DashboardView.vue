@@ -588,12 +588,6 @@ const investorMandates = [
   { key: 'safe_value', label: '稳健现金流' },
 ]
 
-function avgFiveScores(c) {
-  const s = c?.scores || {}
-  const vals = [s.solvency, s.profitability, s.operation, s.growth, s.cashflow].filter((v) => typeof v === 'number')
-  return vals.length ? Math.round(vals.reduce((a, b) => a + b, 0) / vals.length) : 60
-}
-
 const retailRanked = computed(() => {
   const list = dash.value?.companies || []
   const filtered = list.filter((c) => {

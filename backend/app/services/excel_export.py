@@ -8,17 +8,7 @@ from openpyxl.utils import get_column_letter
 
 from ..llm import service as llm
 from ..models import Report
-
-_CUR_YI_MAP = {
-    "CNY": "亿元",
-    "USD": "亿美元",
-    "HKD": "亿港元",
-    "EUR": "亿欧元",
-    "TWD": "亿新台币",
-    "JPY": "亿日元",
-    "GBP": "亿英镑",
-    "DKK": "亿丹麦克朗",
-}
+from ..parser.utils import currency_yi_unit
 
 _HEADER_FILL = PatternFill("solid", fgColor="1E3A8A")
 _SUBHEADER_FILL = PatternFill("solid", fgColor="EFF6FF")
@@ -85,7 +75,7 @@ def build_report_xlsx(report: Report) -> bytes:
 
     wb = Workbook()
     currency = ((report.financials or {}).get("currency") or "CNY").upper()
-    yi_unit = _CUR_YI_MAP.get(currency, f"亿{currency}")
+    yi_unit = currency_yi_unit(currency)
 
     # ------------------------------------------------------------------
     # Sheet 1: 概览与风险

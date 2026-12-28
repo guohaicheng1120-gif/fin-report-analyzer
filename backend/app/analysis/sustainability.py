@@ -1,7 +1,8 @@
 """盈利可持续性判定引擎：基于最近 3 个及以上年度的营收、净利润、经营现金流趋势与匹配度给出可核查判定。"""
 from statistics import pstdev
-from typing import Dict, List, Optional
+from typing import Dict, Optional
 
+from ..parser.utils import currency_yi_unit
 from .indicators import compute_cagr, compute_indicators
 
 
@@ -13,18 +14,6 @@ def _growth(cur: Optional[float], prev: Optional[float]) -> Optional[float]:
     if cur is None or prev is None or prev == 0:
         return None
     return round((cur - prev) / abs(prev) * 100, 2)
-
-
-_CUR_YI = {
-    "CNY": "亿元",
-    "USD": "亿美元",
-    "HKD": "亿港元",
-    "EUR": "亿欧元",
-    "TWD": "亿新台币",
-    "JPY": "亿日元",
-    "GBP": "亿英镑",
-    "DKK": "亿丹麦克朗",
-}
 
 
 def evaluate_sustainability(
@@ -42,7 +31,7 @@ def evaluate_sustainability(
     """
     citations = citations or {}
     currency_norm = (currency or "CNY").upper()
-    u_yi = _CUR_YI.get(currency_norm, f"亿{currency_norm}")
+    u_yi = currency_yi_unit(currency_norm)
     years = sorted(merged_by_year)
     recent_years = years[-5:]  # 最多取最近 5 年
 

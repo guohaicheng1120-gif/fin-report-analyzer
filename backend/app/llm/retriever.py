@@ -107,7 +107,7 @@ def chunk_pages(pages: List[str], size: int = 500, overlap: int = 80) -> List[Tu
 # ---------------------------------------------------------------------------
 _EMBED_CACHE: "OrderedDict[str, List[float]]" = OrderedDict()
 _EMBED_LOCK = threading.Lock()
-_EMBED_CACHE_MAX = 1500
+_EMBED_CACHE_MAX = 600
 _EMBED_BATCH_SIZE = 10
 _EMBED_CLIENT = None
 _EMBED_CLIENT_SIG = None
@@ -262,7 +262,7 @@ class Retriever:
 _cache: "OrderedDict[int, Tuple[str, Retriever]]" = OrderedDict()
 _gen: Dict[int, int] = {}
 _lock = threading.Lock()
-_CACHE_SIZE = 16
+_CACHE_SIZE = 8
 
 
 def get_retriever(
@@ -300,7 +300,7 @@ def search_multi_reports(
     """跨多份财报联合检索：保证每份选中财报至少贡献 Top 片段并附带公司/年份/页码元数据。"""
     per_report_hits: List[List[dict]] = []
     for entry in report_entries:
-        ret = get_retriever(entry["report_id"], entry["loader"])
+        ret = get_retriever(entry["report_id"], entry["loader"], version=entry.get("version", ""))
         hits = ret.search(query, k=k_per_report, use_hybrid=True)
         enriched = []
         for h in hits:

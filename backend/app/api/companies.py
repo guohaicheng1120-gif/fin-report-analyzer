@@ -5,7 +5,7 @@ from typing import Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response, StreamingResponse
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from ..analysis.indicators import INDICATORS, compute_cagr, compute_indicators
 from ..analysis.sustainability import evaluate_sustainability
@@ -16,6 +16,7 @@ from ..llm import retriever, service as llm
 from ..metrics import RAG_QUERIES
 from ..models import Report, TextChunk, User
 from ..parser.items import ITEM_BY_KEY
+from ..parser.utils import currency_yi_unit
 from ..schemas import CompanyBrief, CompareChatRequest
 from ..services.excel_export import build_compare_xlsx
 
@@ -30,20 +31,20 @@ TREND_ITEMS = [
 @router.get("", response_model=List[CompanyBrief], summary="已分析的公司列表")
 def list_companies(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     rows = (
-        db.query(Report)
+        db.query(Report.stock_code, Report.company_name, Report.year)
         .filter(Report.user_id == current_user.id, Report.status == "done", Report.stock_code.isnot(None))
         .order_by(Report.year)
         .all()
     )
     groups: Dict[str, CompanyBrief] = {}
-    for r in rows:
-        g = groups.get(r.stock_code)
+    for code, cname, yr in rows:
+        g = groups.get(code)
         if g is None:
-            g = groups[r.stock_code] = CompanyBrief(stock_code=r.stock_code, company_name=r.company_name, years=[], report_count=0)
-        if r.year and r.year not in g.years:
-            g.years.append(r.year)
+            g = groups[code] = CompanyBrief(stock_code=code, company_name=cname, years=[], report_count=0)
+        if yr and yr not in g.years:
+            g.years.append(yr)
         g.report_count += 1
-        g.company_name = r.company_name or g.company_name
+        g.company_name = cname or g.company_name
     return list(groups.values())
 
 
@@ -74,6 +75,7 @@ def merge_yearly_values(reports: List[Report]) -> Dict[int, Dict[str, Optional[f
 def company_dashboard(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     reports = (
         db.query(Report)
+        .options(defer(Report.analysis), defer(Report.business_profile))
         .filter(Report.user_id == current_user.id, Report.status == "done")
         .order_by(Report.year, Report.id)
         .all()
@@ -204,6 +206,7 @@ def compare_reports(
 
     reports = (
         db.query(Report)
+        .options(defer(Report.analysis), defer(Report.business_profile))
         .filter(Report.user_id == current_user.id, Report.id.in_(ids), Report.status == "done")
         .all()
     )
@@ -262,6 +265,7 @@ def export_compare_xlsx(
         raise HTTPException(status_code=400, detail="请选择 2~5 份不同的已完成财报进行导出")
     reports = (
         db.query(Report)
+        .options(defer(Report.analysis), defer(Report.business_profile))
         .filter(Report.user_id == current_user.id, Report.id.in_(ids), Report.status == "done")
         .all()
     )
@@ -366,6 +370,7 @@ def merge_yearly_values_with_citations(reports: List[Report]):
 def company_sustainability(stock_code: str, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     reports = (
         db.query(Report)
+        .options(defer(Report.analysis), defer(Report.business_profile), defer(Report.risks))
         .filter(Report.user_id == current_user.id, Report.stock_code == stock_code, Report.status == "done")
         .order_by(Report.year, Report.id)
         .all()
@@ -399,6 +404,7 @@ def company_valuation(
         raise HTTPException(status_code=400, detail="非法的股票代码格式")
     reports = (
         db.query(Report)
+        .options(defer(Report.analysis), defer(Report.business_profile), defer(Report.risks))
         .filter(Report.user_id == current_user.id, Report.stock_code == stock_code, Report.status == "done")
         .order_by(Report.year, Report.id)
         .all()
@@ -445,6 +451,7 @@ def company_valuation(
 def company_trend(stock_code: str, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     reports = (
         db.query(Report)
+        .options(defer(Report.analysis), defer(Report.business_profile), defer(Report.risks))
         .filter(Report.user_id == current_user.id, Report.stock_code == stock_code, Report.status == "done")
         .order_by(Report.year, Report.id)
         .all()
@@ -469,7 +476,7 @@ def company_trend(stock_code: str, current_user: User = Depends(get_current_user
         for k, v in values.items():
             indicator_series[k].append(v)
     trend_currency = ((reports[-1].financials or {}).get("currency") or "CNY").upper()
-    fcf_yi_unit = llm._CUR_UNIT.get(trend_currency, (f"亿{trend_currency}", f"万{trend_currency}", trend_currency))[0]
+    fcf_yi_unit = currency_yi_unit(trend_currency)
     return {
         "stock_code": stock_code,
         "company_name": reports[-1].company_name,

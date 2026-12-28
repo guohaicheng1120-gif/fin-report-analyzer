@@ -10,9 +10,11 @@ from datetime import datetime, timedelta
 from typing import Dict, List, Optional
 
 from sqlalchemy.exc import OperationalError
+from sqlalchemy.orm import defer, load_only
 
 from ..analysis.business_profile import extract_business_profile
 from ..analysis.indicators import (
+    build_calc_detail,
     build_indicator_table,
     compute_altman_z,
     compute_cagr,
@@ -36,6 +38,7 @@ from ..models import Report, TaskLog, TextChunk
 from ..parser.financial_extractor import apply_llm_values, extract_financials
 from ..parser.items import CORE_KEYS
 from ..parser.pdf_reader import parse_document
+from ..parser.utils import currency_yi_unit
 from ..storage import get_storage
 from .task_log import record_log
 
@@ -198,11 +201,13 @@ def lookup_3y_cagr(db, report: Report, cur_values: Dict[str, dict]) -> dict:
     target_year = report.year - 3
     peers = (
         db.query(Report)
+        .options(load_only(Report.id, Report.year, Report.financials))
         .filter(
             Report.user_id == report.user_id,
             Report.stock_code == report.stock_code,
             Report.status == "done",
             Report.id != report.id,
+            Report.year.in_([target_year, target_year + 1]),
         )
         .all()
     )
@@ -231,10 +236,6 @@ def lookup_3y_cagr(db, report: Report, cur_values: Dict[str, dict]) -> dict:
     }
 
 
-def _lookup_3y_cagr(db, report: Report, cur_values: Dict[str, dict]) -> dict:
-    return lookup_3y_cagr(db, report, cur_values)
-
-
 def backfill_peer_3y_cagr(db, report: Report) -> None:
     """当较早年份年报解析完成后，自动为同公司 2~3 年后的已解析年报回填三年复合增速(CAGR)。"""
     if not report.stock_code or not report.year:
@@ -242,6 +243,7 @@ def backfill_peer_3y_cagr(db, report: Report) -> None:
     try:
         newer = (
             db.query(Report)
+            .options(defer(Report.analysis), defer(Report.business_profile), defer(Report.risks))
             .filter(
                 Report.user_id == report.user_id,
                 Report.stock_code == report.stock_code,
@@ -268,12 +270,7 @@ def backfill_peer_3y_cagr(db, report: Report) -> None:
                 continue
             cur_map, prev_map = split_periods(fin_items)
             cur_map.update(extra)
-            currency = (nr.financials or {}).get("currency") or "CNY"
-            u_yi = {
-                "CNY": "亿元", "USD": "亿美元", "HKD": "亿港元", "EUR": "亿欧元",
-                "TWD": "亿新台币", "JPY": "亿日元", "GBP": "亿英镑", "DKK": "亿丹麦克朗",
-            }.get(currency.upper(), f"亿{currency.upper()}")
-            from ..analysis.indicators import build_calc_detail
+            u_yi = currency_yi_unit((nr.financials or {}).get("currency") or "CNY")
 
             new_rows = []
             for r in rows:
@@ -318,6 +315,49 @@ def collect_excerpts(chunks: List[tuple], limit_chars: int = 3200) -> List[dict]
             if total >= limit_chars:
                 return out
     return out
+
+
+def _run_ai_parallel(
+    meta: dict,
+    fin_items: Dict[str, dict],
+    ind_items: List[dict],
+    risks: List[dict],
+    chunks: List[tuple],
+    label: str = "",
+):
+    """并发调用大模型生成业务画像与智能分析报告，使总 AI 阶段耗时减半。"""
+    excerpts = collect_excerpts(chunks, limit_chars=2800)
+
+    def _run_biz():
+        t_llm = time.time()
+        try:
+            res = extract_business_profile(meta, chunks)
+            LLM_CALLS.labels(task="business_profile", status="success").inc()
+            LLM_DURATION.labels(task="business_profile").observe(time.time() - t_llm)
+            return res
+        except Exception:
+            LLM_CALLS.labels(task="business_profile", status="error").inc()
+            logger.exception("提取%s业务画像失败", label)
+            return None
+
+    def _run_ana():
+        t_llm = time.time()
+        try:
+            res = llm.generate_analysis(meta, fin_items, ind_items, risks, excerpts)
+            LLM_CALLS.labels(task="analysis", status="success").inc()
+            LLM_DURATION.labels(task="analysis").observe(time.time() - t_llm)
+            return res
+        except Exception as e:
+            LLM_CALLS.labels(task="analysis", status="error").inc()
+            logger.exception("生成%s分析报告失败", label)
+            return llm.template_analysis(
+                meta, ind_items, risks, note=f"大模型调用失败（{e}），以下为规则引擎生成的报告。"
+            )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_biz = pool.submit(_run_biz)
+        f_ana = pool.submit(_run_ana)
+        return f_biz.result(), f_ana.result()
 
 
 def process_report(report_id: int) -> None:
@@ -367,7 +407,7 @@ def process_report(report_id: int) -> None:
             resolved_full_name = (
                 xbrl["entity_name"][:255] if (xbrl.get("entity_name") and not report.full_name) else report.full_name
             )
-            extra_cagr = _lookup_3y_cagr(db, report, xbrl["items"])
+            extra_cagr = lookup_3y_cagr(db, report, xbrl["items"])
             indicators, risks = build_indicators(
                 xbrl["items"], extra_cur=extra_cagr, company_name=report.company_name, full_name=resolved_full_name, currency=currency
             )
@@ -407,39 +447,9 @@ def process_report(report_id: int) -> None:
                 "year": report.year,
                 "currency": currency,
             }
-            excerpts = collect_excerpts(chunks, limit_chars=2800)
-
-            def _run_sec_biz():
-                t_llm = time.time()
-                try:
-                    res = extract_business_profile(meta, chunks)
-                    LLM_CALLS.labels(task="business_profile", status="success").inc()
-                    LLM_DURATION.labels(task="business_profile").observe(time.time() - t_llm)
-                    return res
-                except Exception:
-                    LLM_CALLS.labels(task="business_profile", status="error").inc()
-                    logger.exception("提取美股业务画像失败")
-                    return None
-
-            def _run_sec_ana():
-                t_llm = time.time()
-                try:
-                    res = llm.generate_analysis(meta, xbrl["items"], indicators["items"], risks, excerpts)
-                    LLM_CALLS.labels(task="analysis", status="success").inc()
-                    LLM_DURATION.labels(task="analysis").observe(time.time() - t_llm)
-                    return res
-                except Exception as e:
-                    LLM_CALLS.labels(task="analysis", status="error").inc()
-                    logger.exception("生成美股分析报告失败")
-                    return llm.template_analysis(
-                        meta, indicators["items"], risks, note=f"大模型调用失败（{e}），以下为规则引擎生成的报告。"
-                    )
-
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                f_biz = pool.submit(_run_sec_biz)
-                f_ana = pool.submit(_run_sec_ana)
-                biz_profile = f_biz.result()
-                analysis = f_ana.result()
+            biz_profile, analysis = _run_ai_parallel(
+                meta, xbrl["items"], indicators["items"], risks, chunks, label="美股"
+            )
 
             total_sec = round(time.time() - t0, 2)
             PIPELINE_TOTAL_SECONDS.observe(total_sec)
@@ -487,7 +497,7 @@ def process_report(report_id: int) -> None:
             apply_llm_values(result, llm.extract_missing_items(result.section_texts, missing_core))
 
         _set(db, report, progress="计算财务指标与风险识别")
-        extra_cagr = _lookup_3y_cagr(db, report, result.values)
+        extra_cagr = lookup_3y_cagr(db, report, result.values)
         indicators, risks = build_indicators(
             result.values, extra_cur=extra_cagr, company_name=report.company_name, full_name=report.full_name, currency=result.currency
         )
@@ -515,40 +525,9 @@ def process_report(report_id: int) -> None:
             "year": report.year,
             "currency": result.currency,
         }
-        excerpts = collect_excerpts(chunks, limit_chars=2800)
-
-        def _run_biz():
-            t_llm = time.time()
-            try:
-                res = extract_business_profile(meta, chunks)
-                LLM_CALLS.labels(task="business_profile", status="success").inc()
-                LLM_DURATION.labels(task="business_profile").observe(time.time() - t_llm)
-                return res
-            except Exception:
-                LLM_CALLS.labels(task="business_profile", status="error").inc()
-                logger.exception("提取业务画像失败")
-                return None
-
-        def _run_analysis():
-            t_llm = time.time()
-            try:
-                res = llm.generate_analysis(meta, result.values, indicators["items"], risks, excerpts)
-                LLM_CALLS.labels(task="analysis", status="success").inc()
-                LLM_DURATION.labels(task="analysis").observe(time.time() - t_llm)
-                return res
-            except Exception as e:
-                LLM_CALLS.labels(task="analysis", status="error").inc()
-                logger.exception("生成分析报告失败")
-                return llm.template_analysis(
-                    meta, indicators["items"], risks, note=f"大模型调用失败（{e}），以下为规则引擎生成的报告。"
-                )
-
-        # 业务画像与智能分析报告并发调用大模型，总耗时减半
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            f_biz = pool.submit(_run_biz)
-            f_ana = pool.submit(_run_analysis)
-            biz_profile = f_biz.result()
-            analysis = f_ana.result()
+        biz_profile, analysis = _run_ai_parallel(
+            meta, result.values, indicators["items"], risks, chunks
+        )
 
         total_sec = round(time.time() - t0, 2)
         PIPELINE_TOTAL_SECONDS.observe(total_sec)

@@ -16,7 +16,12 @@ if _is_sqlite:
     if db_path and db_path != ":memory:":
         os.makedirs(os.path.dirname(os.path.abspath(db_path)), exist_ok=True)
 else:
-    engine_kwargs["pool_recycle"] = 3600
+    engine_kwargs.update({
+        "pool_size": 5,
+        "max_overflow": 5,
+        "pool_timeout": 30,
+        "pool_recycle": 1800,
+    })
 
 engine = create_engine(settings.database_url, connect_args=connect_args, **engine_kwargs)
 
