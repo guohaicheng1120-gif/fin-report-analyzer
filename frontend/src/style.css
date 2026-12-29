@@ -40,10 +40,31 @@ html, body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   font-family: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-  background: var(--bg);
+  background-color: var(--bg);
   color: var(--text);
   line-height: 1.6;
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+}
+
+body {
+  background-image:
+    radial-gradient(ellipse 75% 45% at 10% -8%, rgba(148, 163, 184, 0.11), transparent 60%),
+    radial-gradient(ellipse 68% 42% at 92% -4%, rgba(96, 165, 250, 0.065), transparent 56%);
+}
+
+.cursor-aura-layer {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 520px;
+  height: 520px;
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 1;
+  opacity: 0;
+  will-change: transform, opacity;
+  background: radial-gradient(circle, rgba(37, 99, 235, 0.048) 0%, rgba(59, 130, 246, 0.018) 42%, transparent 70%);
+  transition: opacity 0.32s var(--ease);
 }
 
 ::selection {
@@ -134,7 +155,7 @@ code {
   position: sticky;
   top: 0;
   z-index: 30;
-  background: rgba(255, 255, 255, 0.82);
+  background: rgba(255, 255, 255, 0.84);
   backdrop-filter: blur(18px) saturate(180%);
   -webkit-backdrop-filter: blur(18px) saturate(180%);
   border-bottom: 1px solid var(--border);
@@ -142,8 +163,8 @@ code {
   display: flex;
   align-items: center;
   flex-wrap: nowrap;
-  padding: 0 28px;
-  gap: 24px;
+  padding: 0 22px;
+  gap: 16px;
 }
 
 .navbar-brand {
@@ -155,6 +176,7 @@ code {
   align-items: center;
   gap: 10px;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .navbar-brand:hover {
@@ -166,14 +188,17 @@ code {
   align-items: center;
   gap: 4px;
   flex: 1;
+  min-width: 0;
 }
 
 .nav-link {
-  padding: 6px 13px;
+  padding: 6px 12px;
   border-radius: 8px;
   color: var(--muted);
   font-weight: 500;
   font-size: 13.5px;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: all 0.16s var(--ease);
 }
 
@@ -196,13 +221,14 @@ code {
 }
 
 .card {
-  background: var(--surface);
+  position: relative;
+  background: rgba(255, 255, 255, 0.94);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   box-shadow: var(--shadow);
   padding: 22px 24px;
   margin-bottom: 20px;
-  transition: border-color 0.2s var(--ease), box-shadow 0.2s var(--ease);
+  transition: border-color 0.24s var(--ease), box-shadow 0.28s var(--ease);
 }
 
 .card-title {
@@ -231,6 +257,8 @@ code {
   font-size: 13.5px;
   font-weight: 500;
   letter-spacing: -0.005em;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   transition: all 0.16s var(--ease);
   box-shadow: 0 1px 1px rgba(15, 23, 42, 0.02);
@@ -421,12 +449,13 @@ textarea:focus {
 
 /* ---------------- KPI 卡片 ---------------- */
 .kpi-card {
-  background: var(--surface);
+  position: relative;
+  background: rgba(255, 255, 255, 0.96);
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: 14px;
   padding: 16px 18px;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.02);
-  transition: border-color 0.16s var(--ease), transform 0.16s var(--ease);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.025), 0 8px 22px -12px rgba(15, 23, 42, 0.06);
+  transition: border-color 0.22s var(--ease), transform 0.22s var(--ease), box-shadow 0.26s var(--ease);
 }
 
 .kpi-label {
@@ -544,7 +573,8 @@ textarea:focus {
 }
 
 .markdown-body table {
-  width: 100%;
+  width: max-content;
+  min-width: 100%;
   margin: 14px 0;
   border-collapse: collapse;
   border: 1px solid var(--border);
@@ -560,13 +590,18 @@ textarea:focus {
   color: var(--text);
   font-weight: 600;
   border-bottom: 1px solid var(--border-strong);
+  white-space: nowrap;
 }
 
 .markdown-body td,
 .markdown-body th {
   padding: 8px 12px;
   border-bottom: 1px solid var(--border);
-  white-space: nowrap;
+}
+
+.markdown-body td {
+  max-width: 320px;
+  word-break: break-word;
 }
 
 .markdown-body code {
@@ -642,6 +677,92 @@ textarea:focus {
 .trend-down {
   color: #047857;
   font-weight: 500;
+}
+
+/* ---------------- 桌面端精细指针鼠标柔光、3D 微倾与磁吸涟漪 ---------------- */
+@media (hover: hover) and (pointer: fine) {
+  .card::after,
+  .kpi-card::after,
+  .decision-card::after,
+  .hp-card::after,
+  .persona-item-card::after,
+  .pv-award-box::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    opacity: 0;
+    background: radial-gradient(
+      340px circle at var(--mx, 50%) var(--my, 50%),
+      rgba(59, 130, 246, 0.06),
+      rgba(15, 23, 42, 0.015) 45%,
+      transparent 70%
+    );
+    transition: opacity 0.32s var(--ease);
+  }
+
+  .card.spot-lit::after,
+  .kpi-card.spot-lit::after,
+  .decision-card.spot-lit::after,
+  .hp-card.spot-lit::after,
+  .persona-item-card.spot-lit::after,
+  .pv-award-box.spot-lit::after {
+    opacity: 1;
+  }
+
+  .kpi-card.spot-lit,
+  .decision-card.spot-lit,
+  .hp-card.spot-lit,
+  .persona-item-card.spot-lit,
+  .pv-award-box.spot-lit {
+    border-color: rgba(15, 23, 42, 0.16);
+    box-shadow: var(--shadow-hover);
+  }
+
+  .fx-tilt-card {
+    position: relative;
+    transform-style: preserve-3d;
+  }
+
+  .fx-tilt-card::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    opacity: var(--glare-o, 0);
+    background: radial-gradient(
+      260px circle at var(--gx, 50%) var(--gy, 50%),
+      rgba(255, 255, 255, 0.42),
+      rgba(255, 255, 255, 0.06) 46%,
+      transparent 72%
+    );
+    transition: opacity 0.3s var(--ease);
+    z-index: 2;
+  }
+
+  .fx-magnet {
+    position: relative;
+    overflow: hidden;
+  }
+
+  .fx-ripple {
+    position: absolute;
+    border-radius: 50%;
+    pointer-events: none;
+    background: radial-gradient(circle, rgba(255, 255, 255, 0.42) 0%, rgba(148, 163, 184, 0.2) 55%, transparent 72%);
+    transform: scale(0);
+    opacity: 0.75;
+    animation: fx-ripple-wave 0.52s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+
+  @keyframes fx-ripple-wave {
+    to {
+      transform: scale(1.15);
+      opacity: 0;
+    }
+  }
 }
 
 /* ---------------- 全局响应式覆盖（必须置于全部基础组件规则之后，避免层叠覆盖） ---------------- */

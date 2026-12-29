@@ -1,7 +1,8 @@
 <template>
   <div class="auth-shell">
-    <!-- 左侧：深邃极简品牌画布（桌面端展示） -->
+    <!-- 左侧：深邃极简品牌画布（桌面端展示，内置柔光交互星图） -->
     <section class="auth-showcase">
+      <AmbientConstellation />
       <div class="showcase-grid" aria-hidden="true"></div>
       <div class="showcase-glow" aria-hidden="true"></div>
 
@@ -30,8 +31,8 @@
             打通 A 股巨潮资讯与美股 SEC EDGAR 年报体系，将数百页财报提炼为可核查的财务指标、盈利可持续性判断与内在价值区间。
           </p>
 
-          <!-- 克制的静谧预览卡片（仅展示产品调性，不喧宾夺主） -->
-          <div class="preview-glass">
+          <!-- 克制的静谧预览卡片（3D 柔光微倾 + 鼠标沿曲线滑动探针） -->
+          <div class="preview-glass" v-tilt="{ max: 4.8, lift: 3 }">
             <div class="pg-top">
               <div>
                 <span class="pg-company">基本面全景评估</span>
@@ -39,7 +40,7 @@
               </div>
               <span class="pg-status">
                 <i class="pg-dot"></i>
-                原文溯源已核验
+                {{ activeSpark ? `${activeSpark.year} · ${activeSpark.note}` : '原文溯源已核验' }}
               </span>
             </div>
             <div class="pg-metrics">
@@ -56,16 +57,26 @@
                 <div class="pg-val">5Y &amp; DCF</div>
               </div>
             </div>
-            <svg class="pg-spark" viewBox="0 0 320 44" fill="none" aria-hidden="true">
-              <defs>
-                <linearGradient id="sparkFill" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stop-color="#60a5fa" stop-opacity="0.28" />
-                  <stop offset="100%" stop-color="#60a5fa" stop-opacity="0" />
-                </linearGradient>
-              </defs>
-              <path d="M2 36 C42 32, 64 26, 98 28 C134 30, 162 16, 204 18 C242 20, 272 8, 318 6 L318 44 L2 44 Z" fill="url(#sparkFill)" />
-              <path d="M2 36 C42 32, 64 26, 98 28 C134 30, 162 16, 204 18 C242 20, 272 8, 318 6" stroke="#93c5fd" stroke-width="1.6" stroke-linecap="round" />
-            </svg>
+            <div class="pg-spark-wrap" @pointermove="onSparkMove" @pointerleave="activeSparkIdx = -1">
+              <svg class="pg-spark" viewBox="0 0 320 48" fill="none" aria-hidden="true">
+                <defs>
+                  <linearGradient id="sparkFill" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stop-color="#60a5fa" stop-opacity="0.32" />
+                    <stop offset="100%" stop-color="#60a5fa" stop-opacity="0" />
+                  </linearGradient>
+                </defs>
+                <path d="M2 38 C42 34, 64 28, 98 30 C134 32, 162 18, 204 20 C242 22, 272 10, 318 8 L318 48 L2 48 Z" fill="url(#sparkFill)" />
+                <path d="M2 38 C42 34, 64 28, 98 30 C134 32, 162 18, 204 20 C242 22, 272 10, 318 8" stroke="#93c5fd" stroke-width="1.7" stroke-linecap="round" />
+                <template v-if="activeSpark">
+                  <line :x1="activeSpark.x" :y1="activeSpark.y" :x2="activeSpark.x" y2="48" stroke="rgba(147,197,253,0.45)" stroke-dasharray="2 2" />
+                  <circle :cx="activeSpark.x" :cy="activeSpark.y" r="6" fill="rgba(96,165,250,0.28)" />
+                  <circle :cx="activeSpark.x" :cy="activeSpark.y" r="3" fill="#e0f2fe" stroke="#60a5fa" stroke-width="1.2" />
+                </template>
+              </svg>
+              <div class="pg-spark-hint">
+                <span>{{ activeSpark ? `${activeSpark.year} 年度 · ${activeSpark.metric}` : '轻滑曲线体验趋势探针 · 点击星图产生涟漪' }}</span>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -193,7 +204,7 @@
             </div>
           </Transition>
 
-          <button type="submit" class="auth-submit" :disabled="loading">
+          <button type="submit" class="auth-submit" v-magnet="{ strength: 0.14, max: 4 }" :disabled="loading">
             <span v-if="loading" class="btn-spinner"></span>
             <span>{{ loading ? '请稍候…' : mode === 'login' ? '进入工作台' : '创建并进入' }}</span>
             <svg v-if="!loading" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -214,9 +225,10 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { login, register } from '../api/client'
+import AmbientConstellation from '../components/AmbientConstellation.vue'
 import { setAuth } from '../utils/auth'
 
 const router = useRouter()
@@ -227,6 +239,23 @@ const confirmPassword = ref('')
 const showPwd = ref(false)
 const error = ref('')
 const loading = ref(false)
+
+const sparkNodes = [
+  { x: 18, y: 36, year: '2021', note: '基准期建档', metric: '三大报表自动化解析与勾稽校验' },
+  { x: 96, y: 30, year: '2022', note: '指标实算', metric: '30 项盈利/偿债/营运指标自动回溯' },
+  { x: 168, y: 21, year: '2023', note: '3Y 持续性', metric: '盈利可持续性评分 + 现金流匹配核验' },
+  { x: 242, y: 18, year: '2024', note: '多视角决策', metric: '专业 / 小白 / 尽调 / 风控四维切换' },
+  { x: 308, y: 9, year: '2025', note: '估值安全边际', metric: '近 5 年分位 + 同业对比 + 两阶段 DCF' },
+]
+const activeSparkIdx = ref(-1)
+const activeSpark = computed(() => (activeSparkIdx.value >= 0 ? sparkNodes[activeSparkIdx.value] : null))
+
+function onSparkMove(e) {
+  const rect = e.currentTarget.getBoundingClientRect()
+  if (!rect.width) return
+  const ratio = Math.max(0, Math.min(0.999, (e.clientX - rect.left) / rect.width))
+  activeSparkIdx.value = Math.min(sparkNodes.length - 1, Math.floor(ratio * sparkNodes.length))
+}
 
 function switchMode(m) {
   mode.value = m
@@ -395,6 +424,16 @@ async function onSubmit() {
   -webkit-backdrop-filter: blur(12px);
 }
 
+/* 暗底玻璃卡覆盖浅色全局高光，保持冷调通透不发灰 */
+.preview-glass.fx-tilt-card::before {
+  background: radial-gradient(
+    260px circle at var(--gx, 50%) var(--gy, 50%),
+    rgba(147, 197, 253, 0.16),
+    rgba(59, 130, 246, 0.04) 48%,
+    transparent 72%
+  );
+}
+
 .pg-top {
   display: flex;
   justify-content: space-between;
@@ -461,10 +500,27 @@ async function onSubmit() {
   color: rgba(226, 232, 240, 0.65);
 }
 
+.pg-spark-wrap {
+  cursor: crosshair;
+}
+
 .pg-spark {
   width: 100%;
-  height: 44px;
+  height: 48px;
   display: block;
+}
+
+.pg-spark-hint {
+  margin-top: 4px;
+  font-size: 11px;
+  color: rgba(148, 163, 184, 0.72);
+  text-align: right;
+  min-height: 16px;
+  transition: color 0.2s ease;
+}
+
+.pg-spark-wrap:hover .pg-spark-hint {
+  color: rgba(191, 219, 254, 0.92);
 }
 
 .showcase-pillars {
@@ -481,6 +537,16 @@ async function onSubmit() {
   gap: 12px;
   font-size: 13px;
   color: rgba(226, 232, 240, 0.72);
+  transition: transform 0.22s var(--ease), color 0.22s var(--ease);
+}
+
+.pillar:hover {
+  transform: translateX(4px);
+  color: #f8fafc;
+}
+
+.pillar:hover .pillar-num {
+  color: #93c5fd;
 }
 
 .pillar-num {

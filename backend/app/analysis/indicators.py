@@ -245,18 +245,18 @@ def compute_indicators(cur: Values, prev: Optional[Values] = None) -> Dict[str, 
 _INDICATOR_SOURCE_ITEMS: Dict[str, Tuple[str, ...]] = {
     "roe": ("parent_net_profit", "net_profit", "parent_equity", "total_equity"),
     "roa": ("net_profit", "total_assets"),
-    "gross_margin": ("revenue", "operating_cost"),
-    "net_margin": ("net_profit", "revenue"),
-    "operating_margin": ("operating_profit", "revenue"),
-    "expense_ratio": ("selling_expense", "admin_expense", "rd_expense", "finance_expense", "revenue"),
-    "period_expense_ratio": ("selling_expense", "admin_expense", "rd_expense", "finance_expense", "revenue"),
-    "rd_ratio": ("rd_expense", "revenue"),
-    "revenue_growth": ("revenue",),
+    "gross_margin": ("revenue", "total_revenue", "operating_cost"),
+    "net_margin": ("net_profit", "revenue", "total_revenue"),
+    "operating_margin": ("operating_profit", "revenue", "total_revenue"),
+    "expense_ratio": ("selling_expense", "admin_expense", "rd_expense", "finance_expense", "revenue", "total_revenue"),
+    "period_expense_ratio": ("selling_expense", "admin_expense", "rd_expense", "finance_expense", "revenue", "total_revenue"),
+    "rd_ratio": ("rd_expense", "revenue", "total_revenue"),
+    "revenue_growth": ("revenue", "total_revenue"),
     "net_profit_growth": ("net_profit",),
     "parent_net_profit_growth": ("parent_net_profit",),
     "total_assets_growth": ("total_assets",),
     "equity_growth": ("total_equity",),
-    "revenue_cagr_3y": ("revenue",),
+    "revenue_cagr_3y": ("revenue", "total_revenue"),
     "net_profit_cagr_3y": ("net_profit",),
     "debt_ratio": ("total_liabilities", "total_assets"),
     "current_ratio": ("current_assets", "current_liabilities"),
@@ -265,13 +265,13 @@ _INDICATOR_SOURCE_ITEMS: Dict[str, Tuple[str, ...]] = {
     "interest_coverage": ("total_profit", "interest_expense", "finance_expense"),
     "equity_multiplier": ("total_liabilities", "total_equity"),
     "financial_leverage": ("total_assets", "total_equity"),
-    "receivable_turnover": ("revenue", "accounts_receivable"),
+    "receivable_turnover": ("revenue", "total_revenue", "accounts_receivable"),
     "inventory_turnover": ("operating_cost", "inventory"),
-    "total_asset_turnover": ("revenue", "total_assets"),
-    "current_asset_turnover": ("revenue", "current_assets"),
-    "fixed_asset_turnover": ("revenue", "fixed_assets"),
+    "total_asset_turnover": ("revenue", "total_revenue", "total_assets"),
+    "current_asset_turnover": ("revenue", "total_revenue", "current_assets"),
+    "fixed_asset_turnover": ("revenue", "total_revenue", "fixed_assets"),
     "cash_to_profit": ("operating_cash_flow", "net_profit"),
-    "sales_cash_ratio": ("operating_cash_flow", "revenue"),
+    "sales_cash_ratio": ("operating_cash_flow", "revenue", "total_revenue"),
     "cash_flow_ratio": ("operating_cash_flow", "current_liabilities"),
     "cash_to_assets": ("operating_cash_flow", "total_assets"),
     "free_cash_flow": ("operating_cash_flow", "capex"),
@@ -292,8 +292,9 @@ def build_calc_detail(key: str, cur: Values, prev: Values, val: Optional[float],
     rev = _revenue(cur)
     prev_rev = _revenue(prev)
     if key == "roe":
-        num = cur.get("parent_net_profit") if cur.get("parent_net_profit") is not None else cur.get("net_profit")
-        eq_key = "parent_equity" if cur.get("parent_equity") is not None else "total_equity"
+        use_parent = cur.get("parent_net_profit") is not None and cur.get("parent_equity") is not None
+        num = cur.get("parent_net_profit") if use_parent else cur.get("net_profit")
+        eq_key = "parent_equity" if use_parent else "total_equity"
         avg_eq = _avg(cur, prev, eq_key)
         return f"{f(num)} ÷ 平均净资产 {f(avg_eq)} × 100% = {val:.2f}%"
     if key == "roa":

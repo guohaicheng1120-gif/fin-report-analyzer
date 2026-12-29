@@ -599,3 +599,50 @@ def test_plain_perspective_and_enriched_dashboard_decision_metrics():
         assert comp["revenue_growth"] == 12.1
         assert comp["altman_z_score"] == 14.3
         assert comp["high_risk_count"] == 0
+
+
+def test_audit_p1_fixes_expense_ratio_financial_dcf_hk_and_p20_verifier():
+    from app.analysis.indicators import build_calc_detail, collect_indicator_pages
+    from app.analysis.valuation import compute_valuation
+    from app.llm.service import verify_analysis_citations
+
+    # 1. 金融企业不适用 DCF，且港股 5 位代码正确标注 market='HK' 及分红提示
+    val_bank = compute_valuation(
+        stock_code="600036",
+        company_name="招商银行",
+        latest_financials={"operating_cash_flow": 500e8, "capex": 20e8, "net_profit": 1400e8, "total_equity": 10000e8},
+        manual_price=35.0,
+        manual_total_shares_yi=252.2,
+        fetch_market=False,
+        is_financial=True,
+    )
+    assert val_bank["dcf"]["applicable"] is False
+    assert "金融企业" in val_bank["dcf"]["reason"]
+
+    val_hk = compute_valuation(
+        stock_code="00700",
+        company_name="腾讯控股",
+        latest_financials={"net_profit": 1500e8, "total_equity": 8000e8},
+        fetch_market=False,
+        report_currency="CNY",
+    )
+    assert val_hk["market"] == "HK"
+    assert "港股" in val_hk["metrics"]["dividend_note"]
+
+    # 2. ROE calc_detail 与 _roe 口径严格一致；total_revenue 也能溯源页码
+    detail_roe = build_calc_detail(
+        "roe",
+        {"parent_net_profit": 80e8, "net_profit": 100e8, "total_equity": 500e8},
+        {"total_equity": 500e8},
+        20.0,
+    )
+    assert "100.00亿元" in (detail_roe or "")
+    pages = collect_indicator_pages("net_margin", {"net_profit": {"page": 12}, "total_revenue": {"page": 11}})
+    assert pages == [11, 12]
+
+    # 3. 估值分位词 P20/P80 与 P0 不误报为非法页码
+    md = "当前处于历史 P20 与 P80 之间，优先级 P0，详见第15页（p.22）。"
+    ver = verify_analysis_citations(md, {}, [], page_count=100)
+    assert ver["invalid_pages"] == []
+    assert ver["valid_page_citations"] == 2
+

@@ -17,7 +17,7 @@
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
             <button class="btn btn-sm" @click="load">刷新数据</button>
-            <button v-if="isPro" class="btn btn-primary btn-sm" @click="enterFullscreen">进入全屏大屏</button>
+            <button v-if="isPro" class="btn btn-primary btn-sm" v-magnet="{ strength: 0.16, max: 4 }" @click="enterFullscreen">进入全屏大屏</button>
             <router-link v-else to="/compare" class="btn btn-primary btn-sm">进入多公司对比 PK →</router-link>
           </div>
         </div>
@@ -28,24 +28,24 @@
       <template v-else-if="dash">
         <!-- 4 项总览指标（专业模式保留原样全量工程+财务概览；非专业模式展示角色专属精简决策统计） -->
         <div v-if="isPro" class="grid-4" style="margin-bottom:20px">
-          <div class="kpi-card kpi-accent-blue">
+          <div class="kpi-card kpi-accent-blue" v-tilt="{ max: 3.8, lift: 2 }">
             <div class="kpi-label">覆盖上市公司 / 已完成财报</div>
             <div class="kpi-value">{{ dash.summary.company_count }} <span class="muted" style="font-size:14px">家 / {{ dash.summary.report_count }} 份</span></div>
             <div class="kpi-sub">
               PDF 解析 {{ dash.summary.avg_parse_seconds != null ? `${dash.summary.avg_parse_seconds}s` : '—' }} · 总计 {{ dash.summary.avg_total_seconds != null ? `${dash.summary.avg_total_seconds}s` : '—' }}
             </div>
           </div>
-          <div class="kpi-card kpi-accent-teal">
+          <div class="kpi-card kpi-accent-teal" v-tilt="{ max: 3.8, lift: 2 }">
             <div class="kpi-label">样本平均 ROE</div>
             <div class="kpi-value">{{ fmtNum(dash.summary.avg_roe, '%') }}</div>
             <div class="kpi-sub">各公司最新报告期算术均值</div>
           </div>
-          <div class="kpi-card kpi-accent-indigo">
+          <div class="kpi-card kpi-accent-indigo" v-tilt="{ max: 3.8, lift: 2 }">
             <div class="kpi-label">平均销售净利率 / 毛利率</div>
             <div class="kpi-value">{{ fmtNum(dash.summary.avg_net_margin, '%') }}</div>
             <div class="kpi-sub">平均毛利率 {{ fmtNum(dash.summary.avg_gross_margin, '%') }}</div>
           </div>
-          <div class="kpi-card kpi-accent-amber">
+          <div class="kpi-card kpi-accent-amber" v-tilt="{ max: 3.8, lift: 2 }">
             <div class="kpi-label">平均资产负债率 / 风险信号</div>
             <div class="kpi-value">{{ fmtNum(dash.summary.avg_debt_ratio, '%') }}</div>
             <div class="kpi-sub">高风险 {{ dash.summary.high_risks }} 条 · 共 {{ dash.summary.total_risks }} 条</div>
@@ -96,7 +96,7 @@
                 当前筛选条件下暂无符合标的，可点击「全部标的」放宽条件。
               </div>
               <div v-else class="persona-card-grid">
-                <div v-for="c in retailRanked" :key="c.report_id" class="persona-item-card" :class="`p-tier-${c._dec.tier}`">
+                <div v-for="c in retailRanked" :key="c.report_id" v-tilt="{ max: 3.2, lift: 2 }" class="persona-item-card" :class="`p-tier-${c._dec.tier}`">
                   <div class="persona-item-head">
                     <div>
                       <strong class="persona-name">{{ c.company_name }}</strong>
@@ -161,6 +161,7 @@
                 <div
                   v-for="(c, idx) in investorRanked"
                   :key="c.report_id"
+                  v-tilt="{ max: 3.2, lift: 2 }"
                   class="persona-item-card"
                   :class="{ 'persona-picked': selectedCompanyCodes.includes(c.report_id) }"
                 >
@@ -205,7 +206,7 @@
                 <span class="badge badge-medium">高风险信号合计 {{ dash.summary.high_risks }} 条</span>
               </div>
               <div class="persona-card-grid">
-                <div v-for="c in riskRanked" :key="c.report_id" class="persona-item-card">
+                <div v-for="c in riskRanked" :key="c.report_id" v-tilt="{ max: 3.2, lift: 2 }" class="persona-item-card">
                   <div class="persona-item-head">
                     <div>
                       <strong class="persona-name">{{ c.company_name }}</strong>
@@ -251,6 +252,9 @@
                 >
                   横向对比已选 ({{ selectedCompanyCodes.length }})
                 </button>
+                <span v-else-if="selectedCompanyCodes.length > 5" class="muted" style="font-size:12px">
+                  已选 {{ selectedCompanyCodes.length }} 家（横向对比最多选 5 家）
+                </span>
                 <button v-if="selectedCompanyCodes.length" class="btn btn-sm" @click="selectedCompanyCodes = []">
                   显示全部
                 </button>
@@ -561,7 +565,7 @@ import EChartBox from '../components/EChartBox.vue'
 import { currencyYiUnit, fmtNum, fmtTime } from '../utils/format'
 import { escapeHtml } from '../utils/sanitize'
 import { useViewMode } from '../composables/useViewMode'
-import { evaluateRetailDecision } from '../utils/decisionEngine'
+import { evaluateRetailDecision, evaluateRiskDecision } from '../utils/decisionEngine'
 
 const router = useRouter()
 const { isPro, isRetail, isInvestor, isRisk } = useViewMode()
@@ -699,12 +703,12 @@ const quadrantOption = computed(() => {
       .map((c) => {
         const revG = c.revenue_growth ?? 0
         const fit = Math.round(((c.scores?.profitability ?? 60) + (c.scores?.growth ?? 60) + (c.scores?.cashflow ?? 60)) / 3)
-        const color = c.roe >= 15 && revG >= 5 ? '#1d4ed8' : c.roe >= 12 ? '#5b7699' : '#94a3b8'
+        const color = c.roe >= 15 && (c.revenue_growth ?? -999) >= 5 ? '#1d4ed8' : c.roe >= 12 ? '#5b7699' : '#94a3b8'
         return {
           name: c.company_name,
           value: [Number(c.roe.toFixed(2)), Number(revG.toFixed(2)), fit],
           itemStyle: { color, opacity: 0.85, borderColor: '#ffffff', borderWidth: 2 },
-          _meta: { code: c.stock_code, nm: c.net_margin, gm: c.gross_margin },
+          _meta: { code: c.stock_code, nm: c.net_margin, gm: c.gross_margin, revG: c.revenue_growth },
         }
       })
     if (!pts.length) return null
@@ -713,8 +717,9 @@ const quadrantOption = computed(() => {
         trigger: 'item',
         formatter: (p) => {
           const m = p.data._meta || {}
+          const revLabel = m.revG != null ? `${Number(m.revG).toFixed(2)}%` : '—'
           return `<div style="font-weight:600;margin-bottom:4px">${escapeHtml(p.name)} <span style="color:#94a3b8;font-weight:400">${escapeHtml(m.code)}</span></div>
-            <div>ROE：<strong>${p.value[0]}%</strong> · 营收增速：<strong>${p.value[1]}%</strong></div>
+            <div>ROE：<strong>${p.value[0]}%</strong> · 营收增速：<strong>${revLabel}</strong></div>
             <div>毛利率：${m.gm != null ? `${m.gm}%` : '—'} · 净利率：${m.nm != null ? `${m.nm}%` : '—'}</div>`
         },
       },
@@ -738,18 +743,18 @@ const quadrantOption = computed(() => {
     }
   }
 
-  // 风控排雷矩阵：资产负债率(%) × 净现比(倍)
+  // 风控排雷矩阵：资产负债率(%) × 净现比(倍)（使用统一 decisionEngine 口径并保留真实净现比 tooltip）
   const pts = list
     .filter((c) => c.debt_ratio != null)
     .map((c) => {
-      const ctp = c.cash_to_profit != null ? Math.max(-1, Math.min(3, c.cash_to_profit)) : 0
-      const highRisk = !c.is_financial_company && (c.debt_ratio >= 70 || (c.high_risk_count || 0) >= 2)
-      const color = highRisk ? '#dc2626' : c.debt_ratio <= 50 && ctp >= 0.8 ? '#059669' : '#d97706'
+      const ctpClamped = c.cash_to_profit != null ? Math.max(-1, Math.min(3, c.cash_to_profit)) : 0
+      const rk = evaluateRiskDecision(c)
+      const color = rk.riskTier === 'high' ? '#dc2626' : rk.riskTier === 'safe' ? '#059669' : '#d97706'
       return {
         name: c.company_name,
-        value: [Number(c.debt_ratio.toFixed(2)), Number(ctp.toFixed(2)), (c.risk_count || 0) + 1],
+        value: [Number(c.debt_ratio.toFixed(2)), Number(ctpClamped.toFixed(2)), (c.risk_count || 0) + 1],
         itemStyle: { color, opacity: 0.86, borderColor: '#ffffff', borderWidth: 2 },
-        _meta: { code: c.stock_code, risks: c.risk_count, high: c.high_risk_count, z: c.altman_z_score },
+        _meta: { code: c.stock_code, risks: c.risk_count, high: c.high_risk_count, z: c.altman_z_score, ctp: c.cash_to_profit, verdict: rk.verdict },
       }
     })
   if (!pts.length) return null
@@ -758,8 +763,10 @@ const quadrantOption = computed(() => {
       trigger: 'item',
       formatter: (p) => {
         const m = p.data._meta || {}
+        const ctpLabel = m.ctp != null ? `${Number(m.ctp).toFixed(2)} 倍` : '—'
         return `<div style="font-weight:600;margin-bottom:4px">${escapeHtml(p.name)} <span style="color:#94a3b8;font-weight:400">${escapeHtml(m.code)}</span></div>
-          <div>资产负债率：<strong>${p.value[0]}%</strong> · 净现比：<strong>${p.value[1]} 倍</strong></div>
+          <div style="color:#0f172a;font-weight:600;margin-bottom:4px">${escapeHtml(m.verdict)}</div>
+          <div>资产负债率：<strong>${p.value[0]}%</strong> · 净现比：<strong>${ctpLabel}</strong></div>
           <div>风险信号：${m.risks ?? 0} 条（高危 ${m.high ?? 0} 条）${m.z != null ? ` · Z″ = ${m.z}` : ''}</div>`
       },
     },
@@ -815,27 +822,20 @@ const investorRanked = computed(() => {
 
 const riskRanked = computed(() => {
   const list = dash.value?.companies || []
+  const tierOrder = { high: 0, medium: 1, safe: 2 }
   return list
     .map((c) => {
-      const debt = c.is_financial_company ? 0 : c.debt_ratio ?? 0
-      const risks = c.risk_count ?? 0
-      const solv = c.scores?.solvency ?? 70
-      const riskScore = risks * 28 + Math.max(0, debt - 50) * 1.1 + Math.max(0, 70 - solv) * 0.8
-      let creditLabel = '信用稳健'
-      let creditClass = 'badge-done'
-      let creditNote = `偿债评分 ${solv}，资产负债率 ${fmtNum(c.debt_ratio, '%')}，暂未见突出信用压力。`
-      if (risks >= 3 || (!c.is_financial_company && debt >= 75) || solv < 45) {
-        creditLabel = '重点警惕'
-        creditClass = 'badge-high'
-        creditNote = `检出 ${risks} 条异常信号${!c.is_financial_company && debt >= 65 ? `且杠杆率偏高 (${fmtNum(c.debt_ratio, '%')})` : ''}，建议重点核查现金流与关联交易。`
-      } else if (risks >= 1 || (!c.is_financial_company && debt >= 60)) {
-        creditLabel = '审慎关注'
-        creditClass = 'badge-medium'
-        creditNote = `存在 ${risks} 条风险提示，建议进一步复核利息保障与短期偿债能力。`
+      const rk = evaluateRiskDecision(c)
+      const note = `${rk.checklist[0].text}；${rk.checklist[2].text}。`
+      return {
+        ...c,
+        _riskTier: rk.riskTier,
+        _creditLabel: rk.verdict,
+        _creditClass: rk.badgeClass,
+        _creditNote: note,
       }
-      return { ...c, _riskScore: riskScore, _creditLabel: creditLabel, _creditClass: creditClass, _creditNote: creditNote }
     })
-    .sort((a, b) => b._riskScore - a._riskScore)
+    .sort((a, b) => tierOrder[a._riskTier] - tierOrder[b._riskTier] || (b.high_risk_count || 0) - (a.high_risk_count || 0) || (b.risk_count || 0) - (a.risk_count || 0))
 })
 
 const filteredCompanies = computed(() => {

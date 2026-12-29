@@ -27,7 +27,7 @@
 
       <template v-if="trend">
         <div class="grid-4" style="margin-bottom:20px" v-if="trendHighlights.length">
-          <div class="kpi-card" v-for="h in trendHighlights" :key="h.label">
+          <div class="kpi-card" v-for="h in trendHighlights" :key="h.label" v-tilt="{ max: 3.6, lift: 2 }">
             <div class="kpi-label">{{ h.label }}</div>
             <div class="kpi-value">{{ h.value }}</div>
             <div class="kpi-sub">{{ h.sub }}</div>
@@ -80,6 +80,7 @@
             <button v-if="pickedIds.length" class="btn btn-sm" @click="pickedIds = []">清空</button>
             <button
               class="btn btn-primary btn-sm"
+              v-magnet="{ strength: 0.15, max: 4 }"
               :disabled="pickedIds.length < 2 || pickedIds.length > 5 || peerLoading"
               @click="runPeerCompare"
             >
@@ -123,7 +124,7 @@
           </div>
           <p class="pv-headline">{{ peerVerdict.headline }}</p>
           <div v-if="peerVerdict.awards.length" class="pv-awards">
-            <div v-for="a in peerVerdict.awards" :key="a.tag" class="pv-award-box">
+            <div v-for="a in peerVerdict.awards" :key="a.tag" v-tilt="{ max: 4.5, lift: 2.5 }" class="pv-award-box">
               <div class="muted" style="font-size:11.5px">{{ a.tag }}</div>
               <div class="pv-award-winner">{{ a.winner }}</div>
               <div class="pv-award-val">{{ a.value }}</div>
@@ -563,7 +564,7 @@ const trendHighlights = computed(() => {
     {
       label: `最新 ROE / 自由现金流 (${lastYear})`,
       value: `${fmtNum(lastRoe, '%')} / ${fmtNum(lastFcf, ` ${fcfUnit}`)}`,
-      sub: `期间费用率 ${fmtNum(t.indicators?.period_expense_ratio?.values?.[lastIdx], '%')}`,
+      sub: `期间费用率 ${fmtNum(t.indicators?.expense_ratio?.values?.[lastIdx] ?? t.indicators?.period_expense_ratio?.values?.[lastIdx], '%')}`,
     },
   ]
 })
@@ -603,7 +604,7 @@ const peerTableRows = [
   { label: '资产总计', dir: null, val: (i) => i.financials.total_assets, format: (i) => fmtAmount(i.financials.total_assets, i.currency) },
   { label: '毛利率', dir: 'high', val: (i) => i.indicators.gross_margin, format: (i) => fmtNum(i.indicators.gross_margin, '%') },
   { label: '销售净利率', dir: 'high', val: (i) => i.indicators.net_margin, format: (i) => fmtNum(i.indicators.net_margin, '%') },
-  { label: '期间费用率', dir: 'low', val: (i) => i.indicators.period_expense_ratio, format: (i) => fmtNum(i.indicators.period_expense_ratio, '%') },
+  { label: '期间费用率', dir: 'low', val: (i) => i.indicators.expense_ratio ?? i.indicators.period_expense_ratio, format: (i) => fmtNum(i.indicators.expense_ratio ?? i.indicators.period_expense_ratio, '%') },
   { label: '净资产收益率 (ROE)', dir: 'high', val: (i) => i.indicators.roe, format: (i) => fmtNum(i.indicators.roe, '%') },
   { label: '总资产收益率 (ROA)', dir: 'high', val: (i) => i.indicators.roa, format: (i) => fmtNum(i.indicators.roa, '%') },
   { label: '资产负债率', dir: 'low', val: (i) => i.is_financial_company ? null : i.indicators.debt_ratio, format: (i) => fmtNum(i.indicators.debt_ratio, '%') },
@@ -764,7 +765,9 @@ async function applyRouteQuery() {
       await loadTrend()
     }
   }
-  if (route.query.ids && doneReports.value.length >= 2) {
+  if (route.query.ids) {
+    mode.value = 'peer'
+    if (doneReports.value.length < 2) return true
     const wanted = Array.from(
       new Set(
         String(route.query.ids)

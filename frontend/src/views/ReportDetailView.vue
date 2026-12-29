@@ -139,7 +139,7 @@
               假如把这家公司当成自家生意（或拿出 10 万元投资）的大白话账本：
             </div>
             <div class="persona-brief-grid">
-              <div v-for="card in retailDecision.tenWanCards" :key="card.title" class="persona-brief-box" :class="`pb-${card.tone}`">
+              <div v-for="card in retailDecision.tenWanCards" :key="card.title" v-tilt="{ max: 3.5, lift: 2 }" class="persona-brief-box" :class="`pb-${card.tone}`">
                 <div class="muted" style="font-size:11.5px">{{ card.title }}</div>
                 <div class="pb-headline">{{ card.headline }}</div>
                 <div class="persona-brief-text">{{ card.sub }}</div>
@@ -231,7 +231,7 @@
         <div v-if="activeTab === 'overview'" key="overview">
           <!-- 核心投资决策红绿灯速览卡（直击任务书核心：能否持续赚钱？股价是否偏贵？财务是否安全？） -->
           <div class="decision-strip" v-if="report.stock_code">
-            <div class="decision-card" @click="goTabOrFallback('sustainability', 'analysis')">
+            <div class="decision-card" v-tilt="{ max: 4.2, lift: 2.5 }" @click="goTabOrFallback('sustainability', 'analysis')">
               <div class="decision-head">
                 <span class="decision-q">① 能否持续赚钱？</span>
                 <span
@@ -252,7 +252,7 @@
               </div>
             </div>
 
-            <div v-if="!isRisk" class="decision-card" @click="goTabOrFallback('valuation', 'overview')">
+            <div v-if="!isRisk" class="decision-card" v-tilt="{ max: 4.2, lift: 2.5 }" @click="goTabOrFallback('valuation', 'overview')">
               <div class="decision-head">
                 <span class="decision-q">② 股价是否偏贵？</span>
                 <span
@@ -270,13 +270,22 @@
               </div>
               <div class="decision-sub">
                 <template v-if="valuation">
-                  近5年 {{ fmtNum(valuation.assessment.hist_percentile, '%') }} 分位
+                  <template v-if="valuation.assessment.hist_percentile != null && !valuation.history_5y?.is_price_proxy">
+                    近5年 {{ fmtNum(valuation.assessment.hist_percentile, '%') }} 分位
+                  </template>
+                  <template v-else-if="valuation.assessment.vs_industry_median_pct != null">
+                    较同业中位 {{ valuation.assessment.vs_industry_median_pct > 0 ? '+' : '' }}{{ valuation.assessment.vs_industry_median_pct }}%
+                  </template>
+                  <template v-else>
+                    估值锚 {{ valuation.assessment.anchor }}
+                  </template>
                   <span v-if="valuation.fair_value?.fair_mid_price"> · 合理中枢 {{ fmtNum(valuation.fair_value.fair_mid_price, ` ${valBaseUnit}`) }}</span>
+                  <span v-else-if="valuation.dcf?.applicable && valuation.dcf?.intrinsic_price != null"> · DCF {{ fmtNum(valuation.dcf.intrinsic_price, ` ${valBaseUnit}`) }}</span>
                 </template>
                 <template v-else>查看相对估值区间与两阶段 DCF →</template>
               </div>
             </div>
-            <div v-else class="decision-card" @click="goTabOrFallback('indicators', 'financials')">
+            <div v-else class="decision-card" v-tilt="{ max: 4.2, lift: 2.5 }" @click="goTabOrFallback('indicators', 'financials')">
               <div class="decision-head">
                 <span class="decision-q">② 现金流造血质量？</span>
                 <span class="badge" :class="(indVal('cash_to_profit') ?? 0) >= 0.8 ? 'badge-done' : 'badge-medium'">
@@ -291,7 +300,7 @@
               </div>
             </div>
 
-            <div class="decision-card" @click="goTabOrFallback('indicators', 'analysis')">
+            <div class="decision-card" v-tilt="{ max: 4.2, lift: 2.5 }" @click="goTabOrFallback('indicators', 'analysis')">
               <div class="decision-head">
                 <span class="decision-q">③ 财务是否安全？</span>
                 <span class="badge" :class="altmanBadgeClass">
@@ -308,7 +317,7 @@
           </div>
 
           <div class="grid-4" style="margin-bottom:20px">
-            <div class="kpi-card" v-for="k in kpis" :key="k.label">
+            <div class="kpi-card" v-for="k in kpis" :key="k.label" v-tilt="{ max: 3.6, lift: 2 }">
               <div class="kpi-label">{{ k.label }}</div>
               <div class="kpi-value">{{ k.value }}</div>
               <div class="kpi-sub">{{ k.sub }}</div>
@@ -830,6 +839,7 @@
                     v-if="valuation.fair_value.margin_of_safety_pct != null"
                     class="badge"
                     :class="valuation.fair_value.margin_of_safety_pct >= 10 ? 'badge-done' : valuation.fair_value.margin_of_safety_pct >= -10 ? 'badge-low' : 'badge-high'"
+                    title="相对估值安全边际 = (合理中枢价 − 现价) ÷ 合理中枢价 × 100%"
                   >
                     安全边际 {{ valuation.fair_value.margin_of_safety_pct > 0 ? '+' : '' }}{{ valuation.fair_value.margin_of_safety_pct }}%
                   </span>
@@ -854,7 +864,10 @@
                     <div class="fv-zone-fair"></div>
                     <div class="fv-zone-high"></div>
                     <div class="fv-pin" :style="{ left: `${fairPricePinPct}%` }" :title="`现价 ${valuation.quote.price}`">
-                      <span class="fv-pin-tag">现价 {{ valuation.quote.price }}</span>
+                      <span
+                        class="fv-pin-tag"
+                        :class="{ 'pin-left': fairPricePinPct < 14, 'pin-right': fairPricePinPct > 86 }"
+                      >现价 {{ valuation.quote.price }}</span>
                     </div>
                   </div>
                   <div style="display:flex;justify-content:space-between;font-size:11px" class="muted">
@@ -875,6 +888,7 @@
                     v-if="valuation.dcf.applicable && valuation.dcf.margin_of_safety_pct != null"
                     class="badge"
                     :class="valuation.dcf.margin_of_safety_pct >= 10 ? 'badge-done' : valuation.dcf.margin_of_safety_pct >= -15 ? 'badge-low' : 'badge-high'"
+                    title="DCF 相对现价空间 = (DCF 内在价值 − 现价) ÷ 现价 × 100%"
                   >
                     DCF 空间 {{ valuation.dcf.margin_of_safety_pct > 0 ? '+' : '' }}{{ valuation.dcf.margin_of_safety_pct }}%
                   </span>
@@ -999,10 +1013,10 @@
                     <tr
                       v-for="p in valuation.industry.top_peers"
                       :key="p.code"
-                      :style="p.code === report.stock_code ? 'background:var(--primary-soft);font-weight:600' : ''"
+                      :style="isSameTicker(p.code, report.stock_code) ? 'background:var(--primary-soft);font-weight:600' : ''"
                     >
                       <td><code>{{ p.code }}</code></td>
-                      <td>{{ p.name }}<span v-if="p.code === report.stock_code" class="badge badge-done" style="margin-left:6px">本公司</span></td>
+                      <td>{{ p.name }}<span v-if="isSameTicker(p.code, report.stock_code)" class="badge badge-done" style="margin-left:6px">本公司</span></td>
                       <td class="num">{{ fmtNum(p.market_cap_yi) }}</td>
                       <td class="num">{{ fmtNum(p.pe_ttm) }}</td>
                       <td class="num">{{ fmtNum(p.pb) }}</td>
@@ -1359,16 +1373,26 @@ function toggleFullSearch() {
   showFullSearch.value = !showFullSearch.value
 }
 
+let fullSearchSeq = 0
+
+function isSameTicker(a, b) {
+  if (!a || !b) return false
+  return String(a).toUpperCase().replace(/\./g, '-') === String(b).toUpperCase().replace(/\./g, '-')
+}
+
 async function runFullSearch() {
   const q = fullSearchQuery.value.trim()
   if (!q || !report.value) return
+  const seq = ++fullSearchSeq
   fullSearching.value = true
   try {
-    fullSearchRes.value = await searchReportText(route.params.id, q, 20)
+    const res = await searchReportText(route.params.id, q, 20)
+    if (!alive || seq !== fullSearchSeq) return
+    fullSearchRes.value = res
   } catch (e) {
-    error.value = e.message
+    if (alive && seq === fullSearchSeq) error.value = e.message
   } finally {
-    fullSearching.value = false
+    if (alive && seq === fullSearchSeq) fullSearching.value = false
   }
 }
 
@@ -1914,9 +1938,9 @@ async function switchTab(key) {
   activeTab.value = key
   if (key === 'business' && !report.value?.business_profile) {
     await loadBusinessProfile(false)
-  } else if (key === 'valuation' && !valuation.value && report.value?.stock_code) {
+  } else if (key === 'valuation' && !valuation.value && !valLoading.value && report.value?.stock_code) {
     await loadValuation(false)
-  } else if (key === 'sustainability' && !sustainability.value && report.value?.stock_code) {
+  } else if (key === 'sustainability' && !sustainability.value && !susLoading.value && report.value?.stock_code) {
     await loadSustainability()
   } else if (key === 'chat' && !historyLoaded.value) {
     await loadChatHistory()
@@ -2287,26 +2311,37 @@ async function load() {
     if (busy && alive) {
       timer = setTimeout(load, 2500)
     }
-    // 若当前默认落点在“业务与关联方”页签且尚未加载画像，自动触发拉取
+    // 若当前默认落点在“业务与关联方”或“财报问答”页签且尚未加载，自动触发拉取
     if (report.value.status === 'done' && activeTab.value === 'business' && !report.value.business_profile) {
       loadBusinessProfile(false)
     }
-    // 报告已完成且有股票代码时，静默预加载盈利可持续性、估值摘要与同公司历年列表
+    if (report.value.status === 'done' && activeTab.value === 'chat' && !historyLoaded.value) {
+      loadChatHistory()
+    }
+    // 报告已完成且有股票代码时，静默预加载盈利可持续性、估值摘要与同公司历年列表（同步标记 loading 避免点击页签重复触发外部请求）
     if (report.value.status === 'done' && report.value.stock_code && preloadedCode !== report.value.stock_code) {
       const code = report.value.stock_code
       preloadedCode = code
       const curSusSeq = ++susSeq
       const curValSeq = ++valSeq
+      susLoading.value = true
+      valLoading.value = true
       getCompanySustainability(code)
         .then((d) => {
           if (alive && curSusSeq === susSeq && preloadedCode === code) sustainability.value = d
         })
         .catch(() => {})
+        .finally(() => {
+          if (alive && curSusSeq === susSeq) susLoading.value = false
+        })
       getCompanyValuation(code)
         .then((d) => {
           if (alive && curValSeq === valSeq && preloadedCode === code) valuation.value = d
         })
         .catch(() => {})
+        .finally(() => {
+          if (alive && curValSeq === valSeq) valLoading.value = false
+        })
       listReports({ stock_code: code, status: 'done' })
         .then((rows) => {
           if (alive && preloadedCode === code) {
@@ -2502,6 +2537,15 @@ onBeforeUnmount(() => {
   border: 1px solid #cbd5e1;
   border-radius: 6px;
   padding: 1px 6px;
+}
+.fv-pin-tag.pin-left {
+  left: 0;
+  transform: none;
+}
+.fv-pin-tag.pin-right {
+  left: auto;
+  right: 0;
+  transform: none;
 }
 .dcf-params {
   display: flex;

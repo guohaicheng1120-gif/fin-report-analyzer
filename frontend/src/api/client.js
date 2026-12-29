@@ -281,7 +281,9 @@ export async function openReportPdf(id, filename = 'report.pdf') {
     const url = URL.createObjectURL(blob)
     if (popup && !popup.closed) {
       popup.location.href = url
+      window.setTimeout(() => URL.revokeObjectURL(url), 60000)
     } else {
+      URL.revokeObjectURL(url)
       _triggerBlobDownload(blob, filename)
     }
   } catch (e) {
@@ -297,9 +299,9 @@ export async function downloadExport(id, type, fallbackName) {
 
 export const listCompanies = () => api.get('/companies')
 export const getDashboard = () => api.get('/companies/dashboard')
-export const getCompanyTrend = (stockCode) => api.get(`/companies/${stockCode}/trend`)
-export const getCompanyValuation = (stockCode, params) => api.get(`/companies/${stockCode}/valuation`, { params })
-export const getCompanySustainability = (stockCode) => api.get(`/companies/${stockCode}/sustainability`)
+export const getCompanyTrend = (stockCode) => api.get(`/companies/${encodeURIComponent(stockCode)}/trend`)
+export const getCompanyValuation = (stockCode, params) => api.get(`/companies/${encodeURIComponent(stockCode)}/valuation`, { params })
+export const getCompanySustainability = (stockCode) => api.get(`/companies/${encodeURIComponent(stockCode)}/sustainability`)
 export const compareReports = (ids) => api.get('/companies/compare', { params: { report_ids: ids.join(',') } })
 
 export const searchCninfo = (q) => api.get('/cninfo/search', { params: { q } })

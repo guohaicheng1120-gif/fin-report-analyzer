@@ -5,13 +5,14 @@
     </div>
     <div v-else key="app-shell">
       <header class="navbar">
-      <router-link to="/" class="navbar-brand">
+      <div class="scroll-progress-line" :style="{ transform: `scaleX(${scrollProgress})` }" aria-hidden="true"></div>
+      <router-link to="/" class="navbar-brand" v-magnet="{ strength: 0.12, max: 3, ripple: false }">
         <span class="nav-brand-mark" aria-hidden="true">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
             <path d="M4 19h16" />
-            <path d="M7 15v-4" />
-            <path d="M12 15V7" />
-            <path d="M17 15v-6" />
+            <path class="bar-1" d="M7 15v-4" />
+            <path class="bar-2" d="M12 15V7" />
+            <path class="bar-3" d="M17 15v-6" />
           </svg>
         </span>
         <span class="brand-full">ChengSight <span class="brand-sub">海城智能财报</span></span>
@@ -26,8 +27,25 @@
       <div v-else style="flex:1"></div>
 
       <div class="nav-right">
-        <!-- 多角色自适应模式切换器（默认：专业投研） -->
+        <!-- 桌面端快捷指令入口（Ctrl+K / ⌘K） -->
+        <button
+          v-if="currentUser"
+          type="button"
+          class="cmd-trigger desktop-only"
+          v-magnet="{ strength: 0.14, max: 3 }"
+          title="快捷搜索财报或切换视角 (Ctrl+K)"
+          @click="showCmd = true"
+        >
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="7" />
+            <path d="m20 20-3.5-3.5" />
+          </svg>
+          <kbd>{{ isMac ? '⌘K' : 'Ctrl K' }}</kbd>
+        </button>
+
+        <!-- 多角色自适应模式切换器（弹簧滑动胶囊，默认：专业投研） -->
         <div v-if="currentUser" class="mode-switcher" role="tablist" aria-label="系统视角模式">
+          <span class="mode-thumb" :class="`thumb-${viewMode}`" :style="modeThumbStyle" aria-hidden="true"></span>
           <button
             v-for="m in viewModes"
             :key="m.key"
@@ -37,7 +55,7 @@
             class="mode-pill"
             :class="{ active: viewMode === m.key }"
             :title="`${m.label}：${m.tagline}`"
-            @click="setViewMode(m.key)"
+            @click="onPickMode(m)"
           >
             {{ m.short }}
           </button>
@@ -142,13 +160,14 @@
     <main class="container">
       <!-- 窄屏/移动端紧凑模式切换条（与顶部 .mode-switcher 在 960px 断点无缝互补） -->
       <div v-if="currentUser" class="mobile-mode-strip no-print">
+        <span class="mode-thumb mobile-thumb" :class="`thumb-${viewMode}`" :style="modeThumbStyle" aria-hidden="true"></span>
         <button
           v-for="m in viewModes"
           :key="m.key"
           type="button"
           class="mode-pill"
           :class="{ active: viewMode === m.key }"
-          @click="setViewMode(m.key)"
+          @click="onPickMode(m)"
         >
           {{ m.short }}
         </button>
@@ -162,7 +181,7 @@
             <span v-if="modeInfo.audience" class="mode-audience-pill">面向：{{ modeInfo.audience }}</span>
             <span class="mode-context-desc">{{ modeInfo.tagline }}</span>
           </div>
-          <button type="button" class="mode-reset-btn" @click="setViewMode('pro')">返回专业全量模式</button>
+          <button type="button" class="mode-reset-btn" @click="onPickMode(viewModes[0])">返回专业全量模式</button>
         </div>
       </Transition>
 
@@ -205,14 +224,50 @@
         <span class="mtab-label">我的</span>
       </button>
     </nav>
+
+    <!-- 快捷指令面板（Ctrl+K / ⌘K） -->
+    <CommandPalette
+      v-if="currentUser"
+      :open="showCmd"
+      @close="showCmd = false"
+      @open-profile="openProfile"
+      @mode-changed="showModeToast"
+    />
+
+    <!-- 模式切换柔光浮窗提示 -->
+    <Transition name="toast-soft">
+      <div v-if="modeToast" class="mode-toast no-print" role="status" aria-live="polite">
+        <span class="toast-dot" :class="`thumb-${viewMode}`"></span>
+        <span>{{ modeToast }}</span>
+      </div>
+    </Transition>
+
+    <!-- 磁吸返回顶部悬浮按钮 -->
+    <Transition name="soft-fade">
+      <button
+        v-if="showBackTop"
+        type="button"
+        class="back-top-btn no-print"
+        v-magnet="{ strength: 0.22, max: 5 }"
+        aria-label="返回顶部"
+        title="返回顶部"
+        @click="scrollToTop"
+      >
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <path d="m18 15-6-6-6 6" />
+        </svg>
+      </button>
+    </Transition>
     </div>
   </Transition>
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { changePassword, getMe, getSystemInfo, uploadAvatar } from './api/client'
+import CommandPalette from './components/CommandPalette.vue'
+import { startCursorSpotlight } from './composables/useCursorSpotlight'
 import { authToken, clearAuth, currentUser, setAuth, updateUser } from './utils/auth'
 import { fmtTime } from './utils/format'
 import { useViewMode } from './composables/useViewMode'
@@ -221,8 +276,65 @@ const route = useRoute()
 const router = useRouter()
 const { viewMode, modeInfo, viewModes, setViewMode, isPro } = useViewMode()
 const isAuthPage = computed(() => route.name === 'login')
+const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent || '')
 const sysInfo = ref(null)
 const showProfile = ref(false)
+const showCmd = ref(false)
+const modeToast = ref('')
+const scrollProgress = ref(0)
+const showBackTop = ref(false)
+let toastTimer = null
+let scrollRaf = 0
+let stopSpotlight = null
+
+const modeIndex = computed(() => {
+  const idx = viewModes.findIndex((m) => m.key === viewMode.value)
+  return idx >= 0 ? idx : 0
+})
+const modeThumbStyle = computed(() => ({
+  width: `calc((100% - 6px) / ${viewModes.length})`,
+  transform: `translateX(${modeIndex.value * 100}%)`,
+}))
+
+function showModeToast(m) {
+  if (!m) return
+  modeToast.value = `已切换至「${m.label}」· ${m.audience}`
+  if (toastTimer) clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => {
+    modeToast.value = ''
+  }, 2200)
+}
+
+function onPickMode(m) {
+  if (m.key === viewMode.value) return
+  setViewMode(m.key)
+  showModeToast(m)
+}
+
+function updateScroll() {
+  scrollRaf = 0
+  const doc = document.documentElement
+  const maxScroll = Math.max(0, doc.scrollHeight - window.innerHeight)
+  scrollProgress.value = maxScroll > 40 ? Math.min(1, Math.max(0, window.scrollY / maxScroll)) : 0
+  showBackTop.value = window.scrollY > 420
+}
+
+function onScroll() {
+  if (!scrollRaf) scrollRaf = window.requestAnimationFrame(updateScroll)
+}
+
+function scrollToTop() {
+  window.scrollTo({ top: 0, behavior: 'smooth' })
+}
+
+watch(
+  () => route.fullPath,
+  () => {
+    scrollProgress.value = 0
+    showBackTop.value = false
+    window.requestAnimationFrame(updateScroll)
+  }
+)
 const profileTab = ref('info')
 const avatarInput = ref(null)
 const avatarUploading = ref(false)
@@ -301,13 +413,26 @@ function onLogout() {
 }
 
 function onGlobalKeydown(e) {
-  if (e.key === 'Escape' && showProfile.value) {
-    showProfile.value = false
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+    if (!currentUser.value || isAuthPage.value) return
+    e.preventDefault()
+    showCmd.value = !showCmd.value
+    return
+  }
+  if (e.key === 'Escape') {
+    if (showCmd.value) {
+      showCmd.value = false
+    } else if (showProfile.value) {
+      showProfile.value = false
+    }
   }
 }
 
 onMounted(async () => {
   window.addEventListener('keydown', onGlobalKeydown)
+  window.addEventListener('scroll', onScroll, { passive: true })
+  stopSpotlight = startCursorSpotlight()
+  updateScroll()
   try {
     sysInfo.value = await getSystemInfo()
   } catch {
@@ -325,10 +450,26 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onGlobalKeydown)
+  window.removeEventListener('scroll', onScroll)
+  if (scrollRaf) window.cancelAnimationFrame(scrollRaf)
+  if (toastTimer) clearTimeout(toastTimer)
+  if (stopSpotlight) stopSpotlight()
 })
 </script>
 
 <style scoped>
+.scroll-progress-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: linear-gradient(90deg, #0f172a 0%, #2563eb 65%, #38bdf8 100%);
+  transform-origin: 0 50%;
+  transition: transform 0.08s linear;
+  pointer-events: none;
+  opacity: 0.72;
+}
 .nav-brand-mark {
   width: 30px;
   height: 30px;
@@ -339,6 +480,52 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   box-shadow: 0 2px 6px rgba(15, 23, 42, 0.16);
+  transition: transform 0.28s var(--ease), box-shadow 0.28s var(--ease);
+}
+.navbar-brand:hover .nav-brand-mark {
+  transform: scale(1.06);
+  box-shadow: 0 6px 14px -4px rgba(15, 23, 42, 0.32);
+}
+.nav-brand-mark .bar-1,
+.nav-brand-mark .bar-2,
+.nav-brand-mark .bar-3 {
+  transform-box: fill-box;
+  transform-origin: bottom center;
+  transition: transform 0.32s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.navbar-brand:hover .nav-brand-mark .bar-1 { transform: scaleY(1.22); }
+.navbar-brand:hover .nav-brand-mark .bar-2 { transform: scaleY(0.86); transition-delay: 0.04s; }
+.navbar-brand:hover .nav-brand-mark .bar-3 { transform: scaleY(1.18); transition-delay: 0.08s; }
+
+.cmd-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: rgba(248, 250, 252, 0.9);
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: border-color 0.18s var(--ease), color 0.18s var(--ease), background 0.18s var(--ease), box-shadow 0.18s var(--ease);
+}
+.cmd-trigger:hover {
+  color: var(--text);
+  background: #ffffff;
+  border-color: var(--border-strong);
+  box-shadow: 0 4px 12px -4px rgba(15, 23, 42, 0.12);
+}
+.cmd-trigger kbd {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 10.5px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: #ffffff;
+  border: 1px solid var(--border-strong);
+  color: var(--text-secondary);
 }
 .brand-sub {
   font-weight: 400;
@@ -358,6 +545,8 @@ onBeforeUnmount(() => {
   border: 1px solid var(--border);
   font-size: 12px;
   color: var(--muted);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .status-dot {
   width: 6px;
@@ -365,47 +554,68 @@ onBeforeUnmount(() => {
   border-radius: 50%;
 }
 .mode-switcher {
-  display: inline-flex;
+  position: relative;
+  display: inline-grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   align-items: center;
-  gap: 2px;
   padding: 3px;
   border-radius: 999px;
   background: var(--surface-subtle);
   border: 1px solid var(--border);
 }
+.mode-thumb {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  bottom: 3px;
+  border-radius: 999px;
+  background: #0f172a;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.18);
+  transition: transform 0.34s cubic-bezier(0.34, 1.38, 0.64, 1), background-color 0.28s ease;
+  pointer-events: none;
+  z-index: 0;
+}
+.mode-thumb.thumb-retail { background: #047857; box-shadow: 0 2px 8px rgba(4, 120, 87, 0.25); }
+.mode-thumb.thumb-investor { background: #1e40af; box-shadow: 0 2px 8px rgba(30, 64, 175, 0.25); }
+.mode-thumb.thumb-risk { background: #991b1b; box-shadow: 0 2px 8px rgba(153, 27, 27, 0.25); }
+
 .mode-pill {
+  position: relative;
+  z-index: 1;
   border: none;
   background: transparent;
   color: var(--muted);
   font-size: 12px;
   font-weight: 500;
-  padding: 4px 10px;
+  padding: 4px 11px;
   border-radius: 999px;
   cursor: pointer;
   white-space: nowrap;
-  transition: all 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  text-align: center;
+  transition: color 0.22s var(--ease);
 }
 .mode-pill:hover {
   color: var(--text);
 }
 .mode-pill.active,
 .mode-pill.active:hover {
-  background: #0f172a;
   color: #ffffff;
-  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.16);
+  font-weight: 600;
 }
 .mobile-mode-strip {
+  position: relative;
   display: none;
-  gap: 4px;
-  padding: 4px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding: 3px;
   margin-bottom: 12px;
   border-radius: 10px;
   background: var(--surface);
   border: 1px solid var(--border);
-  justify-content: space-between;
+}
+.mobile-thumb {
+  border-radius: 7px;
 }
 .mobile-mode-strip .mode-pill {
-  flex: 1;
   text-align: center;
   padding: 6px 4px;
   border-radius: 7px;
@@ -501,6 +711,8 @@ onBeforeUnmount(() => {
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--text);
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   font-size: 13px;
   transition: all 0.16s var(--ease);
@@ -577,6 +789,10 @@ onBeforeUnmount(() => {
 }
 .avatar-wrap {
   position: relative;
+  width: 84px;
+  height: 84px;
+  border-radius: 50%;
+  overflow: hidden;
   cursor: pointer;
   flex-shrink: 0;
 }
@@ -592,10 +808,11 @@ onBeforeUnmount(() => {
 }
 .nav-right {
   display: flex;
-  gap: 10px;
+  gap: 8px;
   align-items: center;
   font-size: 12px;
   margin-left: auto;
+  flex-shrink: 0;
 }
 .sys-meta-box {
   margin-top: 18px;
@@ -663,6 +880,20 @@ onBeforeUnmount(() => {
   color: var(--text);
   font-weight: 600;
 }
+@media (max-width: 1260px) {
+  .brand-sub,
+  .status-pill {
+    display: none !important;
+  }
+}
+@media (max-width: 1060px) {
+  .uid-tag {
+    display: none !important;
+  }
+  .mode-pill {
+    padding: 4px 8px;
+  }
+}
 @media (max-width: 960px) {
   .desktop-only {
     display: none !important;
@@ -671,10 +902,93 @@ onBeforeUnmount(() => {
     display: none;
   }
   .mobile-mode-strip {
-    display: flex;
+    display: grid;
   }
 }
+
+.mode-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 26px;
+  transform: translateX(-50%);
+  z-index: 75;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 16px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.9);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  color: #f8fafc;
+  font-size: 12.5px;
+  font-weight: 500;
+  box-shadow: 0 14px 32px -8px rgba(15, 23, 42, 0.34);
+  pointer-events: none;
+  white-space: nowrap;
+}
+.toast-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #93c5fd;
+}
+.toast-dot.thumb-retail { background: #34d399; }
+.toast-dot.thumb-investor { background: #60a5fa; }
+.toast-dot.thumb-risk { background: #f87171; }
+
+.toast-soft-enter-active {
+  transition: opacity 0.24s var(--ease), transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.toast-soft-leave-active {
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+.toast-soft-enter-from,
+.toast-soft-leave-to {
+  opacity: 0;
+  transform: translate(-50%, 10px) scale(0.96);
+}
+
+.back-top-btn {
+  position: fixed;
+  right: 24px;
+  bottom: 28px;
+  z-index: 38;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1px solid var(--border-strong);
+  background: rgba(255, 255, 255, 0.9);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 8px 24px -6px rgba(15, 23, 42, 0.16);
+  transition: background 0.18s var(--ease), color 0.18s var(--ease), border-color 0.18s var(--ease), box-shadow 0.2s var(--ease);
+}
+.back-top-btn:hover {
+  background: #0f172a;
+  color: #ffffff;
+  border-color: #0f172a;
+  box-shadow: 0 12px 28px -6px rgba(15, 23, 42, 0.32);
+}
+
 @media (max-width: 768px) {
+  .mode-toast {
+    bottom: calc(70px + env(safe-area-inset-bottom, 0px));
+    max-width: calc(100vw - 28px);
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .back-top-btn {
+    right: 16px;
+    bottom: calc(70px + env(safe-area-inset-bottom, 0px));
+    width: 36px;
+    height: 36px;
+  }
   .brand-full {
     display: none;
   }

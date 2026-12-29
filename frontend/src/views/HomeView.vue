@@ -19,7 +19,7 @@
           </div>
         </div>
         <div class="hp-grid">
-          <div v-for="c in homeRetailCards" :key="c.report_id" class="hp-card" :class="`hp-tier-${c._dec.tier}`">
+          <div v-for="c in homeRetailCards" :key="c.report_id" v-tilt="{ max: 3.4, lift: 2 }" class="hp-card" :class="`hp-tier-${c._dec.tier}`">
             <div class="hp-head">
               <div>
                 <strong class="hp-name">{{ c.company_name }}</strong>
@@ -60,7 +60,7 @@
           <router-link to="/compare" class="btn btn-primary btn-sm">进入多标的横向尽调 →</router-link>
         </div>
         <div class="hp-grid">
-          <div v-for="(c, idx) in homeInvestorCards" :key="c.report_id" class="hp-card">
+          <div v-for="(c, idx) in homeInvestorCards" :key="c.report_id" v-tilt="{ max: 3.4, lift: 2 }" class="hp-card">
             <div class="hp-head">
               <div>
                 <span class="hp-rank">#{{ idx + 1 }}</span>
@@ -92,7 +92,7 @@
           <router-link to="/dashboard" class="btn btn-sm">查看风控四象限矩阵 →</router-link>
         </div>
         <div class="hp-grid">
-          <div v-for="c in homeRiskCards" :key="c.report_id" class="hp-card" :class="`hp-risk-${c._rk.riskTier}`">
+          <div v-for="c in homeRiskCards" :key="c.report_id" v-tilt="{ max: 3.4, lift: 2 }" class="hp-card" :class="`hp-risk-${c._rk.riskTier}`">
             <div class="hp-head">
               <div>
                 <strong class="hp-name">{{ c.company_name }}</strong>
@@ -114,22 +114,22 @@
 
     <!-- 顶部统计概览（小白模式下隐藏偏工程的解析耗时卡片，聚焦资产池概况） -->
     <div class="grid-4" style="margin-bottom:20px" v-if="stats && !isRetail">
-      <div class="kpi-card kpi-accent-blue">
+      <div class="kpi-card kpi-accent-blue" v-tilt="{ max: 3.8, lift: 2 }">
         <div class="kpi-label">已完成 / 已上传财报</div>
         <div class="kpi-value">{{ stats.done_reports }} <span class="muted" style="font-size:14px">/ {{ stats.total_reports }}</span></div>
         <div class="kpi-sub">仅当前账号可见，数据严格隔离</div>
       </div>
-      <div class="kpi-card kpi-accent-teal">
+      <div class="kpi-card kpi-accent-teal" v-tilt="{ max: 3.8, lift: 2 }">
         <div class="kpi-label">覆盖上市公司</div>
         <div class="kpi-value">{{ stats.company_count }} <span class="muted" style="font-size:14px">家</span></div>
         <div class="kpi-sub">支持估值分位、可持续性与横向对比</div>
       </div>
-      <div class="kpi-card kpi-accent-indigo">
+      <div class="kpi-card kpi-accent-indigo" v-tilt="{ max: 3.8, lift: 2 }">
         <div class="kpi-label">平均处理总耗时</div>
         <div class="kpi-value">{{ stats.avg_total_seconds != null ? `${stats.avg_total_seconds}s` : (stats.avg_parse_seconds != null ? `${stats.avg_parse_seconds}s` : '—') }}</div>
         <div class="kpi-sub">其中 PDF 解析均耗时 {{ stats.avg_parse_seconds != null ? `${stats.avg_parse_seconds}s` : '—' }}（含 AI 并发生成）</div>
       </div>
-      <div class="kpi-card kpi-accent-amber">
+      <div class="kpi-card kpi-accent-amber" v-tilt="{ max: 3.8, lift: 2 }">
         <div class="kpi-label">识别高风险信号</div>
         <div class="kpi-value">{{ stats.high_risk_count }} <span class="muted" style="font-size:14px">条</span></div>
         <div class="kpi-sub">规则引擎 + 财务指标自动扫描</div>
@@ -161,7 +161,7 @@
             class="cn-input"
             @input="onCnQueryInput"
           />
-          <button type="submit" class="btn btn-primary" :disabled="cnSearching || !cnQuery">
+          <button type="submit" class="btn btn-primary" v-magnet="{ strength: 0.14, max: 3 }" :disabled="cnSearching || !cnQuery">
             {{ cnSearching ? '检索中…' : '搜索上市公司' }}
           </button>
         </form>
@@ -235,7 +235,7 @@
             class="cn-input"
             @input="onSecQueryInput"
           />
-          <button type="submit" class="btn btn-primary" :disabled="secSearching || !secQuery">
+          <button type="submit" class="btn btn-primary" v-magnet="{ strength: 0.14, max: 3 }" :disabled="secSearching || !secQuery">
             {{ secSearching ? '检索中…' : '搜索美股公司' }}
           </button>
         </form>
@@ -1121,7 +1121,7 @@ async function onCninfoSearch(isAuto = false) {
   cnSearching.value = true
   try {
     const res = await searchCninfo(q)
-    if (seq !== cnSearchSeq) return
+    if (!alive || seq !== cnSearchSeq) return
     cnStocks.value = res
     if (!isAuto && !cnStocks.value.length) {
       error.value = '未找到匹配的 A 股上市公司，可换简称、拼音、俗称或行业词再试'
@@ -1129,9 +1129,9 @@ async function onCninfoSearch(isAuto = false) {
       await onSelectStock(cnStocks.value[0])
     }
   } catch (e) {
-    if (!isAuto && seq === cnSearchSeq) error.value = e.message
+    if (alive && !isAuto && seq === cnSearchSeq) error.value = e.message
   } finally {
-    if (seq === cnSearchSeq) cnSearching.value = false
+    if (alive && seq === cnSearchSeq) cnSearching.value = false
   }
 }
 
@@ -1194,7 +1194,7 @@ async function onSecSearch(isAuto = false) {
   secSearching.value = true
   try {
     const res = await searchSec(q)
-    if (seq !== secSearchSeq) return
+    if (!alive || seq !== secSearchSeq) return
     secStocks.value = res
     if (!isAuto && !secStocks.value.length) {
       error.value = '未找到匹配的 SEC 上市公司，请尝试美股代码（如 AAPL / NVDA）或中文俗称'
@@ -1202,9 +1202,9 @@ async function onSecSearch(isAuto = false) {
       await onSelectSecStock(secStocks.value[0])
     }
   } catch (e) {
-    if (!isAuto && seq === secSearchSeq) error.value = e.message
+    if (alive && !isAuto && seq === secSearchSeq) error.value = e.message
   } finally {
-    if (seq === secSearchSeq) secSearching.value = false
+    if (alive && seq === secSearchSeq) secSearching.value = false
   }
 }
 
@@ -1324,8 +1324,10 @@ async function loadHomePersonaData() {
 }
 
 watch(appViewMode, (m) => {
-  if (m !== 'pro' && !homeDashCompanies.value.length) {
+  if (m !== 'pro') {
     loadHomePersonaData()
+  } else {
+    homeDashCompanies.value = []
   }
 })
 
@@ -1819,6 +1821,7 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
 }
 @media (max-width: 768px) {
+  .search-wrap,
   .cn-input,
   .search-input,
   .sort-select {

@@ -76,7 +76,13 @@
           </div>
           <div v-else-if="err" class="alert alert-error">{{ err }}</div>
           <template v-else-if="preview">
-            <div v-if="viewMode === 'image' && preview.image_data_url" class="pdf-img-wrap">
+            <div
+              v-if="viewMode === 'image' && preview.image_data_url"
+              class="pdf-img-wrap"
+              :class="{ zoomed: imgZoomed }"
+              :title="imgZoomed ? '点击还原默认尺寸' : '点击放大高清查看细节'"
+              @click="imgZoomed = !imgZoomed"
+            >
               <img :src="preview.image_data_url" :alt="`第 ${currentPage} 页`" class="pdf-page-img" />
             </div>
             <pre v-else class="pdf-text-box" v-html="highlightedTextHtml"></pre>
@@ -110,18 +116,28 @@ const viewMode = ref('image')
 const loading = ref(false)
 const err = ref('')
 const preview = ref(null)
+const imgZoomed = ref(false)
 let loadSeq = 0
 let lastReportId = null
 
 const highlightedTextHtml = computed(() => {
   const raw = preview.value?.text || '（该页未提取到纯文本，请切换原件扫描图查看）'
+  const rawList = []
   const kw = (kwInput.value || '').trim()
-  if (!kw || kw.length < 2) return escapeHtml(raw)
-  const terms = kw
-    .split(/[\s,，、/]+/)
-    .map((t) => t.trim())
-    .filter((t) => t.length >= 2)
-    .slice(0, 6)
+  if (kw && kw.length >= 2) {
+    kw.split(/[\s,，、/]+/).forEach((t) => {
+      const s = t.trim()
+      if (s.length >= 2) rawList.push(s)
+    })
+  }
+  // 合并后端双语扩展关键词（如中文搜英文 SEC 10-K 时高亮对应英文词条）
+  if (Array.isArray(preview.value?.keywords)) {
+    preview.value.keywords.forEach((t) => {
+      const s = String(t || '').trim()
+      if (s.length >= 2 && !rawList.includes(s)) rawList.push(s)
+    })
+  }
+  const terms = rawList.slice(0, 10)
   if (!terms.length) return escapeHtml(raw)
   const pat = terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')
   try {
@@ -162,9 +178,14 @@ async function loadPage() {
 }
 
 function goPage(p) {
-  const n = Math.floor(Number(p))
-  if (!Number.isFinite(n) || n < 1) return
-  if (pageCount.value && n > pageCount.value) return
+  let n = Math.floor(Number(p))
+  if (!Number.isFinite(n)) {
+    jumpInput.value = currentPage.value
+    return
+  }
+  if (n < 1) n = 1
+  if (pageCount.value && n > pageCount.value) n = pageCount.value
+  imgZoomed.value = false
   currentPage.value = n
   jumpInput.value = n
   loadPage()
@@ -200,7 +221,17 @@ watch(
 
 function onKeydown(e) {
   if (!props.visible) return
-  if (e.key === 'Escape') close()
+  if (e.key === 'Escape') {
+    close()
+    return
+  }
+  const tag = (e.target?.tagName || '').toLowerCase()
+  if (tag === 'input' || tag === 'textarea') return
+  if (e.key === 'ArrowLeft' && !loading.value && currentPage.value > 1) {
+    goPage(currentPage.value - 1)
+  } else if (e.key === 'ArrowRight' && !loading.value && (!pageCount.value || currentPage.value < pageCount.value)) {
+    goPage(currentPage.value + 1)
+  }
 }
 
 onMounted(() => window.addEventListener('keydown', onKeydown))
@@ -317,12 +348,21 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   background: #fff;
   border-radius: 8px;
   box-shadow: 0 2px 10px rgba(15, 23, 42, 0.08);
-  overflow: hidden;
+  overflow: auto;
+  cursor: zoom-in;
+}
+.pdf-img-wrap.zoomed {
+  cursor: zoom-out;
 }
 .pdf-page-img {
   display: block;
   width: 100%;
   height: auto;
+  transition: width 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.pdf-img-wrap.zoomed .pdf-page-img {
+  width: 155%;
+  max-width: none;
 }
 .pdf-text-box {
   margin: 0;

@@ -216,7 +216,7 @@ def compare_reports(
         raise HTTPException(status_code=404, detail="未找到足够的已完成财报")
 
     compare_keys = [
-        "gross_margin", "net_margin", "period_expense_ratio", "roe", "roa",
+        "gross_margin", "net_margin", "expense_ratio", "roe", "roa",
         "debt_ratio", "current_ratio", "interest_coverage",
         "revenue_growth", "net_profit_growth", "cash_to_profit", "free_cash_flow",
     ]
@@ -225,6 +225,9 @@ def compare_reports(
         fin = (r.financials or {}).get("items", {})
         ind_block = r.indicators or {}
         ind_map = {x["key"]: x for x in ind_block.get("items", [])}
+        ind_vals = {k: ind_map.get(k, {}).get("value") for k in compare_keys}
+        # 保留 period_expense_ratio 兼容别名，指向真实指标 expense_ratio
+        ind_vals["period_expense_ratio"] = ind_vals.get("expense_ratio")
         series.append({
             "report_id": r.id,
             "label": f"{r.company_name or r.filename} ({r.year or '—'})",
@@ -245,7 +248,7 @@ def compare_reports(
                 )
                 for k in ["revenue", "net_profit", "operating_cash_flow", "total_assets", "total_equity"]
             },
-            "indicators": {k: ind_map.get(k, {}).get("value") for k in compare_keys},
+            "indicators": ind_vals,
             "risk_count": len(r.risks or []),
         })
     return {"items": series}
@@ -292,6 +295,7 @@ def compare_chat_stream(
     dedup_ids = list(dict.fromkeys(req.report_ids))
     reports = (
         db.query(Report)
+        .options(defer(Report.analysis), defer(Report.business_profile))
         .filter(Report.user_id == current_user.id, Report.id.in_(dedup_ids), Report.status == "done")
         .all()
     )
@@ -300,7 +304,7 @@ def compare_chat_stream(
     if len(ordered) < 2:
         raise HTTPException(status_code=404, detail="请选择至少 2 份不同的已完成财报进行联合问答")
 
-    # 预先加载各份财报的摘要与分块（避免流式迭代时依赖请求级 db session）
+    # 预先组装摘要与懒加载分块（命中缓存时免查 MySQL text_chunks；流式输出前释放 DB 连接）
     summaries: List[str] = []
     entries: List[dict] = []
     for r in ordered:
@@ -313,16 +317,23 @@ def compare_chat_stream(
         summaries.append(
             llm.build_data_summary(meta, (r.financials or {}).get("items", {}), (r.indicators or {}).get("items", []), r.risks or [])
         )
-        rows = db.query(TextChunk.page, TextChunk.content).filter(TextChunk.report_id == r.id).order_by(TextChunk.id).all()
-        chunks_snapshot = [(c.page, c.content) for c in rows]
+
+        def _make_loader(rid: int):
+            def _load():
+                rows = db.query(TextChunk.page, TextChunk.content).filter(TextChunk.report_id == rid).order_by(TextChunk.id).all()
+                return [(c.page, c.content) for c in rows]
+            return _load
+
         entries.append({
             "report_id": r.id,
             "company_name": r.company_name or r.filename,
             "year": r.year,
-            "loader": (lambda snap=chunks_snapshot: snap),
+            "version": str(r.updated_at or ""),
+            "loader": _make_loader(r.id),
         })
 
     contexts = retriever.search_multi_reports(entries, req.question, k_per_report=3, k_total=8)
+    db.close()
     mode = contexts[0].get("retrieval_mode", "bm25") if contexts else "bm25"
     RAG_QUERIES.labels(mode=mode).inc()
     history = [h.model_dump() for h in req.history]
@@ -413,9 +424,11 @@ def company_valuation(
     company_name = None
     profit_cagr_3y = None
     report_currency = "CNY"
+    is_financial = False
     if reports:
         company_name = reports[-1].company_name
         report_currency = ((reports[-1].financials or {}).get("currency") or "CNY").upper()
+        is_financial = bool((reports[-1].indicators or {}).get("is_financial_company"))
         merged = merge_yearly_values(reports)
         years = sorted(merged)
         if years:
@@ -431,6 +444,8 @@ def company_valuation(
                         merged[y_start].get("net_profit"),
                         actual_years,
                     )
+    # 释放数据库连接，避免外部行情接口耗时占用 MySQL 连接池
+    db.close()
     return compute_valuation(
         stock_code=stock_code,
         company_name=company_name,
@@ -444,6 +459,7 @@ def company_valuation(
         wacc_pct=wacc,
         growth_5y_pct=growth_5y,
         terminal_growth_pct=terminal_growth,
+        is_financial=is_financial,
     )
 
 

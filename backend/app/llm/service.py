@@ -283,8 +283,12 @@ def verify_analysis_citations(
             "details": [],
         }
 
-    # 1. 校验页码引用（支持 第58页 / P58 / p.58）
-    cited_pages = [int(m) for m in re.findall(r"(?:第\s*(\d{1,4})\s*页|\b[Pp]\.?\s*(\d{1,4})\b)", text) for m in m if m]
+    # 1. 校验页码引用（支持 第58页 / p.58 / (P58)，避免将估值分位 P20/P80 或优先级 P0/P1 误判为页码）
+    page_matches = re.findall(
+        r"第\s*(\d{1,4})\s*页|(?:参见|见|页码|[（(\[])\s*[Pp]\.?\s*(\d{1,4})(?!\s*%)|\bp\.\s*(\d{1,4})\b",
+        text,
+    )
+    cited_pages = [int(m) for grp in page_matches for m in grp if m]
     unique_pages = sorted(set(cited_pages))
     if page_count and page_count > 0:
         invalid_pages = [p for p in unique_pages if p < 1 or p > page_count]

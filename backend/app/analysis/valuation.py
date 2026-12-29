@@ -324,6 +324,7 @@ def _compute_fair_value_and_dcf(
     wacc_pct: float = 9.0,
     growth_5y_pct: Optional[float] = None,
     terminal_growth_pct: float = 2.5,
+    is_financial: bool = False,
 ) -> Tuple[dict, dict]:
     """计算相对估值合理价格区间（安全边际）与两阶段自由现金流折现（DCF）内在价值。"""
     fair_value: dict = {"available": False, "anchor": anchor}
@@ -359,7 +360,9 @@ def _compute_fair_value_and_dcf(
     fcf = (ocf - capex) if ocf is not None else None
     same_currency = (quote_currency or "CNY").upper() == (report_currency or "CNY").upper()
 
-    if not same_currency:
+    if is_financial:
+        dcf["reason"] = "银行/保险/证券等金融企业资本结构与现金流特征特殊，不适用自由现金流折现(DCF)模型，建议结合 PB-ROE 与股息率评估"
+    elif not same_currency:
         dcf["reason"] = f"财报币种（{report_currency}）与股价币种（{quote_currency}）不同，暂跳过跨币种 DCF 折现以避免汇率误差"
     elif fcf is None or fcf <= 0:
         dcf["reason"] = "最新财年自由现金流（OCF − CapEx）为负或缺失，不适用自由现金流折现模型"
@@ -465,6 +468,7 @@ def compute_valuation(
     wacc_pct: float = 9.0,
     growth_5y_pct: Optional[float] = None,
     terminal_growth_pct: float = 2.5,
+    is_financial: bool = False,
 ) -> dict:
     """计算公司估值指标、近 5 年分位、同业对比、合理价格区间、DCF 内在价值与低估/合理/高估综合判断（兼容 A 股与美股）。"""
     fin = latest_financials or {}
@@ -524,6 +528,9 @@ def compute_valuation(
         dividend_yield = dy
         dps = round(price * dy / 100.0, 4) if price else None
         div_note = f"美股实时股息率 {dy:.2f}%"
+    elif is_hk:
+        dps, div_note = None, "港股暂不支持自动分红记录（可手工输入每股股息）"
+        dividend_yield = None
     elif not fetch_market:
         dps, div_note = None, "离线测算模式（可手工输入每股股息）"
         dividend_yield = None
@@ -660,20 +667,34 @@ def compute_valuation(
         wacc_pct=wacc_pct,
         growth_5y_pct=growth_5y_pct,
         terminal_growth_pct=terminal_growth_pct,
+        is_financial=is_financial,
     )
 
+    if is_ashare:
+        market_label = "A"
+        quote_src = "东方财富实时行情接口"
+        peer_src = f"申万二级行业「{latest.get('BOARD_NAME') or '未识别'}」{len(peers)} 家成分股"
+    elif is_hk:
+        market_label = "HK"
+        quote_src = "港股手工测算口径（暂不支持自动实时行情）"
+        peer_src = "港股同业暂不支持自动拉取"
+    else:
+        market_label = "US"
+        quote_src = "腾讯美股行情接口"
+        peer_src = f"美股同业篮子「{latest.get('BOARD_NAME') or '未识别'}」{len(peers)} 家代表公司"
+
     sources = [
-        f"行情与市值：{'用户自定义手工情景参数' if is_manual else ('东方财富实时行情接口' if is_ashare else '腾讯美股行情接口')}"
+        f"行情与市值：{'用户自定义手工情景参数' if is_manual else quote_src}"
         + (f"（截止 {str(latest.get('TRADE_DATE') or '')[:10]}）" if latest.get("TRADE_DATE") else ""),
-        f"行业对照：{'申万二级行业「' + (latest.get('BOARD_NAME') or '未识别') + '」' + str(len(peers)) + ' 家成分股' if is_ashare else '美股同业篮子「' + (latest.get('BOARD_NAME') or '未识别') + '」' + str(len(peers)) + ' 家代表公司'}",
-        f"历史估值分位：{'基于当前 EPS/BPS 按近 5 年复权股价反推（仅作趋势参考）' if is_price_proxy else '近 5 年日度 PE(TTM)/PB(MRQ)/PS(TTM) 真实估值序列'}",
+        f"行业对照：{peer_src}",
+        f"历史估值分位：{'基于当前 EPS/BPS 按近 5 年复权股价反推（仅作趋势参考）' if is_price_proxy else ('港股暂缺 5 年自动分位序列' if is_hk else '近 5 年日度 PE(TTM)/PB(MRQ)/PS(TTM) 真实估值序列')}",
         f"财务基数：公司已解析最新年度财报三大报表（报告币种 {(report_currency or 'CNY').upper()}）",
     ]
 
     return {
         "stock_code": stock_code,
         "company_name": company_name or latest.get("SECURITY_NAME_ABBR") or stock_code,
-        "market": "A" if is_ashare else "US",
+        "market": market_label,
         "quote_currency": quote_currency,
         "report_currency": (report_currency or "CNY").upper(),
         "market_ok": bundle["ok"],

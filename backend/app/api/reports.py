@@ -305,10 +305,14 @@ def batch_reanalyze_reports(
     )
     count = 0
     for report in rows:
-        report.status, report.progress = "processing", "等待重新生成分析报告"
+        report.status, report.progress = "pending", "等待重新生成分析报告"
         db.commit()
-        dispatch("regenerate_analysis", report.id, background_tasks)
-        count += 1
+        try:
+            dispatch("regenerate_analysis", report.id, background_tasks)
+            count += 1
+        except Exception:
+            report.status, report.progress = "done", "完成"
+            db.commit()
     return {"ok": True, "queued": count}
 
 
@@ -398,7 +402,7 @@ def get_report_page_preview(
     db: Session = Depends(get_db),
 ):
     report = _get_report(db, report_id, current_user.id)
-    # 美股 SEC 在线 10-K/20-F 报告：直接从已入库的 TextChunk 拼装指定页原文并附带 SEC 官网链接
+    # 美股 SEC 在线 10-K/20-F 报告：直接从已入库的 TextChunk 拼装指定页原文并附带双语扩展关键词与 SEC 官网链接
     if report.storage_key.startswith("sec/"):
         rows = (
             db.query(TextChunk.content)
@@ -407,26 +411,39 @@ def get_report_page_preview(
             .all()
         )
         page_text = "\n\n".join(r.content for r in rows).strip()
+        kw_list = []
+        if q:
+            kw_list.append(q.strip())
+            for tok in retriever.tokenize(q, expand_synonyms=True):
+                if len(tok) >= 2 and tok not in kw_list:
+                    kw_list.append(tok)
+            kw_list = kw_list[:10]
+        low_text = page_text.lower()
+        match_cnt = sum(low_text.count(k.lower()) for k in kw_list) if (kw_list and low_text) else 0
         return {
             "page": page_no,
             "page_count": report.page_count or page_no,
             "query": q,
-            "keywords": [q] if q else [],
-            "match_count": page_text.lower().count(q.lower()) if (q and page_text) else 0,
+            "keywords": kw_list,
+            "match_count": match_cnt,
             "text": page_text or "（该页暂无原文片段，可点击右上角打开 SEC 官网原始年报）",
             "image_data_url": None,
             "is_text_only": True,
             "sec_url": (report.financials or {}).get("sec_url") or "",
         }
 
+    storage_key = report.storage_key
+    # 渲染 PDF 页面耗时较长，提前释放 DB 连接池
+    db.close()
+
     def _load_pdf_bytes() -> bytes:
         try:
-            return get_storage().load(report.storage_key)
+            return get_storage().load(storage_key)
         except Exception:
             raise HTTPException(status_code=404, detail="原始 PDF 文件不存在，无法渲染预览")
 
     try:
-        return render_page_preview_lazy(report.storage_key, _load_pdf_bytes, page_no, query=q)
+        return render_page_preview_lazy(storage_key, _load_pdf_bytes, page_no, query=q)
     except HTTPException:
         raise
     except ValueError as e:
@@ -502,6 +519,7 @@ def search_report_text(
 def delete_report(report_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     report = _get_report(db, report_id, current_user.id)
     storage_key = report.storage_key
+    target_label = f"{report.company_name or report.filename} ({report.year or '—'})"
     try:
         get_storage().delete(storage_key)
     except Exception:
@@ -510,6 +528,7 @@ def delete_report(report_id: int, current_user: User = Depends(get_current_user)
     db.query(ChatMessageRecord).filter(ChatMessageRecord.report_id == report_id).delete()
     db.delete(report)
     db.commit()
+    record_log(db, current_user.id, "delete", target_label, status="success", detail=f"删除报告 ID: {report_id}")
     retriever.invalidate(report_id)
     evict_preview_cache(storage_key)
     return {"ok": True}
@@ -548,9 +567,14 @@ def reanalyze_report(
     report = _get_report(db, report_id, current_user.id)
     if report.status != "done":
         raise HTTPException(status_code=409, detail="报告尚未解析完成")
-    report.status, report.progress = "processing", "等待重新生成分析报告"
+    report.status, report.progress = "pending", "等待重新生成分析报告"
     db.commit()
-    dispatch("regenerate_analysis", report.id, background_tasks)
+    try:
+        dispatch("regenerate_analysis", report.id, background_tasks)
+    except Exception:
+        report.status, report.progress = "done", "完成"
+        db.commit()
+        raise HTTPException(status_code=503, detail="异步任务队列暂不可用，请稍后重试")
     return report
 
 
@@ -598,8 +622,8 @@ def reanalyze_report_stream(
         "year": report.year,
         "currency": (report.financials or {}).get("currency", "CNY"),
     }
-    fin_items = report.financials["items"]
-    ind_items = report.indicators["items"]
+    fin_items = (report.financials or {}).get("items") or {}
+    ind_items = (report.indicators or {}).get("items") or []
     risks = report.risks or []
     page_count = report.page_count
     user_id = current_user.id
